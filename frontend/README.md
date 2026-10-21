@@ -18,7 +18,7 @@ healthy backend services; use `setup` only for initial setup or `up` once for
 missing/stopped required services. Frontend source/type/spec checks do not need
 backend startup. The Angular development server proxies `/api` and
 `/_allauth` to `http://127.0.0.1:18000`; browser requests therefore remain
-same-origin at `http://127.0.0.1:4200` for session cookies and CSRF. Production
+same-origin at `http://127.0.0.1:4210` for session cookies and CSRF. Production
 build output is unaffected by this development-only proxy.
 
 ## Environment selection

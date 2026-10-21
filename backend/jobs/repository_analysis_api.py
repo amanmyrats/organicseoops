@@ -1,4 +1,4 @@
-"""Private project-scoped commands and bounded root-manifest evidence."""
+"""Private project-scoped repository observations and unapproved patch provenance."""
 from http import HTTPStatus
 import json
 import re
@@ -17,16 +17,23 @@ from .models import JobCancellation, JobRun
 from .repository_analysis import ATTEMPT, HANDLER, METHOD, SANDBOX, configuration, maximum_requests, queue_analysis, source_current
 from . import repository_advisories as advisories
 from . import repository_code as code
+from . import repository_agent as agent
+from . import repository_checks as checks
+from . import repository_publication as publication
 from .research_api import _result
 from .services import cancel_job
 from .usage import UsageLimitError, require_billable_access
 
 
-def available(*, advisory=False):
+def available(*, advisory=False, patch=False, check=False):
     try:
         configuration()
         if advisory:
             advisories.configuration()
+        if patch:
+            agent.configuration()
+        if check:
+            checks.configuration()
         return True
     except ValidationError:
         return False
@@ -40,17 +47,27 @@ def job_payload(job, *, detailed=False):
     if current and detailed and job.output:
         evidence = {key: job.output[key] for key in ("method", "tree_sha", "collected_at", "coverage", "cleanup_confirmed", "analysis")}
         evidence["advisories"] = job.output.get("advisories")
-        evidence["code_analysis"] = evidence["analysis"] if job.input_snapshot["operation"] == code.OPERATION else None
+        evidence["code_analysis"] = evidence["analysis"] if job.input_snapshot["operation"] in code.SOURCE_OPERATIONS else None
+        evidence["generation"] = job.output.get("generation")
+        evidence["checks"] = job.output.get("checks")
+        evidence["publication"] = job.output.get("publication")
         if evidence["code_analysis"] is not None:
             evidence["analysis"] = None
     return {"id": job.pk, "project_id": job.project_id, "status": job.status, "request_key": job.idempotency_key,
         "grant_id": job.input_snapshot["grant_id"], "operation": job.input_snapshot["operation"], "source_path": job.input_snapshot.get("source_path"), "source": source, "source_current": current,
+        "check_selection": {key: job.input_snapshot[key] for key in ("analysis_job_id", "draft_id", "review_id", "check_path", "support_paths")}
+            if job.input_snapshot["operation"] == checks.OPERATION else None,
+        "check_observation": checks.observation_summary(job, step) if current and job.input_snapshot["operation"] == checks.OPERATION else None,
+        "publication": publication.projection(job, current_source=current) if job.input_snapshot["operation"] == publication.OPERATION else None,
+        "publication_selection": {key: job.input_snapshot[key] for key in ("analysis_job_id", "draft_id", "review_id", "check_job_id", "base_branch", "write_grant_id")}
+            if job.input_snapshot["operation"] == publication.OPERATION else None,
         "created_at": job.created_at.isoformat(), "error_category": job.error_category or job.dispatch_error,
         "cancel_requested": JobCancellation.objects.filter(job=job).exists(),
-        "attempted_requests": job.steps.filter(name__in=[ATTEMPT, advisories.ATTEMPT]).count(), "maximum_requests": maximum_requests(job.input_snapshot),
-        "attempted_repository_requests": job.steps.filter(name=ATTEMPT).count(),
+        "attempted_requests": job.steps.filter(name__in=[ATTEMPT, advisories.ATTEMPT, agent.ATTEMPT, publication.ATTEMPT]).count(), "maximum_requests": maximum_requests(job.input_snapshot),
+        "attempted_repository_requests": job.steps.filter(name__in=[ATTEMPT, publication.ATTEMPT]).count(),
         "attempted_advisory_requests": job.steps.filter(name=advisories.ATTEMPT).count(),
-        "cleanup": "not_started" if step is None else "confirmed" if step.output.get("cleanup_confirmed") is True else "pending",
+        "attempted_generation_requests": job.steps.filter(name=agent.ATTEMPT).count(),
+        "cleanup": "not_required" if job.input_snapshot["operation"] == publication.OPERATION else "not_started" if step is None else "confirmed" if step.output.get("cleanup_confirmed") is True else "pending",
         "evidence": evidence}
 
 
@@ -88,7 +105,7 @@ def project_repository_analysis(request, organization_id, project_id, job_id=Non
             return _result({"project_id": project.pk, "method": METHOD, "job": job_payload(job, detailed=True)})
         if set(request.GET) - {"before", "grant_before", "request_key"} or any(len(values) != 1 for _, values in request.GET.lists()):
             raise ValidationError("Use bounded history cursors.")
-        grants = RepositoryGrant.objects.filter(project=project, organization_id=organization_id, state="active").select_related("actor", "consent")
+        grants = RepositoryGrant.objects.filter(project=project, organization_id=organization_id, state="active", application__key="primary").select_related("actor", "consent")
         for name in ("before", "grant_before"):
             value = request.GET.get(name)
             if value is not None:
@@ -112,7 +129,7 @@ def project_repository_analysis(request, organization_id, project_id, job_id=Non
             can_collect = True
         except (PermissionDenied, UsageLimitError):
             pass
-        return _result({"project_id": project.pk, "method": METHOD, "available": available(), "advisories_available": available(advisory=True),
+        return _result({"project_id": project.pk, "method": METHOD, "available": available(), "advisories_available": available(advisory=True), "patch_available": available(patch=True),
             "can_manage": can_manage, "can_collect": can_collect,
             "grants": [{"id": grant.pk, "revision": grant.revision, "repository": grant.repository,
                 "repository_id": grant.repository_id, "commit_sha": grant.commit_sha,

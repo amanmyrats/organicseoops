@@ -142,8 +142,8 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                    }
                     <span [attr.lang]="uiLanguage()"> · {{ t('Credential:') }} {{ t(source.credential_status === 'not_connected' ? 'not connected' : 'OAuth reference recorded') }}</span>
                     @if (source.provider === 'yandex_webmaster') {
-                      <p lang="en">Yandex aggregate history preserves provider timestamp offsets and missing indicators separately from Google metrics.
-                        <a [routerLink]="['/app/yandex', organizationId, projectId]">Manage Yandex consent, bounded sync and history</a></p>
+                      <p [attr.lang]="uiLanguage()">{{ t("Yandex aggregate history preserves provider timestamp offsets and missing indicators separately from Google metrics.") }}
+                        <a [routerLink]="['/app/yandex', organizationId, projectId]">{{ t("Manage Yandex consent, bounded sync and history") }}</a></p>
                     } @else if (source.provider === 'google_analytics_4') {
                       <p [attr.lang]="uiLanguage()">{{ t("Analytics property") }} <span lang="en">{{ source.property }}</span> · {{ t("configured host only") }}
                         @if (source.approved_origins?.length) { <span lang="en">{{ source.approved_origins!.join(', ') }}</span> }
@@ -3290,6 +3290,9 @@ function readConfiguration(value: unknown): ProjectConfigurationInfo | null {
 
 // Partial local draft: integration/report panels retain their explicit English region.
 const onboardingTurkish: Readonly<Record<string, string>> = {
+  "Yandex aggregate history preserves provider timestamp offsets and missing indicators separately from Google metrics.": "Yandex toplu geçmişi, sağlayıcının zaman damgası saat dilimi farklarını ve eksik göstergeleri Google ölçümlerinden ayrı korur.",
+  "Manage Yandex consent, bounded sync and history": "Yandex erişim onayını, sınırlı eşitlemeyi ve geçmişi yönet",
+
   "Project onboarding": "Proje başlangıç kurulumu",
   "technical candidate outcome unknown. Refresh findings before retrying.": "Teknik adayın sonucu bilinmiyor. Tekrar denemeden önce bulguları yenileyin.",
   "performance candidate outcome unknown. Refresh findings before retrying.": "Performans adayının sonucu bilinmiyor. Tekrar denemeden önce bulguları yenileyin.",

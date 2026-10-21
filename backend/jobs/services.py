@@ -97,6 +97,16 @@ def _repository_analysis(data):
     return validate_input(data)
 
 
+def _backlink_index_observation(data):
+    from .backlink_index import validate_input
+    validate_input(data)
+
+
+def _external_keyword_discovery(data):
+    from .keyword_discovery import validate_input
+    validate_input(data)
+
+
 def _serp_observation(data):
     from .serp import validate_input
     return validate_input(data)
@@ -180,6 +190,8 @@ def _competitor_lab(data):
 HANDLERS = {
     "analyze_repository": _repository_analysis,
     "collect_serp": _serp_observation,
+    "discover_external_keywords": _external_keyword_discovery,
+    "collect_backlink_index": _backlink_index_observation,
     "sync_yandex_webmaster": _yandex_sync,
     "import_yandex_webmaster_csv": _yandex_csv,
     "classify_competitor_heading_topics": _competitor_topics,
@@ -219,6 +231,8 @@ HANDLERS = {
 METHOD_VERSIONS = {
     "analyze_repository": "repository-root-manifests-v1",
     "collect_serp": "dataforseo-google-top10-v1",
+    "discover_external_keywords": "dataforseo-google-keyword-suggestions-v1",
+    "collect_backlink_index": "dataforseo-backlink-host-sample-v1",
     "sync_yandex_webmaster": "yandex-site-history-v1",
     "import_yandex_webmaster_csv": "yandex-query-url-csv-v1",
     "classify_competitor_heading_topics": "competitor-heading-topics-v1",
@@ -265,6 +279,10 @@ def _usage_request(handler, data, config):
     if handler == "analyze_repository":
         from .repository_analysis import maximum_requests
         return "repository_analysis", maximum_requests(data)
+    if handler == "collect_backlink_index":
+        return "dataforseo_backlinks", 1
+    if handler == "discover_external_keywords":
+        return "dataforseo_keywords", 1
     if handler == "collect_serp":
         return "dataforseo_serp", 1
     if handler in {"collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse"}:
@@ -299,7 +317,7 @@ def _usage_request(handler, data, config):
 
 
 def _required_action(handler):
-    return (Action.MANAGE_PROJECT if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+    return (Action.MANAGE_PROJECT if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
             else Action.LAUNCH_JOB)
 
 
@@ -554,6 +572,12 @@ def dispatch_pending(job_id, *, stale_after=None):
             elif job.handler == "analyze_repository":
                 from .tasks import analyze_repository_task
                 task, queue = analyze_repository_task, "repository"
+            elif job.handler == "collect_backlink_index":
+                from .tasks import collect_backlink_index_task
+                task, queue = collect_backlink_index_task, "default"
+            elif job.handler == "discover_external_keywords":
+                from .tasks import discover_external_keywords_task
+                task, queue = discover_external_keywords_task, "default"
             elif job.handler == "collect_serp":
                 from .tasks import collect_serp_task
                 task, queue = collect_serp_task, "default"
@@ -589,6 +613,12 @@ def execute_job(job_id):
     if JobRun.objects.filter(pk=job_id, handler="analyze_repository").exists():
         from .repository_analysis import execute_analysis
         return execute_analysis(job_id)
+    if JobRun.objects.filter(pk=job_id, handler="collect_backlink_index").exists():
+        from .backlink_index import execute_snapshot
+        return execute_snapshot(job_id)
+    if JobRun.objects.filter(pk=job_id, handler="discover_external_keywords").exists():
+        from .keyword_discovery import execute_discovery
+        return execute_discovery(job_id)
     if JobRun.objects.filter(pk=job_id, handler="collect_serp").exists():
         from .serp import execute_observation
         return execute_observation(job_id)
@@ -776,6 +806,10 @@ def retry_job(*, job, actor, idempotency_key):
             raise ValidationError("Only failed, cancelled or partial jobs can be retried.")
         if current.handler == "analyze_repository":
             raise ValidationError("Repository analysis requires a fresh explicit source selection; cleanup must finish before another attempt.")
+        if current.handler == "collect_backlink_index":
+            raise ValidationError("Backlink collection needs a fresh explicit paid selection; unknown requests cannot be retried.")
+        if current.handler == "discover_external_keywords":
+            raise ValidationError("Keyword discovery needs a fresh explicit paid selection; unknown requests cannot be retried.")
         if current.handler == "collect_serp":
             raise ValidationError("Paid SERP observations require a fresh explicit selection; unknown outcomes are never retried automatically.")
         if current.handler == "sync_yandex_webmaster":

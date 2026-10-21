@@ -6,6 +6,8 @@ from django.core.exceptions import ValidationError
 from integrations.repository_transport import RepositoryError
 
 OPERATION = "selected_python_call_observations"
+PATCH_OPERATION = "selected_python_patch_generation"
+SOURCE_OPERATIONS = {OPERATION, PATCH_OPERATION}
 METHOD = "repository-python-call-syntax-v1"
 RULES = ["eval_call_syntax", "exec_call_syntax", "subprocess_shell_true_syntax", "pickle_load_call_syntax"]
 SCOPE = "selected_python_call_syntax_only_not_execution_alias_dataflow_exploitability_or_whole_repository"

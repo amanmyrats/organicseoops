@@ -1,105 +1,125 @@
-import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
+import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
+import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
 type Connection = { id: number; project_id: number; repository: string; repository_id: number; commit_sha: string;
   state: string; revision: number; expires_at: string; source_current: boolean; created_at: string;
-  can_report_revoked: boolean; revocation_evidence: string; permissions: { contents: string; metadata: string } };
-type UnknownExchange = { id: number; repository: string; repository_id: number; commit_sha: string; can_report_revoked: boolean };
+  purpose: string; can_report_revoked: boolean; revocation_evidence: string; permissions: { contents: string; metadata: string; pull_requests?: string } };
+type UnknownExchange = { id: number; repository: string; repository_id: number; commit_sha: string; purpose: string; can_report_revoked: boolean };
 type Page = { project_id: number; method: string; can_manage: boolean; application_configured: boolean;
-  analysis_available: boolean; connections: Connection[]; next_before: number | null;
+  analysis_available: boolean; publication_configured: boolean; connections: Connection[]; next_before: number | null;
   unknown_exchanges: UnknownExchange[]; has_more_unknown: boolean };
 const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
 @Component({
   selector: 'app-project-repositories', imports: [RouterLink],
   template: `
-    <section class="workspace-panel" lang="en" aria-labelledby="repository-title">
-      <h1 id="repository-title">Explicit read-only repository connections</h1>
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">Return to project dashboard</a></p>
-      <p>Authorize only a GitHub repository you may share and the exact commit you select. Credentials remain encrypted on the server.
-        A connection grants no write, pull-request, merge or deployment permission. GitHub App access must be Contents:read and Metadata:read only.</p>
-      <p>Connecting does not download, clone, scan or execute repository code or instructions.
-        <a [routerLink]="['/app/repository-analysis', organizationId, projectId]">Select a separate read-only dependency or source observation</a> when isolated analysis is enabled.</p>
-      @if (loading()) { <p role="status">Loading private project access and connection history.</p> }
-      @if (error()) { <p role="alert">{{ error() }}</p> }
-      @if (message()) { <p role="status">{{ message() }}</p> }
+    <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="repository-title">
+      <h1 id="repository-title">{{ t("Explicit repository connections") }}</h1>
+      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
+      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
+      <p>{{ t("Authorize only a GitHub repository you may share and the exact commit you select. Credentials remain encrypted on the server. Read-only connections require Contents:read/Metadata:read. A separate publication connection requires Contents:write/Pull requests:write/Metadata:read through a different GitHub App. Publication still requires a separate exact-diff/check/human decision. The product provides no merge or deployment operation.") }}</p>
+      <p>{{ t("Connecting does not download, clone, scan or execute repository code or instructions.") }}
+        <a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t("Select a separate read-only dependency or source observation") }}</a> {{ t("when isolated analysis is enabled.") }}</p>
+      @if (loading()) { <p role="status">{{ t("Loading private project access and connection history.") }}</p> }
+      @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
+      @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (page(); as data) {
-        @if (!data.analysis_available) { <p>Repository observations are disabled pending operator isolation configuration.</p> }
+        @if (!data.analysis_available) { <p>{{ t("Repository observations are disabled pending operator isolation configuration.") }}</p> }
         @if (data.can_manage && data.application_configured) {
           <form #consentForm (submit)="connect($event)">
-            <label for="repository-name">GitHub owner/repository</label><input id="repository-name" name="repository" maxlength="140" required autocomplete="off">
-            <label for="repository-id">GitHub numeric repository ID</label><input id="repository-id" name="repository_id" type="number" min="1" step="1" required>
-            <p>Use the repository's GitHub ID, not an installation or project ID. The callback verifies both name and ID; a redirect/rename does not silently change the selection.</p>
-            <label for="repository-commit">Exact commit SHA (40 lowercase hexadecimal characters)</label><input id="repository-commit" name="commit_sha" minlength="40" maxlength="40" pattern="[0-9a-f]{40}" required autocomplete="off">
-            <label><input name="acknowledge" type="checkbox" required> I am authorized to share this exact repository revision and authorize read-only access for this project.</label>
-            <p>Continue to GitHub to choose an account. Install the operator's read-only GitHub App on the selected repository first.
-              User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.</p>
-            <button type="submit" [disabled]="busy() || loading()">Continue to GitHub for read-only consent</button>
+            <label for="repository-purpose">{{ t("Connection purpose") }}</label>
+            <select id="repository-purpose" name="purpose" (change)="choosePurpose($event)">
+              <option value="primary">{{ t("Read-only observations") }}</option>
+              <option value="write" [disabled]="!data.publication_configured">{{ t("Separately authorized reviewed branch and draft PR") }}</option>
+            </select>
+            <label for="repository-name">{{ t("GitHub owner/repository") }}</label><input lang="" id="repository-name" name="repository" maxlength="140" required autocomplete="off">
+            <label for="repository-id">{{ t("GitHub numeric repository ID") }}</label><input id="repository-id" name="repository_id" type="number" min="1" step="1" required>
+            <p>{{ t("Use the repository's GitHub ID, not an installation or project ID. The callback verifies both name and ID; a redirect/rename does not silently change the selection.") }}</p>
+            <label for="repository-commit">{{ t("Exact commit SHA (40 lowercase hexadecimal characters)") }}</label><input lang="" id="repository-commit" name="commit_sha" minlength="40" maxlength="40" pattern="[0-9a-f]{40}" required autocomplete="off">
+            <label><input name="acknowledge" type="checkbox" required> {{ purpose() === 'write'
+              ? t("I authorize the separate publication App to write contents and create a draft PR for explicitly reviewed proposals based on this exact repository revision. I will separately approve each publication and review repository automation effects.")
+              : t("I am authorized to share this exact repository revision and authorize read-only access for this project.") }}</label>
+            <p>{{ t("Continue to GitHub to choose an account. Install the operator's matching read-only or publication GitHub App on the selected repository first. User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.") }}</p>
+            <button type="submit" [disabled]="busy() || loading()">{{ t("Continue to GitHub for") }} {{ purpose() === 'write' ? t("separate publication") : t("read-only") }} {{ t("consent") }}</button>
           </form>
-        } @else if (!data.application_configured) { <p>The platform operator has not configured the GitHub App yet.</p> }
-        <h2>Repository connection history</h2>
-        <p>Source status reflects the last consent proof and current local authority. Provider access, permissions and the exact commit must be rechecked before future code collection.</p>
+        } @else if (!data.application_configured) { <p>{{ t("The platform operator has not configured the GitHub App yet.") }}</p> }
+        <h2>{{ t("Repository connection history") }}</h2>
+        <p>{{ t("Source status reflects the last consent proof and current local authority. Provider access, permissions and the exact commit must be rechecked before future code collection.") }}</p>
         <ul>@for (row of data.connections; track row.id) {
-          <li>Connection {{ row.id }} · {{ row.repository }} · repository ID {{ row.repository_id }} · {{ row.state }}
-            <p>Commit {{ row.commit_sha }}. Credential expiry {{ row.expires_at }}. {{ row.source_current ? 'Local source authority current' : 'Source use unavailable' }}.</p>
-            @if (row.revocation_evidence) { <p>Revocation evidence: {{ row.revocation_evidence }}.</p> }
+          <li>{{ t("Connection") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> {{ t("· repository ID") }} {{ row.repository_id }} · {{ row.state }} · {{ row.purpose === 'write' ? t("publication write scope") : t("read-only scope") }}
+            <p>{{ t("Commit") }} {{ row.commit_sha }}{{ t(". Credential expiry") }} {{ row.expires_at }}. {{ row.source_current ? t("Local source authority current") : t("Source use unavailable") }}.</p>
+            @if (row.revocation_evidence) { <p>{{ t("Revocation evidence:") }} {{ row.revocation_evidence }}.</p> }
             @if (data.can_manage && row.state !== 'revoked') {
-              <p>Disconnect disables local use and requests deletion of this connection's access token only. Refresh-token revocation remains unconfirmed
-                until GitHub reports revoked authorization or you report completed revocation in GitHub settings. A failed or expired-token response stays pending.</p>
-              <button type="button" [disabled]="busy() || loading()" (click)="disconnect(row)">Disconnect connection {{ row.id }}</button>
+              <p>{{ t("Disconnect disables local use and requests deletion of this connection's access token only. Refresh-token revocation remains unconfirmed until GitHub reports revoked authorization or you report completed revocation in GitHub settings. A failed or expired-token response stays pending.") }}</p>
+              <button type="button" [disabled]="busy() || loading()" (click)="disconnect(row)">{{ t("Disconnect connection") }} {{ row.id }}</button>
               @if (row.can_report_revoked) {
                 <form (submit)="report($event, row.id, false)">
-                  <p>If automatic revocation cannot finish, revoke the application's access in the authorizing GitHub account's Settings → Applications first.
-                    Revoking app authorization in GitHub also stops this user's app connections in other projects. This records your report, not provider confirmation.</p>
-                  <label><input name="confirmed" type="checkbox" required> I completed remote revocation of this GitHub app authorization.</label>
-                  <label [for]="'repository-password-' + row.id">Current OrganicSEOOps password</label>
+                  <p>{{ t("If automatic revocation cannot finish, revoke the application's access in the authorizing GitHub account's Settings → Applications first. Revoking app authorization in GitHub also stops this user's app connections in other projects. This records your report, not provider confirmation.") }}</p>
+                  <label><input name="confirmed" type="checkbox" required> {{ t("I completed remote revocation of this GitHub app authorization.") }}</label>
+                  <label [for]="'repository-password-' + row.id">{{ t("Current OrganicSEOOps password") }}</label>
                   <input [id]="'repository-password-' + row.id" name="password" type="password" autocomplete="current-password" required>
-                  <button type="submit" [disabled]="busy() || loading()">Record completed remote revocation for connection {{ row.id }}</button>
+                  <button type="submit" [disabled]="busy() || loading()">{{ t("Record completed remote revocation for connection") }} {{ row.id }}</button>
                 </form>
-              } @else if (row.state === 'revocation_pending') { <p>Refresh after the ten-minute in-flight fence before reporting completed remote revocation.</p> }
+              } @else if (row.state === 'revocation_pending') { <p>{{ t("Refresh after the ten-minute in-flight fence before reporting completed remote revocation.") }}</p> }
             }
           </li>
-        } @empty { <li>No connections on this page.</li> }</ul>
-        @if (data.next_before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load(data.next_before)">Older connections</button> }
-        @if (before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load()">Newest connections</button> }
-        <h2>Unknown consent exchanges</h2>
-        <p>An interrupted exchange is not presumed failed or repeated. Resolve it in the authorizing GitHub account before recording completed revocation.</p>
+        } @empty { <li>{{ t("No connections on this page.") }}</li> }</ul>
+        @if (data.next_before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load(data.next_before)">{{ t("Older connections") }}</button> }
+        @if (before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load()">{{ t("Newest connections") }}</button> }
+        <h2>{{ t("Unknown consent exchanges") }}</h2>
+        <p>{{ t("An interrupted exchange is not presumed failed or repeated. Resolve it in the authorizing GitHub account before recording completed revocation.") }}</p>
         <ul>@for (row of data.unknown_exchanges; track row.id) {
-          <li>Consent {{ row.id }} · {{ row.repository }} · {{ row.commit_sha }}
+          <li>{{ t("Consent") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> · {{ row.commit_sha }} · {{ row.purpose === 'write' ? t("publication write scope") : t("read-only scope") }}
             @if (data.can_manage && row.can_report_revoked) {
               <form (submit)="report($event, row.id, true)">
-                <label><input name="confirmed" type="checkbox" required> I completed remote revocation of this app's authorization in the authorizing GitHub account.</label>
-                <label [for]="'repository-unknown-password-' + row.id">Current OrganicSEOOps password</label>
+                <label><input name="confirmed" type="checkbox" required> {{ t("I completed remote revocation of this app's authorization in the authorizing GitHub account.") }}</label>
+                <label [for]="'repository-unknown-password-' + row.id">{{ t("Current OrganicSEOOps password") }}</label>
                 <input [id]="'repository-unknown-password-' + row.id" name="password" type="password" autocomplete="current-password" required>
-                <button type="submit" [disabled]="busy() || loading()">Record completed revocation for consent {{ row.id }}</button>
+                <button type="submit" [disabled]="busy() || loading()">{{ t("Record completed revocation for consent") }} {{ row.id }}</button>
               </form>
-            } @else { <p>Current manager access and the ten-minute in-flight fence are required.</p> }
+            } @else { <p>{{ t("Current manager access and the ten-minute in-flight fence are required.") }}</p> }
           </li>
-        } @empty { <li>No unresolved exchange is listed.</li> }</ul>
-        @if (data.has_more_unknown) { <p>Only the newest20 unknown exchanges are shown. Resolve and refresh to reach older ones.</p> }
+        } @empty { <li>{{ t("No unresolved exchange is listed.") }}</li> }</ul>
+        @if (data.has_more_unknown) { <p>{{ t("Only the newest20 unknown exchanges are shown. Resolve and refresh to reach older ones.") }}</p> }
       }
-      <button type="button" [disabled]="busy() || loading()" (click)="load(before)">Refresh current access and connections</button>
+      <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh current access and connections") }}</button>
     </section>`,
   styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:48rem } li { margin-block:1.1rem } button { margin:.4rem }`,
 })
 export class ProjectRepositories implements OnInit {
+  readonly productLanguage = signal<'en' | 'tr'>('en');
+  readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
+  textLanguage(text: string) { return Object.hasOwn(repositoriesTurkish, text) ? this.uiLanguage() : 'en'; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? repositoriesTurkish[text] ?? text : text; }
   @ViewChild('consentForm') consentForm?: ElementRef<HTMLFormElement>;
   organizationId = 0; projectId = 0; before: number | null = null;
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly loading = signal(false); readonly busy = signal(false);
   readonly error = signal(''); readonly message = signal('');
-  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef) {}
+  readonly purpose = signal('primary');
+  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
+    effect(() => title.setTitle(`${this.t('Explicit repository connections')} — OrganicSEOOps`));
+  }
   ngOnInit() {
+    void this.loadProductLanguage();
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
       this.clear(); this.organizationId = Number(params.get('organizationId')); this.projectId = Number(params.get('projectId')); void this.load();
     });
     this.destroy.onDestroy(() => this.clear());
   }
+  private async loadProductLanguage() {
+    try {
+      const result = await this.api.productLanguage();
+      if (!this.destroy.destroyed && result.status === 200 && isProductLanguageResult(result.body)) this.productLanguage.set(result.body['language']);
+    } catch { /* Keep English when the private preference is unavailable. */ }
+  }
   private clear() {
     ++this.generation; this.consentForm?.nativeElement.reset(); this.page.set(null); this.loading.set(false);
-    this.busy.set(false); this.error.set(''); this.message.set('');
+    this.busy.set(false); this.error.set(''); this.message.set(''); this.purpose.set('primary');
   }
   private current(generation: number) { return generation === this.generation && !document.hidden && !this.destroy.destroyed; }
   @HostListener('document:visibilitychange') hidden() {
@@ -114,14 +134,16 @@ export class ProjectRepositories implements OnInit {
       if (!this.current(generation)) return;
       const data = response.body as unknown as Page;
       const source = (row: UnknownExchange) => row && validId(row.id) && typeof row.repository === 'string'
-        && validId(row.repository_id) && typeof row.commit_sha === 'string' && /^[0-9a-f]{40}$/.test(row.commit_sha);
+        && validId(row.repository_id) && typeof row.commit_sha === 'string' && /^[0-9a-f]{40}$/.test(row.commit_sha) && ['primary', 'write'].includes(row.purpose);
       if (response.status !== 200 || data.project_id !== this.projectId || data.method !== 'github-readonly-consent-v1'
         || typeof data.can_manage !== 'boolean' || typeof data.application_configured !== 'boolean' || typeof data.analysis_available !== 'boolean'
+        || typeof data.publication_configured !== 'boolean'
         || !Array.isArray(data.connections) || data.connections.length > 20
         || !data.connections.every((row) => source(row) && row.project_id === this.projectId
           && ['active', 'revocation_pending', 'revoked'].includes(row.state) && Number.isSafeInteger(row.revision) && row.revision >= 0
           && typeof row.source_current === 'boolean' && typeof row.can_report_revoked === 'boolean' && typeof row.expires_at === 'string'
-          && typeof row.revocation_evidence === 'string' && row.permissions?.contents === 'read' && row.permissions.metadata === 'read')
+          && typeof row.revocation_evidence === 'string' && row.permissions?.metadata === 'read'
+          && (row.purpose === 'write' ? row.permissions.contents === 'write' && row.permissions.pull_requests === 'write' : row.permissions.contents === 'read'))
         || !Array.isArray(data.unknown_exchanges) || data.unknown_exchanges.length > 20
         || !data.unknown_exchanges.every((row) => source(row) && typeof row.can_report_revoked === 'boolean')
         || typeof data.has_more_unknown !== 'boolean' || data.next_before !== null && !validId(data.next_before)) throw new Error();
@@ -135,10 +157,14 @@ export class ProjectRepositories implements OnInit {
     const form = new FormData(event.target as HTMLFormElement);
     const generation = this.generation; this.busy.set(true); this.error.set('');
     try {
+      const write = form.get('purpose') === 'write';
+      if (write && !this.page()?.publication_configured) throw new Error();
       const response = await this.api.repositoryConsent(this.organizationId, this.projectId, {
         repository: String(form.get('repository') ?? ''), repository_id: Number(form.get('repository_id')),
-        commit_sha: String(form.get('commit_sha') ?? ''), acknowledge_read_only_access: form.get('acknowledge') === 'on' });
+        commit_sha: String(form.get('commit_sha') ?? ''),
+        [write ? 'acknowledge_branch_pull_request_access' : 'acknowledge_read_only_access']: form.get('acknowledge') === 'on' }, write);
       if (!this.current(generation)) return;
+      if ([401, 403, 404].includes(response.status)) { this.clear(); this.error.set('Private connection data cleared. Refresh current project authority.'); return; }
       if (response.status !== 200 || response.body['project_id'] !== this.projectId || typeof response.body['authorization_url'] !== 'string') throw new Error();
       const url = new URL(response.body['authorization_url']);
       if (url.origin !== 'https://github.com' || url.pathname !== '/login/oauth/authorize' || url.username || url.password || url.hash
@@ -146,6 +172,11 @@ export class ProjectRepositories implements OnInit {
       window.location.assign(url.href);
     } catch { if (this.current(generation)) this.error.set('Consent was not confirmed. Refresh connections; do not assume an interrupted exchange failed.'); }
     finally { if (this.current(generation)) this.busy.set(false); }
+  }
+  choosePurpose(event: Event) {
+    this.purpose.set((event.target as HTMLSelectElement).value);
+    const input = this.consentForm?.nativeElement.elements.namedItem('acknowledge');
+    if (input instanceof HTMLInputElement) input.checked = false;
   }
   async disconnect(row: Connection) {
     if (this.busy() || document.hidden || !this.page()?.can_manage) return;
@@ -181,3 +212,68 @@ export class ProjectRepositories implements OnInit {
     finally { if (this.current(generation)) this.busy.set(false); }
   }
 }
+
+const repositoriesTurkish: Readonly<Record<string, string>> = {
+  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
+  "Return to project dashboard": "Proje panosuna dön",
+  "Current OrganicSEOOps password": "Güncel OrganicSEOOps parolası",
+  "Consent": "Erişim onayı",
+  "Private data cleared while hidden. Refresh access to continue.": "Ekran gizlenirken özel veriler temizlendi. Devam etmek için erişimi yenileyin.",
+  "Explicit repository connections": "Açık onaylı depo bağlantıları",
+  "Authorize only a GitHub repository you may share and the exact commit you select. Credentials remain encrypted on the server. Read-only connections require Contents:read/Metadata:read. A separate publication connection requires Contents:write/Pull requests:write/Metadata:read through a different GitHub App. Publication still requires a separate exact-diff/check/human decision. The product provides no merge or deployment operation.": "Yalnızca paylaşmaya yetkili olduğunuz GitHub deposu ve seçtiğiniz kesin commit için yetki verin. Kimlik bilgileri sunucuda şifreli tutulur. Salt okunur bağlantılar Contents:read/Metadata:read gerektirir. Ayrı yayımlama bağlantısı, farklı bir GitHub App üzerinden Contents:write/Pull requests:write/Metadata:read gerektirir. Yayımlama için yine kesin diff, kontrol kanıtı ve insan kararına bağlı ayrı onay gerekir. Ürün birleştirme veya dağıtım işlemi sunmaz.",
+  "Connecting does not download, clone, scan or execute repository code or instructions.": "Bağlantı kurmak depo kodunu veya talimatlarını indirmez, klonlamaz, taramaz ya da çalıştırmaz.",
+  "Select a separate read-only dependency or source observation": "Ayrı bir salt okunur bağımlılık veya kaynak gözlemi seçin",
+  "when isolated analysis is enabled.": "(yalıtılmış analiz etkin olduğunda).",
+  "Loading private project access and connection history.": "Özel proje erişimi ve bağlantı geçmişi yükleniyor.",
+  "Repository observations are disabled pending operator isolation configuration.": "Operatör yalıtım yapılandırmasını tamamlayana kadar depo gözlemleri devre dışıdır.",
+  "Connection purpose": "Bağlantının amacı",
+  "Read-only observations": "Salt okunur gözlemler",
+  "Separately authorized reviewed branch and draft PR": "Ayrıca yetkilendirilmiş, incelenmiş dal ve taslak PR",
+  "GitHub owner/repository": "GitHub sahibi/deposu",
+  "GitHub numeric repository ID": "GitHub sayısal depo kimliği",
+  "Use the repository's GitHub ID, not an installation or project ID. The callback verifies both name and ID; a redirect/rename does not silently change the selection.": "Kurulum veya proje kimliği yerine deponun GitHub kimliğini kullanın. Geri çağrı hem adı hem kimliği doğrular; yönlendirme veya yeniden adlandırma seçimi sessizce değiştirmez.",
+  "Exact commit SHA (40 lowercase hexadecimal characters)": "Kesin commit SHA değeri (40 küçük onaltılık karakter)",
+  "I authorize the separate publication App to write contents and create a draft PR for explicitly reviewed proposals based on this exact repository revision. I will separately approve each publication and review repository automation effects.": "Ayrı yayımlama uygulamasına, bu kesin depo sürümüne dayanan ve açıkça incelenmiş öneriler için içerik yazma ve taslak PR oluşturma yetkisi veriyorum. Her yayımlamayı ayrıca onaylayacak ve depo otomasyonunun etkilerini inceleyeceğim.",
+  "I am authorized to share this exact repository revision and authorize read-only access for this project.": "Bu kesin depo sürümünü paylaşmaya yetkiliyim ve bu proje için salt okunur erişime izin veriyorum.",
+  "Continue to GitHub to choose an account. Install the operator's matching read-only or publication GitHub App on the selected repository first. User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.": "Hesap seçmek için GitHub'a devam edin. Önce operatörün uygun salt okunur veya yayımlama GitHub App uygulamasını seçili depoya kurun. Kullanıcı kimlik bilgilerinin süresi sekiz saat içinde dolar ve otomatik yenilenmez. Sürenin dolması kullanımı durdurur, ancak uzaktaki yetkinin iptal edildiğini doğrulamaz.",
+  "Continue to GitHub for": "GitHub'a devam et:",
+  "separate publication": "ayrı yayımlama",
+  "read-only": "salt okunur",
+  "consent": "erişim onayı",
+  "The platform operator has not configured the GitHub App yet.": "Platform operatörü GitHub App uygulamasını henüz yapılandırmadı.",
+  "Repository connection history": "Depo bağlantı geçmişi",
+  "Source status reflects the last consent proof and current local authority. Provider access, permissions and the exact commit must be rechecked before future code collection.": "Kaynak durumu son erişim onayı kanıtını ve mevcut yerel yetkiyi yansıtır. Sonraki kod alımlarından önce sağlayıcı erişimi, izinler ve kesin commit yeniden kontrol edilmelidir.",
+  "Connection": "Bağlantı",
+  "· repository ID": "· depo kimliği",
+  "Commit": "Commit",
+  "publication write scope": "yayımlama yazma kapsamı",
+  "read-only scope": "salt okunur kapsam",
+  ". Credential expiry": ". Kimlik bilgisi son geçerlilik zamanı",
+  "Local source authority current": "Yerel kaynak yetkisi güncel",
+  "Source use unavailable": "Kaynak kullanımı kullanılamıyor",
+  "Revocation evidence:": "Yetki iptali kanıtı:",
+  "Disconnect disables local use and requests deletion of this connection's access token only. Refresh-token revocation remains unconfirmed until GitHub reports revoked authorization or you report completed revocation in GitHub settings. A failed or expired-token response stays pending.": "Bağlantıyı kesmek yerel kullanımı kapatır ve yalnızca bu bağlantının erişim belirtecinin silinmesini ister. GitHub yetkinin iptalini bildirene veya siz GitHub ayarlarında iptali tamamladığınızı bildirene kadar yenileme belirtecinin iptali doğrulanmamış kalır. Başarısız veya süresi dolmuş belirteç yanıtı beklemede kalır.",
+  "Disconnect connection": "Bağlantıyı kes",
+  "If automatic revocation cannot finish, revoke the application's access in the authorizing GitHub account's Settings → Applications first. Revoking app authorization in GitHub also stops this user's app connections in other projects. This records your report, not provider confirmation.": "Otomatik iptal tamamlanamıyorsa önce yetki veren GitHub hesabının Settings → Applications bölümünde uygulamanın erişimini iptal edin. GitHub'da uygulama yetkisini iptal etmek, bu kullanıcının diğer projelerdeki uygulama bağlantılarını da durdurur. Bu işlem sağlayıcı doğrulamasını değil, sizin bildiriminizi kaydeder.",
+  "I completed remote revocation of this GitHub app authorization.": "Bu GitHub uygulama yetkisinin uzaktaki iptalini tamamladım.",
+  "Record completed remote revocation for connection": "Bağlantı için tamamlanmış uzak yetki iptalini kaydet",
+  "Refresh after the ten-minute in-flight fence before reporting completed remote revocation.": "Tamamlanmış uzak yetki iptalini bildirmeden önce devam eden istekler için ayrılan on dakikalık süre dolunca yenileyin.",
+  "No connections on this page.": "Bu sayfada bağlantı yok.",
+  "Older connections": "Daha eski bağlantılar",
+  "Newest connections": "En yeni bağlantılar",
+  "Unknown consent exchanges": "Sonucu bilinmeyen erişim onayı alışverişleri",
+  "An interrupted exchange is not presumed failed or repeated. Resolve it in the authorizing GitHub account before recording completed revocation.": "Kesilen bir alışveriş başarısız sayılmaz veya tekrarlanmaz. İptalin tamamlandığını kaydetmeden önce yetki veren GitHub hesabında durumu çözün.",
+  "I completed remote revocation of this app's authorization in the authorizing GitHub account.": "Yetki veren GitHub hesabında bu uygulamanın uzaktaki yetki iptalini tamamladım.",
+  "Record completed revocation for consent": "Erişim onayı için tamamlanmış iptali kaydet",
+  "Current manager access and the ten-minute in-flight fence are required.": "Güncel yönetici erişimi ve devam eden istekler için on dakikalık bekleme süresi gerekir.",
+  "No unresolved exchange is listed.": "Listede çözümlenmemiş alışveriş yok.",
+  "Only the newest20 unknown exchanges are shown. Resolve and refresh to reach older ones.": "Yalnızca sonucu bilinmeyen en yeni 20 alışveriş gösterilir. Daha eskilere ulaşmak için bunları çözümleyip yenileyin.",
+  "Refresh current access and connections": "Güncel erişimi ve bağlantıları yenile",
+  "Repository connections unavailable. Refresh current project access.": "Depo bağlantıları kullanılamıyor. Güncel proje erişimini yenileyin.",
+  "Private connection data cleared. Refresh current project authority.": "Özel bağlantı verileri temizlendi. Güncel proje yetkisini yenileyin.",
+  "Consent was not confirmed. Refresh connections; do not assume an interrupted exchange failed.": "Erişim onayı doğrulanmadı. Bağlantıları yenileyin; kesilen alışverişin başarısız olduğunu varsaymayın.",
+  "Disconnect result recorded. Review remaining connection and remote-revocation state.": "Bağlantıyı kesme sonucu kaydedildi. Kalan bağlantıyı ve uzak yetki iptalinin durumunu inceleyin.",
+  "Disconnect remains unconfirmed. Refresh; pending connections cannot be used.": "Bağlantının kesildiği doğrulanmadı. Yenileyin; bekleyen bağlantılar kullanılamaz.",
+  "Your completed remote revocation was recorded as a human report, not provider verification.": "Tamamladığınız uzak yetki iptali sağlayıcı doğrulaması olarak değil, insan bildirimi olarak kaydedildi.",
+  "Revocation report was not confirmed. Refresh access and inspect pending state.": "Yetki iptali bildirimi doğrulanmadı. Erişimi yenileyip bekleyen durumu inceleyin."
+};

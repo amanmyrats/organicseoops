@@ -326,3 +326,17 @@ def analyze_repository_task(job_id):
 def recover_repository_analysis_task(job_id):
     from .repository_analysis import recover_analysis
     return recover_analysis(job_id)
+
+
+@shared_task(name="jobs.discover_external_keywords", ignore_result=True, soft_time_limit=75, time_limit=90,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def discover_external_keywords_task(job_id):
+    from .keyword_discovery import execute_discovery
+    return execute_discovery(job_id)
+
+
+@shared_task(name="jobs.collect_backlink_index", ignore_result=True, soft_time_limit=75, time_limit=90,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def collect_backlink_index_task(job_id):
+    from .backlink_index import execute_snapshot
+    return execute_snapshot(job_id)

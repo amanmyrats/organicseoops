@@ -682,7 +682,7 @@ proxy port, run `./backend-dev.sh down`, then `./backend-dev.sh infrastructure`,
 then `.venv/bin/python manage.py runserver 127.0.0.1:18000` from `backend/`.
 
 The Angular development server proxies `/api` and `/_allauth` to that endpoint so
-browser sessions and CSRF remain same-origin at `http://127.0.0.1:4200`.
+browser sessions and CSRF remain same-origin at `http://127.0.0.1:4210`.
 
 ## Fresh installation startup
 

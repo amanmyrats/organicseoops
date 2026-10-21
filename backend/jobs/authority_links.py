@@ -30,12 +30,16 @@ def validate_link_intake(data, *, as_of=None):
     """Preserve original scalar human claims; caller must resolve actual current scope and authority."""
     as_of = timezone.now() if as_of is None else as_of
     if (not isinstance(as_of, datetime) or timezone.is_naive(as_of)
-        or type(data) is not dict or set(data) != FIELDS or data["policy"] != POLICY or data["source_kind"] != SOURCE
+        or type(data) is not dict or set(data) not in (FIELDS, FIELDS | {"index_source"})
+        or data["policy"] != POLICY or data["source_kind"] != SOURCE
         or type(data["configuration_revision"]) is not int or not 0 <= data["configuration_revision"] < 2**31
         or type(data["crawl_page_id"]) is not int or not 1 <= data["crawl_page_id"] < 2**53
         or any(data[field] is not True for field in
             ("use_permission", "storage_permission", "not_restricted_provider_copy", "no_personal_payload"))):
         raise ValidationError("Choose exact independent human link-report fields, current scope and affirmative rights.")
+    if "index_source" in data:
+        from .authority_link_index import validate_reference
+        validate_reference(data["index_source"])
     for field, limit, required in (("origin", 512, True), ("observation_reference", 64, True),
         ("source_url", 1024, True), ("target_url", 1024, True), ("observed_at", 64, True),
         ("status", 32, True), ("coverage", 40, True), ("surface", 24, True),
@@ -117,8 +121,13 @@ def own_target_evidence(*, project, actor, intake):
     own_hosts = {urlsplit(value).hostname for value in [project.canonical_origin, *project.domain_aliases.values_list("origin", flat=True)]}
     if urlsplit(data["source_url"]).hostname in own_hosts:
         raise ValidationError("An own-project/alias link is not an external inbound source.")
+    if "index_source" in data:
+        from .authority_link_index import require_index_reference
+        require_index_reference(project=project, actor=actor, intake=data)
     verification, target = own_target_crawl_evidence(project=project, actor=actor, origin=data["origin"],
         configuration_revision=data["configuration_revision"], crawl_page_id=data["crawl_page_id"], target_url=data["target_url"])
+    if "index_source" in data:
+        require_index_reference(project=project, actor=actor, intake=data)
     return verification, data, target
 
 
@@ -198,9 +207,13 @@ def recovery_action_evidence(*, project, actor, intake, action_review_id):
     _verification, data, _target = own_target_evidence(project=project, actor=actor, intake=intake)
     if data["status"] != "observed":
         raise ValidationError("Useful destination recovery requires a reported literal inbound href.")
-    return target_recovery_action_evidence(project=project, actor=actor, origin=data["origin"],
+    recovery = target_recovery_action_evidence(project=project, actor=actor, origin=data["origin"],
         configuration_revision=data["configuration_revision"], crawl_page_id=data["crawl_page_id"],
         target_url=data["target_url"], action_review_id=action_review_id)
+    if "index_source" in data:
+        from .authority_link_index import require_index_reference
+        require_index_reference(project=project, actor=actor, intake=data)
+    return recovery
 
 
 def target_recovery_action_evidence(*, project, actor, origin, configuration_revision, crawl_page_id, target_url, action_review_id):

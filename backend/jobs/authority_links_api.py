@@ -16,6 +16,7 @@ from integrations.oauth import _verified
 from tenancy.models import OrganizationMembership, ProjectConfiguration
 from tenancy.services import Action, require_project_action
 from .action_review import _assignee
+from .authority_link_index import index_candidates
 from .authority_links import (POLICY, link_review_source_current, own_target_crawl_evidence,
     record_authority_link, target_recovery_action_evidence)
 from .findings_api import _error, _response
@@ -89,6 +90,7 @@ def _context(project, actor):
                 pass
     return {"organization_id": project.organization_id, "project_id": project.pk, "policy": POLICY,
         "can_review": can_review, "targets": targets, "recovery_actions": recoveries, "assignees": assignees,
+        "index_candidates": index_candidates(project=project, targets=targets) if can_review else [],
         "candidates_has_more": more, "source_basis": "actual_own_target_http_and_separate_page_action_no_external_report",
         "sending": "unavailable", "independent_external_verification": "unavailable", "lost_unlinked_links": "not_established"}
 

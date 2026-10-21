@@ -31,10 +31,12 @@ type Local = { location_label: string; eligibility: string; source_current: bool
         <p>{{ t("Organization access:") }} <span lang="en">{{ accessState() || 'unavailable' }}</span>. {{ t("Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.") }}</p>
         @if (accessError()) { <p role="alert">{{ t("Entitlement state unavailable; do not assume this project can launch work.") }}</p> }
         <nav [attr.aria-label]="t('Project review destinations')">
-          <a lang="en" [routerLink]="['/app/yandex', organizationId, projectId]">Import and inspect Yandex Webmaster exports</a>
-          <a lang="en" [routerLink]="['/app/serp', organizationId, projectId]">Track and inspect scheduled search-result observations</a>
-          <a lang="en" [routerLink]="['/app/repositories', organizationId, projectId]">Manage explicit read-only repository connections</a>
-          <a lang="en" [routerLink]="['/app/repository-analysis', organizationId, projectId]">Collect read-only repository observations</a>
+          <a [routerLink]="['/app/yandex', organizationId, projectId]">{{ t('Import and inspect Yandex Webmaster exports') }}</a>
+          <a [routerLink]="['/app/backlinks', organizationId, projectId]">{{ t('Inspect external backlink index observations') }}</a>
+          <a [routerLink]="['/app/keywords', organizationId, projectId]">{{ t('Inspect external keyword discovery and estimates') }}</a>
+          <a [routerLink]="['/app/serp', organizationId, projectId]">{{ t('Track and inspect scheduled search-result observations') }}</a>
+          <a [routerLink]="['/app/repositories', organizationId, projectId]">{{ t('Manage explicit repository connections') }}</a>
+          <a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t('Collect read-only repository observations') }}</a>
           <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Review source configuration and full findings") }}</a>
           <a [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Review first-audit progress and bounded next actions") }}</a>
           <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review intent/page mapping") }}</a>
@@ -332,6 +334,12 @@ export class ProjectDashboard implements OnInit {
 }
 
 const dashboardTurkish: Readonly<Record<string, string>> = {
+  "Inspect external backlink index observations": "Harici geri bağlantı indeksi gözlemlerini incele",
+  "Inspect external keyword discovery and estimates": "Harici anahtar kelime keşfini ve tahminlerini incele",
+  "Collect read-only repository observations": "Salt okunur depo gözlemlerini al",
+  "Manage explicit repository connections": "Açık onaylı depo bağlantılarını yönet",
+  "Track and inspect scheduled search-result observations": "Zamanlanmış arama sonucu gözlemlerini izle ve incele",
+  "Import and inspect Yandex Webmaster exports": "Yandex Webmaster dışa aktarımlarını içe aktar ve incele",
   "Evidence and action dashboard": "Kanıt ve eylem panosu",
   "What matters, why, and the next human action": "Önemli olanlar, nedenleri ve insanın sonraki adımı",
   "Unreviewed Turkish dashboard interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe pano arayüzü taslağı. Kayıtlı kaynak/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",

@@ -1,7 +1,9 @@
-import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
+import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
+import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
 type Sample = { engine: string; query: string; location_code: number; language_code: string; device: string; origin: string; max_cost_usd: string };
 type Row = { rank_group: number; rank_absolute: number; url: string; domain: string; matches_origin: boolean };
@@ -26,125 +28,128 @@ const text = (value: unknown): value is string => typeof value === 'string';
 @Component({
   selector: 'app-project-serp', imports: [RouterLink],
   template: `
-    <section class="workspace-panel" lang="en" aria-labelledby="serp-title">
-      <h1 id="serp-title">Search-result observations and schedules</h1>
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">Return to project dashboard</a></p>
-      <p>DataForSEO Google organic observations are separate from webmaster average position. Each paid request observes returned top-ten organic results
-        for one query, location, language and device. This is not a universal or personalized rank. A missing match means not observed here, not unranked.</p>
-      @if (error()) { <p role="alert">{{ error() }}</p> }
-      @if (message()) { <p role="status">{{ message() }}</p> }
-      @if (loading()) { <p role="status">Loading current private project access and history.</p> }
+    <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="serp-title">
+      <h1 id="serp-title">{{ t("Search-result observations and schedules") }}</h1>
+      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
+      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
+      <p>{{ t("DataForSEO Google organic observations are separate from webmaster average position. Each paid request observes returned top-ten organic results for one query, location, language and device. This is not a universal or personalized rank. A missing match means not observed here, not unranked.") }}</p>
+      @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
+      @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
+      @if (loading()) { <p role="status">{{ t("Loading current private project access and history.") }}</p> }
       @if (page(); as data) {
-        <p>Successful tracking history starts {{ data.history_started_at ?? 'with the first successful observation' }}.
-          This live endpoint cannot backfill earlier dates. Missed slots remain gaps.</p>
+        <p>{{ t("Successful tracking history starts") }} {{ data.history_started_at ?? t("with the first successful observation") }}{{ t(". This live endpoint cannot backfill earlier dates. Missed slots remain gaps.") }}</p>
         @if (data.capabilities; as capability) {
-          <p>Estimated provider cost USD{{ capability.estimated_task_cost_usd }} per request; review expires {{ capability.reviewed_until }}.
-            This is estimated exposure, not a provider-enforced spending cap. Only reviewed location/language codes are available.
-            Search operators, deeper results and paid AI extras are unavailable.</p>
+          <p>{{ t("Estimated provider cost USD") }}{{ capability.estimated_task_cost_usd }} {{ t("per request; review expires") }} {{ capability.reviewed_until }}{{ t(". This is estimated exposure, not a provider-enforced spending cap. Only reviewed location/language codes are available. Search operators, deeper results and paid AI extras are unavailable.") }}</p>
           @if (data.can_collect && data.can_manage) {
             <form #selectionForm (submit)="submit($event)">
-              <label for="serp-query">Tracked query</label><input id="serp-query" name="query" maxlength="200" required>
-              <label for="serp-origin">Exact project origin to match</label><select id="serp-origin" name="origin" required>
-                @for (origin of data.origins; track origin) { <option [value]="origin">{{ origin }}</option> }
+              <label for="serp-query">{{ t("Tracked query") }}</label><input lang="" id="serp-query" name="query" maxlength="200" required>
+              <label for="serp-origin">{{ t("Exact project origin to match") }}</label><select id="serp-origin" name="origin" required>
+                @for (origin of data.origins; track origin) { <option lang="" [value]="origin">{{ origin }}</option> }
               </select>
-              <label for="serp-location">Provider location</label><select id="serp-location" name="location" required>
-                @for (item of entries(capability.locations); track item[0]) { <option [value]="item[0]">{{ item[1] }} · {{ item[0] }}</option> }
+              <label for="serp-location">{{ t("Provider location") }}</label><select id="serp-location" name="location" required>
+                @for (item of entries(capability.locations); track item[0]) { <option lang="" [value]="item[0]">{{ item[1] }} · {{ item[0] }}</option> }
               </select>
-              <label for="serp-language">Provider language</label><select id="serp-language" name="language" required>
-                @for (item of entries(capability.languages); track item[0]) { <option [value]="item[0]">{{ item[1] }} · {{ item[0] }}</option> }
+              <label for="serp-language">{{ t("Provider language") }}</label><select id="serp-language" name="language" required>
+                @for (item of entries(capability.languages); track item[0]) { <option lang="" [value]="item[0]">{{ item[1] }} · {{ item[0] }}</option> }
               </select>
-              <label for="serp-device">Device</label><select id="serp-device" name="device"><option value="desktop">Desktop · Windows</option><option value="mobile">Mobile · Android</option></select>
-              <label for="serp-cost">Reserved estimated exposure per request, USD</label>
+              <label for="serp-device">{{ t("Device") }}</label><select id="serp-device" name="device"><option value="desktop">{{ t("Desktop · Windows") }}</option><option value="mobile">{{ t("Mobile · Android") }}</option></select>
+              <label for="serp-cost">{{ t("Reserved estimated exposure per request, USD") }}</label>
               <input id="serp-cost" name="cost" type="number" min="0.000001" max="1000" step="0.000001" required [value]="capability.estimated_task_cost_usd">
-              <label for="serp-mode">Collection choice</label><select id="serp-mode" name="mode"><option value="observe">One observation now</option><option value="create_schedule">Create a paused finite schedule</option></select>
-              <fieldset><legend>New schedule bounds (used only for a schedule)</legend>
-                <label for="serp-interval">Interval</label><select id="serp-interval" name="interval"><option value="1440">Daily</option><option value="10080">Weekly</option></select>
-                <label for="serp-occurrences">Maximum paid occurrences</label><input id="serp-occurrences" name="occurrences" type="number" min="1" max="30" value="7">
-                <label for="serp-lifetime">Fixed lifetime, days</label><input id="serp-lifetime" name="lifetime" type="number" min="2" max="30" value="14">
-                <label for="serp-total">Total estimated exposure, USD</label><input id="serp-total" name="total" type="number" min="0.000001" max="1000" step="0.000001">
+              <label for="serp-mode">{{ t("Collection choice") }}</label><select id="serp-mode" name="mode"><option value="observe">{{ t("One observation now") }}</option><option value="create_schedule">{{ t("Create a paused finite schedule") }}</option></select>
+              <fieldset><legend>{{ t("New schedule bounds (used only for a schedule)") }}</legend>
+                <label for="serp-interval">{{ t("Interval") }}</label><select id="serp-interval" name="interval"><option value="1440">{{ t("Daily") }}</option><option value="10080">{{ t("Weekly") }}</option></select>
+                <label for="serp-occurrences">{{ t("Maximum paid occurrences") }}</label><input id="serp-occurrences" name="occurrences" type="number" min="1" max="30" value="7">
+                <label for="serp-lifetime">{{ t("Fixed lifetime, days") }}</label><input id="serp-lifetime" name="lifetime" type="number" min="2" max="30" value="14">
+                <label for="serp-total">{{ t("Total estimated exposure, USD") }}</label><input id="serp-total" name="total" type="number" min="0.000001" max="1000" step="0.000001">
               </fieldset>
-              <p>Accepted requests consume reserved monthly exposure even if cancelled or unsuccessful. Schedules reserve each slot when queued,
-                stop on failure or lost access, and never buy missed observations in bulk.</p>
-              <label><input name="acknowledge" type="checkbox" required> I authorize sending this query and dimensions to DataForSEO and accept estimated paid exposure. Actual charges can differ.</label>
-              <button type="submit" [disabled]="busy() || loading()">Record selected collection decision</button>
+              <p>{{ t("Accepted requests consume reserved monthly exposure even if cancelled or unsuccessful. Schedules reserve each slot when queued, stop on failure or lost access, and never buy missed observations in bulk.") }}</p>
+              <label><input name="acknowledge" type="checkbox" required> {{ t("I authorize sending this query and dimensions to DataForSEO and accept estimated paid exposure. Actual charges can differ.") }}</label>
+              <button type="submit" [disabled]="busy() || loading()">{{ t("Record selected collection decision") }}</button>
             </form>
-          } @else { <p>Paid collection requires current manager access and an active organization allowance. Historical evidence remains available to readers.</p> }
-        } @else { <p>The platform operator must configure encrypted provider credentials, reviewed capabilities, pricing and a monthly exposure budget in the protected staff interface.</p> }
-        <h2>Observation history</h2>
+          } @else { <p>{{ t("Paid collection requires current manager access and an active organization allowance. Historical evidence remains available to readers.") }}</p> }
+        } @else { <p>{{ t("The platform operator must configure encrypted provider credentials, reviewed capabilities, pricing and a monthly exposure budget in the protected staff interface.") }}</p> }
+        <h2>{{ t("Observation history") }}</h2>
         <ul>@for (job of data.jobs; track job.id) {
-          <li>Observation {{ job.id }} · {{ job.status }} · {{ job.selection.query }} · {{ job.selection.engine }} · location {{ job.selection.location_code }}
+          <li>{{ t("Observation") }} {{ job.id }} · {{ job.status }} · <span lang="">{{ job.selection.query }}</span> · {{ job.selection.engine }} {{ t("· location") }} {{ job.selection.location_code }}
             · {{ job.selection.language_code }} · {{ job.selection.device }} · {{ job.created_at }}
-            <p>Request key {{ job.request_key }}. {{ job.attempted ? 'Provider request attempted' : 'No recorded paid attempt' }}.
-              Provider-reported cost USD{{ job.reported_cost_usd ?? 'unknown' }}. {{ job.error_category }}
-              @if (job.scheduled_for) { Scheduled slot {{ job.scheduled_for }}. }</p>
-            @if (job.source_current) { <button type="button" [disabled]="busy()" (click)="inspect(job.id)">Inspect observation {{ job.id }}</button> }
-            @else { <p>The original origin is no longer configured; evidence is withheld.</p> }
+            <p>{{ t("Request key") }} {{ job.request_key }}. {{ job.attempted ? t("Provider request attempted") : t("No recorded paid attempt") }}{{ t(". Provider-reported cost USD") }}{{ job.reported_cost_usd ?? t("unknown") }}. {{ job.error_category }}
+              @if (job.scheduled_for) { {{ t("Scheduled slot") }} {{ job.scheduled_for }}. }</p>
+            @if (job.source_current) { <button type="button" [disabled]="busy()" (click)="inspect(job.id)">{{ t("Inspect observation") }} {{ job.id }}</button> }
+            @else { <p>{{ t("The original origin is no longer configured; evidence is withheld.") }}</p> }
             @if (data.can_manage && (job.status === 'queued' || job.status === 'running')) {
-              <button type="button" [disabled]="busy()" (click)="cancel(job.id)">Cancel observation {{ job.id }}</button>
-              @if (job.cancel_requested) { <p>Cancellation requested. An already sent request can still be charged.</p> }
+              <button type="button" [disabled]="busy()" (click)="cancel(job.id)">{{ t("Cancel observation") }} {{ job.id }}</button>
+              @if (job.cancel_requested) { <p>{{ t("Cancellation requested. An already sent request can still be charged.") }}</p> }
             }
           </li>
-        } @empty { <li>No observations on this page.</li> }</ul>
-        @if (data.next_before !== null) { <button type="button" [disabled]="busy()" (click)="load(data.next_before, scheduleBefore)">Older observations</button> }
-        <h2>Finite schedules</h2>
+        } @empty { <li>{{ t("No observations on this page.") }}</li> }</ul>
+        @if (data.next_before !== null) { <button type="button" [disabled]="busy()" (click)="load(data.next_before, scheduleBefore)">{{ t("Older observations") }}</button> }
+        <h2>{{ t("Finite schedules") }}</h2>
         <ul>@for (schedule of data.schedules; track schedule.id) {
-          <li>Schedule {{ schedule.id }} · {{ schedule.sample.query }} · {{ schedule.sample.engine }} · {{ schedule.sample.location_code }}
+          <li>{{ t("Schedule") }} {{ schedule.id }} · <span lang="">{{ schedule.sample.query }}</span> · {{ schedule.sample.engine }} · {{ schedule.sample.location_code }}
             · {{ schedule.sample.language_code }} · {{ schedule.sample.device }} · {{ schedule.sample.origin }}
-            <p>{{ schedule.enabled ? 'Enabled' : 'Paused' }}; expires {{ schedule.expires_at }}; next slot {{ schedule.next_run_at ?? 'not enabled' }};
-              queued {{ schedule.queued_occurrences }}/{{ schedule.policy.max_occurrences }}; missed {{ schedule.skipped_occurrences }}.
-              Total estimated exposure USD{{ schedule.policy.total_max_cost_usd }}. {{ schedule.blocked_reason || schedule.last_error_category }}</p>
+            <p>{{ schedule.enabled ? t("Enabled") : t("Paused") }}{{ t("; expires") }} {{ schedule.expires_at }}{{ t("; next slot") }} {{ schedule.next_run_at ?? t("not enabled") }}{{ t("; queued") }} {{ schedule.queued_occurrences }}/{{ schedule.policy.max_occurrences }}{{ t("; missed") }} {{ schedule.skipped_occurrences }}{{ t(". Total estimated exposure USD") }}{{ schedule.policy.total_max_cost_usd }}. {{ schedule.blocked_reason || schedule.last_error_category }}</p>
             @if (data.can_manage) {
               <form (submit)="toggle($event, schedule)">
-                @if (!schedule.enabled) { <label><input name="acknowledge" type="checkbox" required> I authorize future paid requests under these unchanged bounds.</label> }
-                <button type="submit" [disabled]="busy() || !schedule.enabled && (!data.can_collect || !!schedule.blocked_reason)">{{ schedule.enabled ? 'Pause schedule' : 'Enable schedule' }} {{ schedule.id }}</button>
+                @if (!schedule.enabled) { <label><input name="acknowledge" type="checkbox" required> {{ t("I authorize future paid requests under these unchanged bounds.") }}</label> }
+                <button type="submit" [disabled]="busy() || !schedule.enabled && (!data.can_collect || !!schedule.blocked_reason)">{{ schedule.enabled ? t("Pause schedule") : t("Enable schedule") }} {{ schedule.id }}</button>
               </form>
             }
           </li>
-        } @empty { <li>No schedules on this page.</li> }</ul>
-        @if (data.next_schedule_before !== null) { <button type="button" [disabled]="busy()" (click)="load(before, data.next_schedule_before)">Older schedules</button> }
-        @if (before !== null || scheduleBefore !== null) { <button type="button" [disabled]="busy()" (click)="load()">Newest history</button> }
+        } @empty { <li>{{ t("No schedules on this page.") }}</li> }</ul>
+        @if (data.next_schedule_before !== null) { <button type="button" [disabled]="busy()" (click)="load(before, data.next_schedule_before)">{{ t("Older schedules") }}</button> }
+        @if (before !== null || scheduleBefore !== null) { <button type="button" [disabled]="busy()" (click)="load()">{{ t("Newest history") }}</button> }
       }
       @if (selected(); as job) {
         @if (job.evidence; as evidence) {
-          <h2>Observation {{ job.id }} · {{ evidence.observed_at }}</h2>
-          <p>Provider task {{ evidence.provider_task_id }}; collected {{ evidence.collected_at }}; {{ evidence.os }}.
-            Features: {{ evidence.features.join(', ') || 'none returned' }}. Non-organic features are labels, not organic ranks.</p>
-          <div class="table-scroll" role="region" aria-label="SERP organic observations" tabindex="0"><table>
-            <caption>Returned organic top-ten rows; exact origin matches are marked</caption>
-            <thead><tr><th scope="col">Organic rank</th><th scope="col">Absolute result position</th><th scope="col">Observed URL</th><th scope="col">Exact origin match</th></tr></thead>
-            <tbody>@for (row of evidence.rows; track row.rank_group) { <tr><td>{{ row.rank_group }}</td><td>{{ row.rank_absolute }}</td><td>{{ row.url }}</td><td>{{ row.matches_origin ? 'Yes' : 'No' }}</td></tr> }
-            @empty { <tr><td colspan="4">No organic rows returned; rank is unavailable.</td></tr> }</tbody>
-          </table></div><p>Private response fingerprint {{ evidence.source_sha256 }}. Raw responses are not retained.</p>
-        } @else { <p>Observation {{ job.id }} has no deliverable result yet. {{ job.error_category }}</p> }
+          <h2>{{ t("Observation") }} {{ job.id }} · {{ evidence.observed_at }}</h2>
+          <p>{{ t("Provider task") }} {{ evidence.provider_task_id }}{{ t("; collected") }} {{ evidence.collected_at }}; {{ evidence.os }}{{ t(". Features:") }} {{ evidence.features.join(', ') || t("none returned") }}{{ t(". Non-organic features are labels, not organic ranks.") }}</p>
+          <div class="table-scroll" role="region" [attr.aria-label]="t('SERP organic observations')" tabindex="0"><table>
+            <caption>{{ t("Returned organic top-ten rows; exact origin matches are marked") }}</caption>
+            <thead><tr><th scope="col">{{ t("Organic rank") }}</th><th scope="col">{{ t("Absolute result position") }}</th><th scope="col">{{ t("Observed URL") }}</th><th scope="col">{{ t("Exact origin match") }}</th></tr></thead>
+            <tbody>@for (row of evidence.rows; track row.rank_group) { <tr><td lang="">{{ row.rank_group }}</td><td lang="">{{ row.rank_absolute }}</td><td lang="">{{ row.url }}</td><td [attr.lang]="uiLanguage()">{{ row.matches_origin ? t("Yes") : t("No") }}</td></tr> }
+            @empty { <tr><td colspan="4">{{ t("No organic rows returned; rank is unavailable.") }}</td></tr> }</tbody>
+          </table></div><p>{{ t("Private response fingerprint") }} {{ evidence.source_sha256 }}{{ t(". Raw responses are not retained.") }}</p>
+        } @else { <p>{{ t("Observation") }} {{ job.id }} {{ t("has no deliverable result yet.") }} {{ job.error_category }}</p> }
       }
-      <h2>Reviewable search competitors</h2>
-      <button type="button" [disabled]="busy() || loading() || !page()" (click)="overlap()">Inspect bounded SERP overlap evidence</button>
+      <h2>{{ t("Reviewable search competitors") }}</h2>
+      <button type="button" [disabled]="busy() || loading() || !page()" (click)="overlap()">{{ t("Inspect bounded SERP overlap evidence") }}</button>
       @if (candidates(); as data) {
-        <p>Inspected {{ data.inspected_jobs }} of at most100 successful observations from the last90 days. {{ data.history_truncated ? 'Older records are excluded.' : '' }}
-          Domains appear for at least two distinct tracked queries within the same dimensions. This is not market share or proof of competition.
-          Review source observations before adding a competitor in project configuration; this screen adds none automatically.</p>
+        <p>{{ t("Inspected") }} {{ data.inspected_jobs }} {{ t("of at most100 successful observations from the last90 days.") }} {{ data.history_truncated ? t("Older records are excluded.") : '' }}
+          {{ t("Domains appear for at least two distinct tracked queries within the same dimensions. This is not market share or proof of competition. Review source observations before adding a competitor in project configuration; this screen adds none automatically.") }}</p>
         <ul>@for (item of data.candidates; track $index) {
-          <li>{{ item.domain }} · {{ item.engine }} · {{ item.location_code }} · {{ item.language_code }} · {{ item.device }} · {{ item.origin }}.
-            Queries: {{ item.queries.join('; ') }}. Source observation IDs: {{ item.job_ids.join(', ') }}.</li>
-        } @empty { <li>No supported overlap candidates in this bounded sample.</li> }</ul>
-        @if (data.has_more) { <p>Only the first20 candidates are shown.</p> }
+          <li>{{ item.domain }} · {{ item.engine }} · {{ item.location_code }} · {{ item.language_code }} · {{ item.device }} · {{ item.origin }}{{ t(". Queries:") }} <span lang="">{{ item.queries.join('; ') }}</span>{{ t(". Source observation IDs:") }} {{ item.job_ids.join(', ') }}.</li>
+        } @empty { <li>{{ t("No supported overlap candidates in this bounded sample.") }}</li> }</ul>
+        @if (data.has_more) { <p>{{ t("Only the first20 candidates are shown.") }}</p> }
       }
-      <button type="button" [disabled]="busy() || loading()" (click)="load(before, scheduleBefore)">Refresh current access and history</button>
+      <button type="button" [disabled]="busy() || loading()" (click)="load(before, scheduleBefore)">{{ t("Refresh current access and history") }}</button>
     </section>`,
   styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:48rem } fieldset { display:grid; gap:.5rem } li { margin-block:1rem } button { margin:.4rem } .table-scroll { overflow:auto } table { border-collapse:collapse } th,td { border:1px solid currentColor; padding:.5rem; text-align:start; vertical-align:top }`,
 })
 export class ProjectSerp implements OnInit {
+  readonly productLanguage = signal<'en' | 'tr'>('en');
+  readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
+  textLanguage(text: string) { return Object.hasOwn(serpTurkish, text) ? this.uiLanguage() : 'en'; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? serpTurkish[text] ?? text : text; }
   @ViewChild('selectionForm') form?: ElementRef<HTMLFormElement>;
   organizationId = 0; projectId = 0; before: number | null = null; scheduleBefore: number | null = null;
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly selected = signal<Job | null>(null); readonly candidates = signal<Overlap | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
-  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef) {}
+  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
+    effect(() => title.setTitle(`${this.t('Search-result observations and schedules')} — OrganicSEOOps`));
+  }
   ngOnInit() {
+    void this.loadProductLanguage();
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
       this.clear(); this.organizationId = Number(params.get('organizationId')); this.projectId = Number(params.get('projectId')); void this.load();
     });
     this.destroy.onDestroy(() => this.clear());
+  }
+  private async loadProductLanguage() {
+    try {
+      const result = await this.api.productLanguage();
+      if (!this.destroy.destroyed && result.status === 200 && isProductLanguageResult(result.body)) this.productLanguage.set(result.body['language']);
+    } catch { /* Keep English when the private preference is unavailable. */ }
   }
   entries(values: Record<string, string>) { return Object.entries(values); }
   private clear() {
@@ -279,3 +284,107 @@ export class ProjectSerp implements OnInit {
     finally { if (this.current(generation)) this.busy.set(false); }
   }
 }
+
+const serpTurkish: Readonly<Record<string, string>> = {
+  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
+  "Return to project dashboard": "Proje panosuna dön",
+  "Search-result observations and schedules": "Arama sonucu gözlemleri ve zamanlamalar",
+  "DataForSEO Google organic observations are separate from webmaster average position. Each paid request observes returned top-ten organic results for one query, location, language and device. This is not a universal or personalized rank. A missing match means not observed here, not unranked.": "DataForSEO Google organik gözlemleri, webmaster ortalama konumundan ayrıdır. Her ücretli istek tek sorgu, konum, dil ve cihaz için dönen ilk on organik sonucu gözlemler. Bu evrensel veya kişiselleştirilmiş sıralama değildir. Eşleşmenin eksik olması sıralamasızlık değil, burada gözlenmemiş olmasıdır.",
+  "Loading current private project access and history.": "Güncel özel proje erişimi ve geçmişi yükleniyor.",
+  "Successful tracking history starts": "Başarılı izleme geçmişinin başlangıcı:",
+  ". This live endpoint cannot backfill earlier dates. Missed slots remain gaps.": ". Bu canlı uç nokta önceki tarihleri dolduramaz. Kaçırılan zamanlar boşluk olarak kalır.",
+  "Estimated provider cost USD": "Tahmini sağlayıcı maliyeti USD",
+  "per request; review expires": "istek başına; incelemenin bitişi",
+  ". This is estimated exposure, not a provider-enforced spending cap. Only reviewed location/language codes are available. Search operators, deeper results and paid AI extras are unavailable.": ". Bu tahmini maliyet riskidir; sağlayıcının uyguladığı harcama üst sınırı değildir. Yalnızca incelenmiş konum ve dil kodları kullanılabilir. Arama operatörleri, daha derin sonuçlar ve ücretli yapay zekâ ekleri kullanılamaz.",
+  "Tracked query": "İzlenen sorgu",
+  "Exact project origin to match": "Eşleştirilecek tam proje kaynak adresi",
+  "Provider location": "Sağlayıcı konumu",
+  "Provider language": "Sağlayıcı dili",
+  "Device": "Cihaz",
+  "Desktop · Windows": "Masaüstü · Windows",
+  "Mobile · Android": "Mobil · Android",
+  "Reserved estimated exposure per request, USD": "İstek başına ayrılan tahmini maliyet, USD",
+  "Collection choice": "Toplama seçimi",
+  "One observation now": "Şimdi tek gözlem",
+  "Create a paused finite schedule": "Duraklatılmış sonlu zamanlama oluştur",
+  "New schedule bounds (used only for a schedule)": "Yeni zamanlama sınırları (yalnızca zamanlama için)",
+  "Interval": "Aralık",
+  "Daily": "Günlük",
+  "Weekly": "Haftalık",
+  "Maximum paid occurrences": "En çok ücretli çalışma sayısı",
+  "Fixed lifetime, days": "Sabit geçerlilik süresi, gün",
+  "Total estimated exposure, USD": "Toplam tahmini maliyet, USD",
+  "Accepted requests consume reserved monthly exposure even if cancelled or unsuccessful. Schedules reserve each slot when queued, stop on failure or lost access, and never buy missed observations in bulk.": "Kabul edilen istekler iptal edilse veya başarısız olsa bile ayrılan aylık maliyet bütçesini tüketir. Zamanlamalar her çalışmanın bütçesini kuyruğa alınırken ayırır, hata veya erişim kaybında durur ve kaçırılan gözlemleri topluca satın almaz.",
+  "I authorize sending this query and dimensions to DataForSEO and accept estimated paid exposure. Actual charges can differ.": "Bu sorgu ve boyutların DataForSEO'ya gönderilmesine izin veriyorum ve tahmini ücretli maliyeti kabul ediyorum. Gerçek ücretler farklı olabilir.",
+  "Record selected collection decision": "Seçilen toplama kararını kaydet",
+  "Paid collection requires current manager access and an active organization allowance. Historical evidence remains available to readers.": "Ücretli toplama için güncel yönetici erişimi ve etkin kuruluş kullanım hakkı gerekir. Geçmiş kanıtlar okuyuculara açık kalır.",
+  "The platform operator must configure encrypted provider credentials, reviewed capabilities, pricing and a monthly exposure budget in the protected staff interface.": "Platform işletmecisi korumalı personel arayüzünde şifreli sağlayıcı kimlik bilgilerini, incelenmiş yetenekleri, fiyatlandırmayı ve aylık maliyet bütçesini yapılandırmalıdır.",
+  "Observation history": "Gözlem geçmişi",
+  "Observation": "Gözlem",
+  "· location": "· konum",
+  "Request key": "İstek anahtarı",
+  ". Provider-reported cost USD": ". Sağlayıcının bildirdiği maliyet USD",
+  "Scheduled slot": "Planlanan zaman",
+  "Inspect observation": "Gözlemi incele",
+  "The original origin is no longer configured; evidence is withheld.": "Özgün kaynak adresi artık yapılandırılmamış; kanıt gösterilmiyor.",
+  "Cancel observation": "Gözlemi iptal et",
+  "Cancellation requested. An already sent request can still be charged.": "İptal istendi. Gönderilmiş bir istek yine de ücretlendirilebilir.",
+  "No observations on this page.": "Bu sayfada gözlem yok.",
+  "Older observations": "Daha eski gözlemler",
+  "Finite schedules": "Sonlu zamanlamalar",
+  "Schedule": "Zamanlama",
+  "; expires": "; sona erme",
+  "; next slot": "; sonraki çalışma",
+  "; queued": "; kuyrukta",
+  "; missed": "; kaçırılan",
+  ". Total estimated exposure USD": ". Toplam tahmini maliyet USD",
+  "I authorize future paid requests under these unchanged bounds.": "Bu değişmemiş sınırlar altındaki gelecekteki ücretli isteklere izin veriyorum.",
+  "No schedules on this page.": "Bu sayfada zamanlama yok.",
+  "Older schedules": "Daha eski zamanlamalar",
+  "Newest history": "En yeni geçmiş",
+  "Provider task": "Sağlayıcı görevi",
+  "; collected": "; alınma zamanı",
+  ". Features:": ". Özellikler:",
+  ". Non-organic features are labels, not organic ranks.": ". Organik olmayan özellikler etiketlerdir, organik sıralamalar değildir.",
+  "Returned organic top-ten rows; exact origin matches are marked": "Dönen ilk on organik satır; tam kaynak eşleşmeleri işaretlidir",
+  "Organic rank": "Organik sıra",
+  "Absolute result position": "Mutlak sonuç konumu",
+  "Observed URL": "Gözlenen URL",
+  "Exact origin match": "Tam kaynak eşleşmesi",
+  "No organic rows returned; rank is unavailable.": "Organik satır dönmedi; sıra kullanılamıyor.",
+  "Private response fingerprint": "Özel yanıtın parmak izi",
+  ". Raw responses are not retained.": ". Ham yanıtlar saklanmaz.",
+  "has no deliverable result yet.": "için henüz gösterilebilir sonuç yok.",
+  "Reviewable search competitors": "İncelenebilir arama rakipleri",
+  "Inspect bounded SERP overlap evidence": "Sınırlı SERP örtüşme kanıtını incele",
+  "Inspected": "İncelenen",
+  "of at most100 successful observations from the last90 days.": "/ son 90 gündeki en çok 100 başarılı gözlem.",
+  "Domains appear for at least two distinct tracked queries within the same dimensions. This is not market share or proof of competition. Review source observations before adding a competitor in project configuration; this screen adds none automatically.": "Alan adları aynı boyutlar içinde en az iki farklı izlenen sorguda görünür. Bu pazar payı veya rekabet kanıtı değildir. Proje yapılandırmasına rakip eklemeden önce kaynak gözlemleri inceleyin; bu ekran otomatik rakip eklemez.",
+  ". Queries:": ". Sorgular:",
+  ". Source observation IDs:": ". Kaynak gözlem kimlikleri:",
+  "No supported overlap candidates in this bounded sample.": "Bu sınırlı örneklemde desteklenen örtüşme adayı yok.",
+  "Only the first20 candidates are shown.": "Yalnızca ilk 20 aday gösterilir.",
+  "Refresh current access and history": "Güncel erişimi ve geçmişi yenile",
+  "SERP organic observations": "SERP organik gözlemleri",
+  "with the first successful observation": "ilk başarılı gözlem",
+  "Provider request attempted": "Sağlayıcı isteği denendi",
+  "No recorded paid attempt": "Kayıtlı ücretli deneme yok",
+  "unknown": "bilinmiyor",
+  "Enabled": "Etkin",
+  "Paused": "Duraklatıldı",
+  "not enabled": "etkin değil",
+  "Pause schedule": "Zamanlamayı duraklat",
+  "Enable schedule": "Zamanlamayı etkinleştir",
+  "none returned": "dönmedi",
+  "Yes": "Evet",
+  "No": "Hayır",
+  "Older records are excluded.": "Daha eski kayıtlar kapsam dışıdır.",
+  "Private data cleared while hidden. Refresh access to continue.": "Ekran gizlenirken özel veriler temizlendi. Devam etmek için erişimi yenileyin.",
+  "Private SERP history unavailable. Refresh current project access.": "Özel SERP geçmişi kullanılamıyor. Güncel proje erişimini yenileyin.",
+  "Observation recorded. Refresh history for completion. Unknown outcomes are never retried automatically.": "Gözlem kaydedildi. Tamamlanma için geçmişi yenileyin. Sonucu bilinmeyen işlemler otomatik tekrarlanmaz.",
+  "Paused finite schedule recorded. Review its bounds and explicitly enable it below.": "Duraklatılmış sonlu zamanlama kaydedildi. Sınırlarını inceleyin ve aşağıda açıkça etkinleştirin.",
+  "Collection decision unconfirmed. Refresh history; submitting the same unchanged selection keeps its request key, including after navigation.": "Toplama kararı doğrulanmadı. Geçmişi yenileyin; aynı değişmemiş seçimi göndermek, sayfadan ayrıldıktan sonra da aynı istek anahtarını korur.",
+  "Observation unavailable. Refresh current source and project access.": "Gözlem kullanılamıyor. Güncel kaynak ve proje erişimini yenileyin.",
+  "Control decision unconfirmed. Refresh schedule and observation status.": "Kontrol kararı doğrulanmadı. Zamanlama ve gözlem durumunu yenileyin.",
+  "Bounded overlap evidence unavailable. Refresh current project access.": "Sınırlı örtüşme kanıtı kullanılamıyor. Güncel proje erişimini yenileyin."
+};

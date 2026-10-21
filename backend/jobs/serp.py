@@ -126,7 +126,7 @@ def queue_observation(*, project, actor, data, revision, request_key, schedule=N
         if JobRun.objects.filter(project=project, handler=HANDLER, input_snapshot=data,
             status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
             raise ValidationError("This exact observation already has unfinished work.")
-        if JobRun.objects.filter(handler=HANDLER, status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
+        if JobRun.objects.filter(handler__in=[HANDLER, "discover_external_keywords", "collect_backlink_index"], status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
             raise SerpCapacityError("The shared provider already has unfinished work; wait before another paid request.")
         config.budget_month, config.reserved_exposure_usd = month, reserved + money(data["max_cost_usd"])
         config.save(update_fields=["budget_month", "reserved_exposure_usd", "updated_at"])
@@ -267,8 +267,11 @@ def _finish(job_id, *, output=None, error="", cost=None):
         step = job.steps.filter(sequence=1).first()
         if cost is not None and Decimal(cost) > money(job.input_snapshot["max_cost_usd"]):
             config.enabled = False
+            config.keyword_enabled = False
+            config.backlink_enabled = False
             config.revision += 1
-            config.save()
+            SerpConfiguration.objects.filter(pk=config.pk).update(enabled=False, keyword_enabled=False, backlink_enabled=False,
+                revision=config.revision, updated_at=timezone.now())
             error = "reported_cost_exceeded_estimate"
         try:
             _authority(job.project, job.actor, job.input_snapshot)

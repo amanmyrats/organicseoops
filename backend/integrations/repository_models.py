@@ -7,7 +7,8 @@ from django.utils import timezone
 
 
 class RepositoryApplication(models.Model):
-    key = models.CharField(max_length=8, default="primary", unique=True, editable=False)
+    key = models.CharField(max_length=8, default="primary", unique=True,
+        choices=[("primary", "Read-only observations"), ("write", "Reviewed branch and draft PR")])
     app_id = models.PositiveBigIntegerField()
     client_id = models.CharField(max_length=128)
     redirect_uri = models.URLField(max_length=512)
@@ -21,10 +22,14 @@ class RepositoryApplication(models.Model):
         import re
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.client_id):
             raise ValidationError("Use the GitHub App's exact client identifier.")
-        callback_uri(self.redirect_uri)
-        if (self.key != "primary" or type(self.app_id) is not int or not 0 < self.app_id < 2**53
+        callback_uri(self.redirect_uri, purpose=self.key)
+        if self.pk and RepositoryApplication.objects.get(pk=self.pk).key != self.key:
+            raise ValidationError("An existing application's consent purpose is immutable.")
+        if (self.key not in {"primary", "write"} or type(self.app_id) is not int or not 0 < self.app_id < 2**53
             or not self.encrypted_secrets.startswith("v1:")):
             raise ValidationError("Configure an exact GitHub App and encrypted operator secrets.")
+        if RepositoryApplication.objects.exclude(pk=self.pk).filter(app_id=self.app_id).exists():
+            raise ValidationError("Read-only and publication use separate least-privilege GitHub Apps.")
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -111,7 +116,7 @@ class RepositoryGrant(models.Model):
             or not timezone.is_aware(self.expires_at)):
             raise ValidationError("Repository grant must match its exact consumed source selection.")
         if self.state == "active" and (not self.github_user_id or not self.installation_id or not self.revision):
-            raise ValidationError("Active read-only grants need verified provider identity and installation.")
+            raise ValidationError("Active repository grants need verified provider identity and installation.")
 
     def save(self, *args, **kwargs):
         if not self._state.adding:

@@ -8,7 +8,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 from django.apps import apps
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.files.storage import storages
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
@@ -150,15 +150,46 @@ def _row(record, fields):
                 row["scope"] = "historical_root_npm_lockfile_reported_public_registry_packages_osv_matches_not_installed_manifest_consistency_or_complete_security_assessment"
             if job.input_snapshot["operation"] == "selected_python_call_observations":
                 row["scope"] = "historical_selected_python_call_syntax_locations_not_execution_alias_dataflow_or_exploitability_proof"
+            if job.input_snapshot["operation"] == "selected_python_patch_generation":
+                row["scope"] = "historical_isolated_single_turn_model_patch_source_context_matched_checks_unrun_not_approved_or_implemented"
+            if job.input_snapshot["operation"] == "reviewed_python_patch_checks":
+                row["scope"] = "historical_explicit_selected_repository_python_command_exit_not_full_suite_fix_security_or_deployment_proof"
+            if job.input_snapshot["operation"] == "reviewed_python_patch_publication":
+                row["scope"] = "historical_explicit_reviewed_branch_draft_pr_receipts_not_merge_deployment_or_fix_proof"
+                from jobs.repository_publication import projection
+                row["publication"] = _safe(projection(job, current_source=row["source_current"]))
             if record._meta.label == "jobs.JobStep" and record.name == SANDBOX:
                 row["output"] = {"cleanup_confirmed": record.output.get("cleanup_confirmed") is True}
+                if job.input_snapshot["operation"] == "reviewed_python_patch_checks" and row["source_current"]:
+                    from jobs.repository_checks import observation_summary
+                    row["output"]["check_observation"] = _safe(observation_summary(job, record))
             if record._meta.label == "jobs.JobRun":
                 source = {key: job.config_snapshot[key] for key in ("provider", "repository", "repository_id", "commit_sha", "permissions", "method")}
                 row["config_snapshot"] = source
                 if row.get("output"):
                     row["output"] = {**row["output"], "source": source}
+            if record._meta.label == "jobs.JobStep":
+                from jobs import repository_patches as patches
+                if record.name in patches.STAGES:
+                    row["scope"] = "historical_human_supplied_patch_review_checks_unrun_applicability_unverified_no_repository_effect"
+                    try:
+                        row["output"] = _safe(patches.payload(record, job.actor, detailed=True))
+                    except (ObjectDoesNotExist, PermissionDenied, ValidationError, KeyError, TypeError, ValueError):
+                        row["source_current"] = False
             if not row["source_current"] and "output" in row:
                 row["output"] = {"state": "repository_source_authority_unavailable"}
+        if job.handler == "collect_backlink_index":
+            from jobs.backlink_index import source_current
+            row["source_current"] = source_current(job)
+            row["scope"] = "historical_bounded_provider_index_observations_not_complete_backlink_anchor_profile_or_current_lost_broken_link_verification"
+            if not row["source_current"] and "output" in row:
+                row["output"] = {"state": "original_backlink_target_authority_unavailable"}
+        if job.handler == "discover_external_keywords":
+            from .services import project_has_origin
+            row["source_current"] = project_has_origin(job.project, job.input_snapshot["origin"])
+            row["scope"] = "historical_provider_keyword_estimates_by_market_language_method_not_first_party_measurements_or_complete_demand"
+            if not row["source_current"] and "output" in row:
+                row["output"] = {"state": "original_origin_unavailable"}
         if job.handler == "collect_serp":
             from .services import project_has_origin
             row["source_current"] = project_has_origin(job.project, job.input_snapshot["origin"])

@@ -6,6 +6,8 @@ import { AccountApi, ApiResult } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
 const POLICY = 'authority-human-link-v1';
+type IndexReference = { method: string; job_id: number; row_index: number; snapshot_sha256: string; row_sha256: string; collected_at: string };
+type IndexCandidate = { reference: IndexReference; source_url: string; target_url: string; origin: string };
 type Target = { method: string; project_id: number; configuration_revision: number; origin: string;
   verification_id: number; verified_at: string; crawl_page_id: number; crawl_run_id: number; job_id: number;
   requested_url: string; final_url: string; observed_at: string; completed_at: string; content_observed_at: string;
@@ -17,7 +19,7 @@ type Recovery = { method: string; project_id: number; target_evidence: Target; a
   action_id: string; action_revision: number; state: string; action_kind: string; affected_urls: string[];
   assignee_id: number; acceptance_criteria: string; opportunity_id: number; finding_id: number; diagnostics_id: number;
   site_approval_review_id: number | null; implemented_at: string | null; interpretation: string };
-type Intake = { policy: string; source_kind: string; configuration_revision: number; origin: string; crawl_page_id: number;
+type Intake = { index_source?: IndexReference; policy: string; source_kind: string; configuration_revision: number; origin: string; crawl_page_id: number;
   observation_reference: string; source_url: string; target_url: string; observed_at: string; status: string;
   coverage: string; surface: string; href: string; anchor_text: string; rel: string; evidence_note: string;
   use_permission: boolean; storage_permission: boolean; not_restricted_provider_copy: boolean; no_personal_payload: boolean };
@@ -26,7 +28,7 @@ type Review = { id: number; link_id: string; project_id: number; revision: numbe
   target_evidence: Target; proposal: Proposal; recovery_action_review_id: number | null; recovery_evidence: Recovery | Record<string, never>;
   assignee_id: number; reason: string; approved_at: string | null; executed_at: string | null; execution_note: string;
   created_at: string; source_current: boolean; is_latest: boolean; effective_approval: boolean; scope: string; execution_state: string };
-type Context = { organization_id: number; project_id: number; policy: string; can_review: boolean; targets: Target[];
+type Context = { index_candidates: IndexCandidate[]; organization_id: number; project_id: number; policy: string; can_review: boolean; targets: Target[];
   recovery_actions: Recovery[]; assignees: { id: number }[]; candidates_has_more: boolean; reviews: Review[]; has_more: boolean;
   source_basis: string; sending: string; independent_external_verification: string; lost_unlinked_links: string };
 type Pending = { data: Record<string, unknown>; linkId?: string; target: Target; recovery: Recovery | Record<string, never> };
@@ -93,12 +95,23 @@ function isRecovery(value: unknown, project: number): value is Recovery {
     && (row.implemented_at === null || aware(row.implemented_at))
     && row.interpretation === 'existing_separately_approved_own_page_action_not_outreach_or_external_link_recovery_proof';
 }
+function isIndexReference(value: unknown): value is IndexReference {
+  if (!object(value)) return false;
+  return Object.keys(value).length === 6 && value['method'] === 'authority-backlink-reference-v1'
+    && positive(value['job_id']) && Number.isInteger(value['row_index']) && Number(value['row_index']) >= 0 && Number(value['row_index']) < 20
+    && ['snapshot_sha256', 'row_sha256'].every((key) => typeof value[key] === 'string' && /^[a-f0-9]{64}$/.test(value[key]))
+    && aware(value['collected_at']) && Date.parse(value['collected_at']) <= Date.now();
+}
 function isIntake(value: unknown, target: Target): value is Intake {
   if (!object(value)) return false;
   const row = value as unknown as Intake;
   const fields = ['policy', 'source_kind', 'configuration_revision', 'origin', 'crawl_page_id', 'observation_reference',
     'source_url', 'target_url', 'observed_at', 'status', 'coverage', 'surface', 'href', 'anchor_text', 'rel', 'evidence_note',
     'use_permission', 'storage_permission', 'not_restricted_provider_copy', 'no_personal_payload'];
+  if (Object.hasOwn(value, 'index_source')) {
+    if (!isIndexReference(value['index_source'])) return false;
+    fields.push('index_source');
+  }
   return Object.keys(value).length === fields.length && fields.every((key) => Object.hasOwn(value, key))
     && row.policy === POLICY && row.source_kind === 'customer_manual_link_observation'
     && row.configuration_revision === target.configuration_revision && row.origin === target.origin
@@ -142,6 +155,14 @@ function isReview(value: unknown, project: number): value is Review {
 }
 
 const authorityLinksTurkish: Record<string, string> = {
+  'Optional stored backlink reference': 'İsteğe bağlı kayıtlı geri bağlantı referansı',
+  'Independent report without an index reference': 'Dizin referansı olmayan bağımsız bildirim',
+  'Stored reference outside this recent list': 'Bu güncel listenin dışındaki kayıtlı referans',
+  'Recent index candidates cover at most five snapshots and twenty rows each. Absence proves neither a lost link nor an unlinked mention.': 'Son dizin adayları en fazla beş anlık görüntüyü ve her birinde yirmi satırı kapsar. Yokluk, kayıp bağlantıyı veya bağlantısız bahsedilmeyi kanıtlamaz.',
+  'Supply your own independent observation below. Do not copy index dates, text or flags into the human report. The selected source and target URLs must match exactly.': 'Aşağıya kendi bağımsız gözleminizi girin. Dizin tarihlerini, metnini veya göstergelerini insan bildirimine kopyalamayın. Seçilen kaynak ve hedef URL’leri tam olarak eşleşmelidir.',
+  'Exact index provenance; separate from the human observation': 'Tam dizin kaynağı; insan gözleminden ayrıdır',
+  'Inspect private index history and its coverage': 'Özel dizin geçmişini ve kapsamını inceleyin',
+  'Index reference changed or source/target URLs do not match. Refresh or explicitly choose an independent report without a reference.': 'Dizin referansı değişti veya kaynak/hedef URL’leri eşleşmiyor. Yenileyin ya da açıkça referanssız bağımsız bildirim seçin.',
   "Private human link and recovery review": "Özel insan bağlantı ve kurtarma incelemesi",
   "Human link reports and separate destination recovery review": "İnsan bağlantı bildirimleri ve ayrı hedef kurtarma incelemesi",
   "Organization": "Kuruluş",
@@ -329,6 +350,10 @@ const authorityLinksTurkish: Record<string, string> = {
 {{ t("Rel:") }} <span [attr.lang]="row.intake.rel ? '' : uiLanguage()">{{ row.intake.rel || t("Absent") }}</span>
 {{ t("Human evidence note:") }} <span lang="">{{ row.intake.evidence_note }}</span></pre>
             <details><summary>{{ t("Exact original report and rights declarations (not legal verification)") }}</summary><pre><span lang="en">{{ json(row.intake) }}</span></pre></details>
+            @if (row.intake.index_source; as reference) {
+              <details><summary>{{ t('Exact index provenance; separate from the human observation') }}</summary><pre lang="en">{{ json(reference) }}</pre></details>
+              <a [routerLink]="['/app/backlinks', organizationId, projectId]">{{ t('Inspect private index history and its coverage') }}</a>
+            }
             <h3>{{ t("Separate dated own-target HTTP evidence") }}</h3>
             <p><a [href]="safeUrl(row.intake.target_url)" target="_blank" rel="noopener noreferrer"><span lang="">{{ row.intake.target_url }}</span></a> {{ t("· observed") }} <span lang="en">{{ row.target_evidence.observed_at }}</span> {{ t("· HTTP") }} <span [attr.lang]="row.target_evidence.status_code === null || row.target_evidence.status_code === undefined ? uiLanguage() : 'en'">{{ row.target_evidence.status_code ?? t("Unavailable") }}</span> · <span lang="en">{{ row.target_evidence.state }}</span>.</p>
             <p>{{ t("Private body readback:") }} <span lang="en">{{ row.target_evidence.raw_body_readback }}</span>{{ t(". Content date") }} <span lang="en">{{ row.target_evidence.content_observed_at }}</span>{{ t("; 304 reuse is not a newly observed success. Whole-site coverage, current usefulness and external link recovery remain unestablished.") }}</p>
@@ -385,11 +410,24 @@ const authorityLinksTurkish: Record<string, string> = {
             @if (info.candidates_has_more) { <p>{{ t("Only bounded recent target/recovery/assignee candidates are shown; inventory is partial.") }}</p> }
             <form (submit)="saveDraft($event)"><fieldset [disabled]="busy()"><legend>{{ t("Original external report and separate current own-target evidence") }}</legend>
               <label for="link-target">{{ t("Actual current own-target crawl observation") }}</label>
-              <select id="link-target" name="target" required [value]="targetSelection()" (change)="targetSelection.set($any($event.target).value)">
+              <select id="link-target" name="target" required [value]="targetSelection()" (change)="targetSelection.set($any($event.target).value); indexSelection.set('')">
                 <option value="">{{ t("Choose actual stored target") }}</option>
                 @for (row of info.targets; track row.crawl_page_id) { <option lang="" [value]="row.crawl_page_id">{{ row.requested_url }} · {{ row.observed_at }} {{ t("· HTTP") }} {{ row.status_code ?? t("Unavailable") }}</option> }
               </select>
               @if (chosenTarget(); as target) { <details><summary>{{ t("Selected exact dated HTTP/verification/configuration/coverage snapshot") }}</summary><pre><span lang="en">{{ json(target) }}</span></pre></details> }
+              <label for="link-index">{{ t('Optional stored backlink reference') }}</label>
+              <select id="link-index" name="index_source" [value]="indexSelection()" (change)="indexSelection.set($any($event.target).value)">
+                <option value="">{{ t('Independent report without an index reference') }}</option>
+                @if (editing()?.intake?.index_source && !indexCandidates().some(matchesSelectedIndex)) {
+                  <option [value]="indexKey(editing()!.intake.index_source!)">{{ t('Stored reference outside this recent list') }}</option>
+                }
+                @for (candidate of indexCandidates(); track indexKey(candidate.reference)) {
+                  <option lang="" [value]="indexKey(candidate.reference)">{{ candidate.reference.job_id }} / {{ candidate.reference.row_index }} · {{ candidate.source_url }} · {{ candidate.reference.collected_at }}</option>
+                }
+              </select>
+              <p>{{ t('Recent index candidates cover at most five snapshots and twenty rows each. Absence proves neither a lost link nor an unlinked mention.') }}</p>
+              <p>{{ t('Supply your own independent observation below. Do not copy index dates, text or flags into the human report. The selected source and target URLs must match exactly.') }}</p>
+              <a [routerLink]="['/app/backlinks', organizationId, projectId]">{{ t('Inspect private index history and its coverage') }}</a>
               <label for="link-reference">{{ t("Opaque independent observation reference (no personal identifier)") }}</label><input lang="en" id="link-reference" name="observation_reference" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}" required [value]="editing()?.intake?.observation_reference || ''" />
               <label for="link-source">{{ t("Original external HTTPS source URL (no query, fragment or credentials)") }}</label><input lang="" id="link-source" name="source_url" type="url" maxlength="1024" required [value]="editing()?.intake?.source_url || ''" />
               <label for="link-observed">{{ t("Original aware observation date, including offset (preserved unchanged, e.g. 2026-01-01T12:00:00+03:00)") }}</label><input lang="en" id="link-observed" name="observed_at" type="text" maxlength="64" required [value]="editing()?.intake?.observed_at || ''" />
@@ -428,7 +466,7 @@ const authorityLinksTurkish: Record<string, string> = {
               <label><input name="no_personal_payload" type="checkbox" required />{{ t("This minimized report has no personal payload, contact identities or secrets.") }}</label>
               <label><input name="outreach_permission" type="checkbox" />{{ t("I separately have permission for proposed manual outreach. A reported link does not grant it.") }}</label>
               <button type="submit" [disabled]="!chosenTarget()">{{ t("Save new unapproved human draft revision") }}</button>
-              @if (editing()) { <button type="button" (click)="editing.set(null); targetSelection.set(''); actionSelection.set('verify_source')">{{ t("Cancel correction") }}</button> }
+              @if (editing()) { <button type="button" (click)="editing.set(null); indexSelection.set(''); targetSelection.set(''); actionSelection.set('verify_source')">{{ t("Cancel correction") }}</button> }
             </fieldset></form>
           }
         } @else if (!info.can_review) { <p>{{ t("Read-only history. Current verified owner/admin authority is required for intake and every human decision.") }}</p> }
@@ -445,6 +483,7 @@ export class AuthorityLinks implements OnInit {
   t(text: string) { return this.uiLanguage() === 'tr' ? authorityLinksTurkish[text] ?? text : text; }
   readonly context = signal<Context | null>(null); readonly selected = signal<Review | null>(null);
   readonly editing = signal<Review | null>(null); readonly historyRows = signal<Review[]>([]); readonly historyMore = signal(false);
+  readonly indexSelection = signal('');
   readonly targetSelection = signal(''); readonly actionSelection = signal('verify_source');
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
   readonly pending = signal<Pending | null>(null); readonly notFound = signal(false);
@@ -474,8 +513,12 @@ export class AuthorityLinks implements OnInit {
   json(value: unknown) { return JSON.stringify(value, null, 2); }
   private clear() {
     this.context.set(null); this.selected.set(null); this.editing.set(null); this.historyRows.set([]); this.historyMore.set(false);
-    this.pending.set(null); this.notFound.set(false); this.targetSelection.set(''); this.actionSelection.set('verify_source'); this.selectionGeneration++;
+    this.pending.set(null); this.notFound.set(false); this.indexSelection.set(''); this.targetSelection.set(''); this.actionSelection.set('verify_source'); this.selectionGeneration++;
   }
+  indexKey(reference: IndexReference) { return `${reference.job_id}:${reference.row_index}`; }
+  indexCandidates() { const target = this.chosenTarget(); return this.context()?.index_candidates.filter((row) =>
+    row.origin === target?.origin && row.target_url === target?.requested_url) || []; }
+  matchesSelectedIndex = (row: IndexCandidate) => this.indexKey(row.reference) === this.indexKey(this.editing()!.intake.index_source!);
   chosenTarget() { return this.context()?.targets.find((row) => String(row.crawl_page_id) === this.targetSelection()); }
   recoveryCandidates() { const target = this.chosenTarget(); return this.context()?.recovery_actions.filter((row) => same(row.target_evidence, target)) || []; }
   canAdvance(row: Review) { return !!row.proposal.draft_text.trim() && (row.proposal.action !== 'request_source_correction'
@@ -486,6 +529,10 @@ export class AuthorityLinks implements OnInit {
       || info.policy !== POLICY || typeof info.can_review !== 'boolean' || typeof info.candidates_has_more !== 'boolean'
       || info.source_basis !== 'actual_own_target_http_and_separate_page_action_no_external_report'
       || info.sending !== 'unavailable' || info.independent_external_verification !== 'unavailable' || info.lost_unlinked_links !== 'not_established'
+      || !Array.isArray(info.index_candidates) || info.index_candidates.length > 100
+      || !info.index_candidates.every((row) => object(row) && isIndexReference(row.reference)
+        && !!safeUrl(row.source_url) && !!safeUrl(row.target_url)
+        && Array.isArray(info.targets) && info.targets.some((target) => target.origin === row.origin && target.requested_url === row.target_url))
       || !Array.isArray(info.targets) || info.targets.length > 20 || !info.targets.every((row) => isTarget(row, this.projectId))
       || !Array.isArray(info.recovery_actions) || info.recovery_actions.length > 20
       || !info.recovery_actions.every((row) => isRecovery(row, this.projectId) && info.targets.some((target) => same(target, row.target_evidence)))
@@ -505,7 +552,7 @@ export class AuthorityLinks implements OnInit {
   async inspect(id: string) {
     if (this.busy() || this.pending()) return;
     const generation = this.generation; const selection = ++this.selectionGeneration;
-    this.selected.set(null); this.historyRows.set([]); this.editing.set(null); this.targetSelection.set(''); this.message.set('');
+    this.selected.set(null); this.historyRows.set([]); this.editing.set(null); this.indexSelection.set(''); this.targetSelection.set(''); this.message.set('');
     try {
       const response = await this.api.authorityLinks(this.organizationId, this.projectId, undefined, id);
       if (generation !== this.generation || selection !== this.selectionGeneration) return;
@@ -519,7 +566,7 @@ export class AuthorityLinks implements OnInit {
     } }
   }
   edit(row: Review) { if (!this.busy() && !this.pending() && this.context()?.can_review && row.is_latest) {
-    this.editing.set(row); this.targetSelection.set(String(row.target_evidence.crawl_page_id)); this.actionSelection.set(row.proposal.action);
+    this.editing.set(row); this.indexSelection.set(row.intake.index_source ? this.indexKey(row.intake.index_source) : ''); this.targetSelection.set(String(row.target_evidence.crawl_page_id)); this.actionSelection.set(row.proposal.action);
   } }
   saveDraft(event: Event) {
     event.preventDefault(); const form = event.target as HTMLFormElement; const info = this.context();
@@ -533,6 +580,15 @@ export class AuthorityLinks implements OnInit {
       status: text('status'), coverage: text('coverage'), surface: text('surface'), href: text('href'), anchor_text: text('anchor_text'),
       rel: text('rel'), evidence_note: text('evidence_note'), use_permission: fields.has('use_permission'), storage_permission: fields.has('storage_permission'),
       not_restricted_provider_copy: fields.has('not_restricted_provider_copy'), no_personal_payload: fields.has('no_personal_payload') };
+    if (text('index_source')) {
+      const candidate = this.indexCandidates().find((row) => this.indexKey(row.reference) === text('index_source'));
+      const original = this.editing()?.intake;
+      const retained = original?.index_source && this.indexKey(original.index_source) === text('index_source')
+        && original.source_url === intake.source_url && original.target_url === intake.target_url && original.origin === intake.origin;
+      if (candidate && candidate.source_url === intake.source_url) intake.index_source = candidate.reference;
+      else if (retained) intake.index_source = original!.index_source;
+      else { this.error.set('Index reference changed or source/target URLs do not match. Refresh or explicitly choose an independent report without a reference.'); return; }
+    }
     const proposal: Proposal = { action: text('action'), relevance: text('relevance'), draft_text: text('draft_text'), outreach_permission: fields.has('outreach_permission') };
     const recovery = proposal.action === 'review_target_recovery'
       ? info.recovery_actions.find((row) => row.action_review_id === Number(fields.get('recovery_action_review_id')) && same(row.target_evidence, target)) : undefined;
@@ -571,7 +627,9 @@ export class AuthorityLinks implements OnInit {
       && same(row.target_evidence, command.target) && same(row.recovery_evidence, command.recovery);
   }
   private candidatesMatch(info: Context, command: Pending) {
-    return info.can_review && info.assignees.some((row) => row.id === command.data['assignee_id'])
+    const reference = (command.data['intake'] as Intake).index_source;
+    return (!reference || !!command.linkId || info.index_candidates.some((row) => same(row.reference, reference)))
+      && info.can_review && info.assignees.some((row) => row.id === command.data['assignee_id'])
       && info.targets.some((row) => same(row, command.target))
       && (command.data['recovery_action_review_id'] === null || info.recovery_actions.some((row) => same(row, command.recovery)));
   }

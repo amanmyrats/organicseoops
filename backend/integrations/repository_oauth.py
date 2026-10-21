@@ -25,6 +25,8 @@ from .repository_transport import RepositoryError, github_request
 CALLBACK = "/api/integrations/repository/oauth/callback/"
 LIFETIME = timedelta(minutes=10)
 PERMISSIONS = {"contents": "read", "metadata": "read"}
+WRITE_PERMISSIONS = {"contents": "write", "metadata": "read", "pull_requests": "write"}
+WRITE_CALLBACK = "/api/integrations/repository/write/oauth/callback/"
 
 
 def credential(value, *, limit=4096):
@@ -41,13 +43,13 @@ def source_selection(repository, repository_id, commit_sha):
         raise ValidationError("Select a GitHub owner/repository, numeric repository ID and full lowercase40-character commit SHA.")
 
 
-def callback_uri(value):
+def callback_uri(value, *, purpose="primary"):
     try:
         parts = urlsplit(value)
         secure = parts.scheme == "https" and parts.hostname and parts.port in {None, 443}
-        local = settings.DEBUG and parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"} and parts.port in {None, 80, 4200, 18000}
+        local = settings.DEBUG and parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"} and parts.port in {None, 80, 4210, 18000}
         if (type(value) is not str or len(value) > 512 or not (secure or local) or parts.username or parts.password
-            or parts.path != CALLBACK or parts.query or parts.fragment):
+            or purpose not in {"primary", "write"} or parts.path != (WRITE_CALLBACK if purpose == "write" else CALLBACK) or parts.query or parts.fragment):
             raise ValueError
     except (TypeError, ValueError):
         raise ValidationError("Configure the exact repository OAuth callback URL.") from None
@@ -99,22 +101,27 @@ def _authority(project_id, actor):
 
 
 @sensitive_variables()
-def begin_consent(*, project, actor, session_key, repository, repository_id, commit_sha, acknowledge_read_only_access):
+def begin_consent(*, project, actor, session_key, repository, repository_id, commit_sha, acknowledge_read_only_access, purpose="primary"):
     source_selection(repository, repository_id, commit_sha)
     if acknowledge_read_only_access is not True:
         raise ValidationError("Explicitly authorize read-only access to this repository and exact commit.")
+    if purpose not in {"primary", "write"}:
+        raise ValidationError("Choose the exact repository consent purpose.")
+    if purpose == "write":
+        from jobs.repository_publication import configuration
+        configuration()
     session_digest = _session(session_key)
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     digest = sha256(state.encode()).hexdigest()
     with transaction.atomic():
         lock_application()
-        app = application()
+        app = RepositoryApplication.objects.get(key=purpose)
         Organization.objects.select_for_update().get(pk=project.organization_id)
         Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
         _authority(project.pk, actor)
         now = timezone.now()
-        if (RepositoryGrant.objects.filter(project=project, repository_id=repository_id).exclude(state="revoked").exists()
-            or RepositoryConsent.objects.filter(project=project, repository_id=repository_id).filter(
+        if (RepositoryGrant.objects.filter(project=project, repository_id=repository_id, application=app).exclude(state="revoked").exists()
+            or RepositoryConsent.objects.filter(project=project, repository_id=repository_id, application=app).filter(
                 Q(status="pending", expires_at__gt=now) | Q(status="consumed", repositorygrant__isnull=True,
                     user_reported_revoked_at__isnull=True)).exists()):
             raise ValidationError("Resolve the existing repository connection or unknown consent first.")
@@ -130,6 +137,9 @@ def begin_consent(*, project, actor, session_key, repository, repository_id, com
 
 def _exchange_checkpoint(consent, actor):
     _authority(consent.project_id, actor)
+    if application(consent.application_id).key == "write":
+        from jobs.repository_publication import configuration
+        configuration()
     if (application(consent.application_id).revision != consent.app_revision or timezone.now() >= consent.expires_at
         or not RepositoryConsent.objects.filter(pk=consent.pk, status="consumed", actor=actor,
             user_reported_revoked_at__isnull=True).exists()
@@ -150,13 +160,16 @@ def _provider_identity(token, *, consent, checkpoint, request=github_request):
             or type(installs.get("installations")) is not list or len(installs["installations"]) != installs["total_count"]):
             raise ValueError
         app = application(consent.application_id)
+        if app.key == "write" and repo.get("permissions", {}).get("push") is not True:
+            raise ValueError
+        required = WRITE_PERMISSIONS if app.key == "write" else PERMISSIONS
         matches = []
         for item in installs["installations"]:
             permissions = item.get("permissions")
             if (item.get("app_id") == app.app_id and item.get("account", {}).get("id") == repo["owner"]["id"]
                 and item.get("suspended_at") is None and type(permissions) is dict
-                and all(permissions.get(key) == value for key, value in PERMISSIONS.items())
-                and all(value == "none" for key, value in permissions.items() if key not in PERMISSIONS)
+                and all(permissions.get(key) == value for key, value in required.items())
+                and all(value == "none" for key, value in permissions.items() if key not in required)
                 and type(item.get("id")) is int and 0 < item["id"] < 2**53):
                 matches.append(item["id"])
         if len(matches) != 1:
@@ -170,7 +183,7 @@ def _provider_identity(token, *, consent, checkpoint, request=github_request):
 
 
 @sensitive_variables()
-def complete_consent(*, actor, session_key, state, callback_url, code=None, denied=False):
+def complete_consent(*, actor, session_key, state, callback_url, code=None, denied=False, purpose="primary"):
     if type(state) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", state):
         raise ValidationError("Consent unavailable.")
     digest = sha256(state.encode()).hexdigest()
@@ -185,7 +198,8 @@ def complete_consent(*, actor, session_key, state, callback_url, code=None, deni
         Organization.objects.select_for_update().get(pk=identity["organization_id"])
         Project.objects.select_for_update().get(pk=identity["project_id"])
         consent = RepositoryConsent.objects.select_for_update().get(state_digest=digest)
-        if (consent.actor_id != actor.pk or consent.status != "pending" or consent.session_digest != _session(session_key)
+        if (purpose not in {"primary", "write"} or app.key != purpose
+            or consent.actor_id != actor.pk or consent.status != "pending" or consent.session_digest != _session(session_key)
             or app.revision != consent.app_revision or callback_url != app.redirect_uri):
             raise PermissionDenied
         try:
@@ -233,29 +247,31 @@ def complete_consent(*, actor, session_key, state, callback_url, code=None, deni
         current.state, current.revision = "active", 1
         current.save()
         AuditEvent.objects.create(organization_id=current.organization_id, project_id=current.project_id, actor=actor,
-            event_type=AuditEventType.INTEGRATION_CREDENTIAL_UPDATED, details={"kind": "repository_readonly_connected",
-                "grant_id": current.pk, "repository_id": current.repository_id, "commit_sha": current.commit_sha, "permission": "contents_read"})
+            event_type=AuditEventType.INTEGRATION_CREDENTIAL_UPDATED, details={"kind": "repository_publication_connected" if purpose == "write" else "repository_readonly_connected",
+                "grant_id": current.pk, "repository_id": current.repository_id, "commit_sha": current.commit_sha,
+                "permission": "contents_and_pull_requests_write" if purpose == "write" else "contents_read"})
         return current
 
 
-def grant_current(grant):
+def grant_current(grant, *, purpose="primary"):
     try:
         _authority(grant.project_id, grant.actor)
-        return (grant.state == "active" and timezone.now() < grant.expires_at
+        return (purpose in {"primary", "write"} and application(grant.application_id).key == purpose
+            and grant.state == "active" and timezone.now() < grant.expires_at
             and application(grant.application_id).revision == grant.consent.app_revision)
     except (PermissionDenied, RepositoryError):
         return False
 
 
 @sensitive_variables()
-def verify_grant_source(grant, *, request=github_request, authority_checkpoint=None):
+def verify_grant_source(grant, *, request=github_request, authority_checkpoint=None, purpose="primary"):
     """Owning future collector must call before code access; no token is sent to an analysis sandbox."""
     revision = grant.revision
     def checkpoint():
         if authority_checkpoint is not None:
             authority_checkpoint()
         current = RepositoryGrant.objects.select_related("actor", "consent").get(pk=grant.pk)
-        if current.revision != revision or not grant_current(current):
+        if current.revision != revision or not grant_current(current, purpose=purpose):
             raise PermissionDenied
     checkpoint()
     token = unseal(f"grant:{grant.consent_id}", grant.encrypted_tokens)["access_token"]
@@ -264,7 +280,8 @@ def verify_grant_source(grant, *, request=github_request, authority_checkpoint=N
     if (uid, installation) != (grant.github_user_id, grant.installation_id):
         raise RepositoryError("source_identity_changed")
     return {"provider": "github", "repository_id": grant.repository_id, "repository": grant.repository,
-        "commit_sha": grant.commit_sha, "grant_id": grant.pk, "grant_revision": revision, "permissions": PERMISSIONS}
+        "commit_sha": grant.commit_sha, "grant_id": grant.pk, "grant_revision": revision,
+        "permissions": WRITE_PERMISSIONS if purpose == "write" else PERMISSIONS}
 
 
 @sensitive_variables()

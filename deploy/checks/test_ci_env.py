@@ -23,7 +23,7 @@ class CheckEnvironmentTests(unittest.TestCase):
                 profiles[profile] = dict(line.split("=", 1) for line in path.read_text().splitlines()
                                          if line and not line.startswith("#"))
             dev, prod = profiles["development"], profiles["production"]
-            self.assertEqual(dev["FRONTEND_ORIGIN"], "http://127.0.0.1:4200")
+            self.assertEqual(dev["FRONTEND_ORIGIN"], "http://127.0.0.1:4210")
             self.assertEqual(dev["DJANGO_DEBUG"], "1")
             self.assertEqual(dev["POSTGRES_HOST"], "127.0.0.1")
             self.assertEqual(dev["POSTGRES_PORT"], "15432")

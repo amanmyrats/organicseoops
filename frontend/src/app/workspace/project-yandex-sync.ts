@@ -1,5 +1,6 @@
-import { Component, HostListener, Input, OnChanges, OnDestroy, signal } from '@angular/core';
+import { Component, HostListener, Input, OnChanges, OnDestroy, SimpleChanges, signal } from '@angular/core';
 import { AccountApi } from '../account/account-api';
+import { draftProductLanguage } from '../product-language';
 
 export type YandexSyncGrant = { id: number; origin: string; revision: number; state: string; refresh_unknown: boolean;
   suggested_start: string; suggested_end: string; cursor: { status: string; error_category: string; quota_state: string;
@@ -15,77 +16,80 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
 @Component({
   selector: 'app-project-yandex-sync',
   template: `
-    <section lang="en" aria-labelledby="yandex-sync-title">
-      <h2 id="yandex-sync-title">Yandex aggregate API history</h2>
-      <p>Separate site-level daily indicators for all devices. These are not query/page pairs, final coverage, indexing proof or Google measurements.
-        Dates retain the offset returned by Yandex; missing days and indicators are unavailable, not zero.</p>
-      @if (error()) { <p role="alert">{{ error() }}</p> }
-      @if (message()) { <p role="status">{{ message() }}</p> }
-      @if (loading()) { <p role="status">Loading current private sync history.</p> }
+    <section [attr.lang]="uiLanguage()" aria-labelledby="yandex-sync-title">
+      <h2 id="yandex-sync-title">{{ t("Yandex aggregate API history") }}</h2>
+      <p>{{ t("Separate site-level daily indicators for all devices. These are not query/page pairs, final coverage, indexing proof or Google measurements. Dates retain the offset returned by Yandex; missing days and indicators are unavailable, not zero.") }}</p>
+      @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
+      @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
+      @if (loading()) { <p role="status">{{ t("Loading current private sync history.") }}</p> }
       @if (canManage) {
         @for (grant of grants; track grant.id) {
           @if (grant.state === 'active' && !grant.refresh_unknown) {
-            <h3>{{ grant.origin }}</h3>
+            <h3><span lang="">{{ grant.origin }}</span></h3>
             @if (grant.cursor; as cursor) {
-              <p>Cursor {{ cursor.status }} · quota {{ cursor.quota_state }} · contiguous reported window
-                {{ cursor.anchor_start ?? 'unavailable' }} through {{ cursor.contiguous_reported_through ?? 'unavailable' }}.
-                Next requested start {{ cursor.next_start ?? 'unavailable' }}. This records returned daily show/click counts; positions may be unavailable. Provider finality is not established.</p>
-              @if (cursor.error_category) { <p>Last attempt: {{ cursor.error_category }}. Retry no earlier than {{ cursor.retry_after ?? 'the source throttle interval' }}.</p> }
+              <p>{{ t("Cursor") }} {{ cursor.status }} {{ t("· quota") }} {{ cursor.quota_state }} {{ t("· contiguous reported window") }}
+                {{ cursor.anchor_start ?? t("unavailable") }} {{ t("through") }} {{ cursor.contiguous_reported_through ?? t("unavailable") }}{{ t(". Next requested start") }} {{ cursor.next_start ?? t("unavailable") }}{{ t(". This records returned daily show/click counts; positions may be unavailable. Provider finality is not established.") }}</p>
+              @if (cursor.error_category) { <p>{{ t("Last attempt:") }} {{ cursor.error_category }}{{ t(". Retry no earlier than") }} {{ cursor.retry_after ?? t("the source throttle interval") }}.</p> }
             }
             <form (submit)="start($event, grant)">
-              <label [for]="'yandex-sync-start-' + grant.id">Inclusive source-calendar start</label>
+              <label [for]="'yandex-sync-start-' + grant.id">{{ t("Inclusive source-calendar start") }}</label>
               <input [id]="'yandex-sync-start-' + grant.id" name="start" type="date" required [value]="grant.suggested_start">
-              <label [for]="'yandex-sync-end-' + grant.id">Inclusive source-calendar end</label>
+              <label [for]="'yandex-sync-end-' + grant.id">{{ t("Inclusive source-calendar end") }}</label>
               <input [id]="'yandex-sync-end-' + grant.id" name="end" type="date" required [value]="grant.suggested_end">
-              <p>At most31 days per request within the local90-day bound. Provider history availability is not guaranteed.
-                Submit successive windows to backfill; gaps or partial windows do not advance the contiguous cursor.</p>
-              <button type="submit" [disabled]="busy() || loading()">Request one bounded sync · maximum1 internal unit</button>
+              <p>{{ t("At most31 days per request within the local90-day bound. Provider history availability is not guaranteed. Submit successive windows to backfill; gaps or partial windows do not advance the contiguous cursor.") }}</p>
+              <button type="submit" [disabled]="busy() || loading()">{{ t("Request one bounded sync · maximum1 internal unit") }}</button>
             </form>
           }
         }
       }
       @if (history(); as data) {
-        <h3>Separate API sync history</h3>
+        <h3>{{ t("Separate API sync history") }}</h3>
         <ul>@for (job of data.jobs; track job.id) {
-          <li>Sync {{ job.id }} · {{ job.status }} · {{ job.date_start }} through {{ job.date_end }} · {{ job.created_at }}
-            @if (job.error_category) { <p>Recorded result: {{ job.error_category }}.</p> }
-            @if (!job.source_current) { <p>Original source authority unavailable; observations are withheld.</p> }
+          <li>{{ t("Sync") }} {{ job.id }} · {{ job.status }} · {{ job.date_start }} {{ t("through") }} {{ job.date_end }} · {{ job.created_at }}
+            @if (job.error_category) { <p>{{ t("Recorded result:") }} {{ job.error_category }}.</p> }
+            @if (!job.source_current) { <p>{{ t("Original source authority unavailable; observations are withheld.") }}</p> }
             @if (job.source_current && (job.status === 'succeeded' || job.status === 'partially_succeeded')) {
-              <button type="button" [disabled]="busy()" (click)="inspect(job.id)">Inspect sync {{ job.id }}</button>
+              <button type="button" [disabled]="busy()" (click)="inspect(job.id)">{{ t("Inspect sync") }} {{ job.id }}</button>
             }
             @if (canManage && (job.status === 'queued' || job.status === 'running')) {
-              <button type="button" [disabled]="busy()" (click)="cancel(job.id)">Cancel sync {{ job.id }}</button>
+              <button type="button" [disabled]="busy()" (click)="cancel(job.id)">{{ t("Cancel sync") }} {{ job.id }}</button>
             }
           </li>
-        } @empty { <li>No syncs on this page. No traffic or coverage is inferred.</li> }</ul>
-        @if (data.next_before !== null) { <button type="button" [disabled]="busy()" (click)="load(data.next_before)">Older API syncs</button> }
-        @if (before !== null) { <button type="button" [disabled]="busy()" (click)="load()">Newest API syncs</button> }
+        } @empty { <li>{{ t("No syncs on this page. No traffic or coverage is inferred.") }}</li> }</ul>
+        @if (data.next_before !== null) { <button type="button" [disabled]="busy()" (click)="load(data.next_before)">{{ t("Older API syncs") }}</button> }
+        @if (before !== null) { <button type="button" [disabled]="busy()" (click)="load()">{{ t("Newest API syncs") }}</button> }
       }
       @if (selected(); as evidence) {
-        <h3>{{ evidence.origin }} · {{ evidence.date_start }} through {{ evidence.date_end }}</h3>
-        <p>{{ evidence.complete_window ? 'Show/click counts returned for every requested day' : 'Partial or empty provider coverage' }}.
-          Source offsets are preserved; averages are not combined and may be unavailable even when all daily counts returned. Missing rows and values remain unknown.</p>
-        <div class="table-scroll" role="region" aria-label="Yandex aggregate history rows" tabindex="0">
-          <table><caption>Provider daily aggregate indicators, device ALL</caption>
-            <thead><tr><th scope="col">Source timestamp</th><th scope="col">Shows</th><th scope="col">Clicks</th><th scope="col">Average show position</th><th scope="col">Average click position</th></tr></thead>
+        <h3><span lang="">{{ evidence.origin }}</span> · {{ evidence.date_start }} {{ t("through") }} {{ evidence.date_end }}</h3>
+        <p>{{ evidence.complete_window ? t("Show/click counts returned for every requested day") : t("Partial or empty provider coverage") }}{{ t(". Source offsets are preserved; averages are not combined and may be unavailable even when all daily counts returned. Missing rows and values remain unknown.") }}</p>
+        <div class="table-scroll" role="region" [attr.aria-label]="t('Yandex aggregate history rows')" tabindex="0">
+          <table><caption>{{ t("Provider daily aggregate indicators, device ALL") }}</caption>
+            <thead><tr><th scope="col">{{ t("Source timestamp") }}</th><th scope="col">{{ t("Shows") }}</th><th scope="col">{{ t("Clicks") }}</th><th scope="col">{{ t("Average show position") }}</th><th scope="col">{{ t("Average click position") }}</th></tr></thead>
             <tbody>@for (row of evidence.rows; track row.date) {
-              <tr><td>{{ row.source_timestamp }}</td><td>{{ row.TOTAL_SHOWS ?? 'Unavailable' }}</td><td>{{ row.TOTAL_CLICKS ?? 'Unavailable' }}</td><td>{{ row.AVG_SHOW_POSITION ?? 'Unavailable' }}</td><td>{{ row.AVG_CLICK_POSITION ?? 'Unavailable' }}</td></tr>
-            } @empty { <tr><td colspan="5">No returned rows. This does not establish zero activity.</td></tr> }</tbody>
+              <tr><td lang="">{{ row.source_timestamp }}</td><td lang="">{{ row.TOTAL_SHOWS ?? t("Unavailable") }}</td><td lang="">{{ row.TOTAL_CLICKS ?? t("Unavailable") }}</td><td lang="">{{ row.AVG_SHOW_POSITION ?? t("Unavailable") }}</td><td lang="">{{ row.AVG_CLICK_POSITION ?? t("Unavailable") }}</td></tr>
+            } @empty { <tr><td colspan="5">{{ t("No returned rows. This does not establish zero activity.") }}</td></tr> }</tbody>
           </table>
         </div>
       }
-      <button type="button" [disabled]="busy() || loading()" (click)="load(before)">Refresh private API history</button>
+      <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh private API history") }}</button>
     </section>`,
   styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:44rem } button { margin:.5rem } .table-scroll { overflow:auto } table { border-collapse:collapse } th,td { border:1px solid currentColor; padding:.5rem; text-align:start }`,
 })
 export class ProjectYandexSync implements OnChanges, OnDestroy {
+  @Input() language: 'en' | 'tr' = 'en';
+  uiLanguage() { return draftProductLanguage(this.language); }
+  textLanguage(text: string) { return Object.hasOwn(yandexSyncTurkish, text) ? this.uiLanguage() : 'en'; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? yandexSyncTurkish[text] ?? text : text; }
   @Input() organizationId = 0; @Input() projectId = 0; @Input() canManage = false; @Input() grants: YandexSyncGrant[] = [];
   @Input() requestKeys = new Map<string, string>();
   readonly history = signal<History | null>(null); readonly selected = signal<Evidence | null>(null);
   readonly busy = signal(false); readonly loading = signal(false); readonly error = signal(''); readonly message = signal('');
   before: number | null = null; private generation = 0; private destroyed = false;
   constructor(private readonly api: AccountApi) {}
-  ngOnChanges() { this.clear(); void this.load(); }
+  ngOnChanges(changes?: SimpleChanges) {
+    if (changes && Object.keys(changes).every((key) => key === 'language')) return;
+    this.clear(); void this.load();
+  }
   ngOnDestroy() { this.destroyed = true; this.clear(); }
   private clear() { ++this.generation; this.history.set(null); this.selected.set(null); this.busy.set(false); this.loading.set(false); this.error.set(''); this.message.set(''); }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
@@ -163,3 +167,50 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
     finally { if (this.current(generation)) this.busy.set(false); }
   }
 }
+
+const yandexSyncTurkish: Readonly<Record<string, string>> = {
+  "through": "–",
+  "Clicks": "Tıklamalar",
+  "Yandex aggregate API history": "Yandex toplu API geçmişi",
+  "Separate site-level daily indicators for all devices. These are not query/page pairs, final coverage, indexing proof or Google measurements. Dates retain the offset returned by Yandex; missing days and indicators are unavailable, not zero.": "Tüm cihazlar için ayrı site düzeyinde günlük göstergeler. Bunlar sorgu–sayfa çiftleri, kesin kapsam, dizine ekleme kanıtı veya Google ölçümleri değildir. Tarihler Yandex'in döndürdüğü saat farkını korur; eksik gün ve göstergeler sıfır değil, kullanılamayan veridir.",
+  "Loading current private sync history.": "Güncel özel eşitleme geçmişi yükleniyor.",
+  "Cursor": "İlerleme konumu",
+  "· quota": "· kota",
+  "· contiguous reported window": "· kesintisiz raporlanan aralık",
+  ". Next requested start": ". Sonraki istenen başlangıç",
+  ". This records returned daily show/click counts; positions may be unavailable. Provider finality is not established.": ". Bu kayıt dönen günlük gösterim ve tıklama sayılarını içerir; konumlar kullanılamayabilir. Sağlayıcı verilerinin kesinleştiği doğrulanmamıştır.",
+  "Last attempt:": "Son deneme:",
+  ". Retry no earlier than": ". Bu zamandan önce yeniden denemeyin:",
+  "Inclusive source-calendar start": "Kaynak takviminde başlangıç (dahil)",
+  "Inclusive source-calendar end": "Kaynak takviminde bitiş (dahil)",
+  "At most31 days per request within the local90-day bound. Provider history availability is not guaranteed. Submit successive windows to backfill; gaps or partial windows do not advance the contiguous cursor.": "Yerel 90 günlük sınır içinde istek başına en çok 31 gün. Sağlayıcı geçmişinin kullanılabilirliği garanti edilmez. Geçmişi tamamlamak için ardışık aralıkları gönderin; boşluklar veya kısmi aralıklar kesintisiz ilerleme konumunu ilerletmez.",
+  "Request one bounded sync · maximum1 internal unit": "Tek sınırlı eşitleme iste · en çok 1 uygulama içi birim",
+  "Separate API sync history": "Ayrı API eşitleme geçmişi",
+  "Sync": "Eşitleme",
+  "Recorded result:": "Kaydedilen sonuç:",
+  "Original source authority unavailable; observations are withheld.": "Özgün kaynak yetkisi kullanılamıyor; gözlemler gösterilmiyor.",
+  "Inspect sync": "Eşitlemeyi incele",
+  "Cancel sync": "Eşitlemeyi iptal et",
+  "No syncs on this page. No traffic or coverage is inferred.": "Bu sayfada eşitleme yok. Trafik veya kapsam sonucu çıkarılmaz.",
+  "Older API syncs": "Daha eski API eşitlemeleri",
+  "Newest API syncs": "En yeni API eşitlemeleri",
+  ". Source offsets are preserved; averages are not combined and may be unavailable even when all daily counts returned. Missing rows and values remain unknown.": ". Kaynak saat farkları korunur; tüm günlük sayılar dönse bile ortalamalar kullanılamayabilir ve birleştirilmez. Eksik satır ve değerler bilinmeyen olarak kalır.",
+  "Provider daily aggregate indicators, device ALL": "Sağlayıcının günlük toplu göstergeleri, cihaz ALL",
+  "Source timestamp": "Kaynak zaman damgası",
+  "Shows": "Gösterimler",
+  "Average show position": "Ortalama gösterim konumu",
+  "Average click position": "Ortalama tıklama konumu",
+  "No returned rows. This does not establish zero activity.": "Satır dönmedi. Bu, etkinliğin sıfır olduğunu göstermez.",
+  "Refresh private API history": "Özel API geçmişini yenile",
+  "Yandex aggregate history rows": "Yandex toplu geçmiş satırları",
+  "Unavailable": "Kullanılamıyor",
+  "unavailable": "kullanılamıyor",
+  "the source throttle interval": "kaynak istek aralığı",
+  "Show/click counts returned for every requested day": "İstenen her gün için gösterim ve tıklama sayıları döndü",
+  "Partial or empty provider coverage": "Kısmi veya boş sağlayıcı kapsamı",
+  "API history unavailable. Refresh current project and source access.": "API geçmişi kullanılamıyor. Güncel proje ve kaynak erişimini yenileyin.",
+  "Sync recorded. Refresh history for worker completion and refresh the project connection status for the next cursor window.": "Eşitleme kaydedildi. İşleyici sonucu için geçmişi, sonraki ilerleme aralığı için proje bağlantı durumunu yenileyin.",
+  "Sync was not confirmed. Refresh history and grant status before another selection.": "Eşitleme doğrulanmadı. Başka bir seçimden önce geçmişi ve yetki durumunu yenileyin.",
+  "Current API observations unavailable. Refresh source access.": "Güncel API gözlemleri kullanılamıyor. Kaynak erişimini yenileyin.",
+  "Cancellation is unconfirmed. Refresh private sync history.": "İptal doğrulanmadı. Özel eşitleme geçmişini yenileyin."
+};

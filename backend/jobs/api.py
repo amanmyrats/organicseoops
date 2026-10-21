@@ -64,6 +64,12 @@ def _job_payload(job, *, detailed=False):
     if job.handler == "analyze_repository":
         from .repository_analysis_api import job_payload
         return job_payload(job)
+    if job.handler == "collect_backlink_index":
+        from .backlink_index_api import job_payload
+        return job_payload(job)
+    if job.handler == "discover_external_keywords":
+        from .keyword_discovery_api import job_payload
+        return job_payload(job)
     if job.handler == "collect_serp":
         from .serp_api import job_payload
         return job_payload(job)

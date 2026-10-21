@@ -40,7 +40,7 @@ def configured_ga4_redirect_uri(value=None):
         parsed = urlsplit(value)
         valid_host = (parsed.scheme == "https" and bool(parsed.hostname) and parsed.port in {None, 443}) or (
             settings.DEBUG and parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
-            and parsed.port in {None, 80, 4200, 18000})
+            and parsed.port in {None, 80, 4210, 18000})
     except ValueError:
         valid_host = False
     if (not valid_host or parsed.username or parsed.password or parsed.path != CALLBACK_PATH

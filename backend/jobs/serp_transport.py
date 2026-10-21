@@ -20,12 +20,38 @@ class SerpError(Exception):
 
 @sensitive_variables()
 def collect_serp(data, credentials, *, checkpoint, before_send):
-    host = "api.dataforseo.com"
     task = {"keyword": data["query"].replace("%", "%25").replace("+", "%2B"),
         "location_code": data["location_code"], "language_code": data["language_code"],
         "device": data["device"], "os": "windows" if data["device"] == "desktop" else "android",
         "depth": 10, "max_crawl_pages": 1, "load_async_ai_overview": False,
         "calculate_rectangles": False, "group_organic_results": True}
+    return _collect("/v3/serp/google/organic/live/advanced", task, credentials, checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables()
+def collect_keywords(data, credentials, *, checkpoint, before_send):
+    task = {"keyword": data["seed"].replace("%", "%25").replace("+", "%2B"),
+        "location_code": data["location_code"], "language_code": data["language_code"],
+        "limit": 20, "offset": 0, "include_seed_keyword": False, "include_serp_info": False,
+        "include_clickstream_data": False, "exact_match": False, "ignore_synonyms": False,
+        "order_by": ["keyword_info.search_volume,desc"]}
+    return _collect("/v3/dataforseo_labs/google/keyword_suggestions/live", task, credentials,
+        checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables()
+def collect_backlinks(target, credentials, *, checkpoint, before_send):
+    task = {"target": target, "mode": "as_is", "limit": 20, "offset": 0,
+        "backlinks_status_type": "all", "include_subdomains": False, "exclude_internal_backlinks": True,
+        "rank_scale": "one_thousand", "order_by": ["last_seen,desc"]}
+    return _collect("/v3/backlinks/backlinks/live", task, credentials, checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables()
+def _collect(path, task, credentials, *, checkpoint, before_send):
+    if path not in {"/v3/serp/google/organic/live/advanced", "/v3/dataforseo_labs/google/keyword_suggestions/live", "/v3/backlinks/backlinks/live"}:
+        raise SerpError("egress_denied")
+    host = "api.dataforseo.com"
     body = json.dumps([task], ensure_ascii=False, allow_nan=False).encode()
     deadline, connection = time.monotonic() + 45, None
     try:
@@ -37,7 +63,7 @@ def collect_serp(data, credentials, *, checkpoint, before_send):
         _set_socket_timeout(connection, _remaining(deadline, time.monotonic))
         before_send()  # Persist the unknown-charge boundary after DNS/TLS and fresh authority checks.
         authorization = base64.b64encode((credentials[0] + ":" + credentials[1]).encode()).decode()
-        connection.request("POST", "/v3/serp/google/organic/live/advanced", body=body, headers={
+        connection.request("POST", path, body=body, headers={
             "Host": host, "Authorization": "Basic " + authorization, "Content-Type": "application/json",
             "Accept": "application/json", "Accept-Encoding": "identity", "Connection": "close"})
         _set_socket_timeout(connection, _remaining(deadline, time.monotonic))

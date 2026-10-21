@@ -20,7 +20,13 @@ class SerpConfigurationForm(forms.ModelForm):
     class Meta:
         model = SerpConfiguration
         fields = ("api_login", "api_password", "enabled", "locations", "languages", "estimated_task_cost_usd",
-            "monthly_exposure_usd", "reviewed_until")
+            "monthly_exposure_usd", "reviewed_until", "keyword_enabled", "keyword_locations", "keyword_languages",
+            "keyword_estimated_cost_usd", "keyword_reviewed_until", "keyword_review_reference", "backlink_enabled",
+            "backlink_estimated_cost_usd", "backlink_reviewed_until", "backlink_review_reference")
+        labels = {"enabled": "SERP observations enabled",
+            "monthly_exposure_usd": "Shared DataForSEO monthly estimated exposure, USD",
+            "keyword_enabled": "Labs keyword discovery enabled", "backlink_enabled": "Backlinks index observations enabled"}
+        help_texts = {"monthly_exposure_usd": "One customer-free reservation counter for SERP, Labs keywords and Backlinks index requests. Reservations survive cancellation, deletion and credential/configuration changes. This is not a provider-enforced actual charge cap."}
 
     def clean(self):
         data = super().clean()
@@ -40,7 +46,7 @@ class SerpConfigurationForm(forms.ModelForm):
 class SerpConfigurationAdmin(admin.ModelAdmin):
     form = SerpConfigurationForm
     readonly_fields = ("revision", "updated_at", "budget_month", "reserved_exposure_usd")
-    list_display = ("key", "enabled", "revision", "reviewed_until")
+    list_display = ("key", "enabled", "keyword_enabled", "backlink_enabled", "revision", "reviewed_until", "keyword_reviewed_until", "backlink_reviewed_until")
 
     def has_add_permission(self, request):
         return super().has_add_permission(request) and not SerpConfiguration.objects.exists()

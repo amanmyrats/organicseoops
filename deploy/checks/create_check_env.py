@@ -30,8 +30,8 @@ def main():
     }
     if args.profile == "development":
         values.update(
-            FRONTEND_ORIGIN="http://127.0.0.1:4200",
-            DJANGO_CSRF_TRUSTED_ORIGINS="http://localhost:4200,http://127.0.0.1:4200",
+            FRONTEND_ORIGIN="http://127.0.0.1:4210",
+            DJANGO_CSRF_TRUSTED_ORIGINS="http://localhost:4210,http://127.0.0.1:4210",
         )
     elif args.profile == "production":
         # Unconfigured deployment template: never reuse or invent production secrets.

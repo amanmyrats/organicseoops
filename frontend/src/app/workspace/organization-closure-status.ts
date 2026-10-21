@@ -56,6 +56,22 @@ function isClosure(value: unknown, organizationId: number): value is Closure {
 }
 
 const organizationClosureTurkish: Record<string, string> = {
+  "GitHub repositories": "GitHub depoları",
+  "GitHub repository grant": "GitHub depo yetkisi",
+  "Yandex grant": "Yandex yetkisi",
+  "Automatic GitHub disconnect deletes only the selected connection's access token. Refresh revocation stays unconfirmed. To finish cleanup, revoke the app in the authorizing GitHub account first, then record your completed action below. That manual GitHub action also stops this user's app connections in other projects; the report is not provider confirmation.": "Otomatik GitHub bağlantı kesme işlemi yalnızca seçili bağlantının erişim belirtecini siler. Yenileme yetkisinin iptali doğrulanmamış kalır. Temizliği tamamlamak için önce yetki veren GitHub hesabında uygulama yetkisini iptal edin, ardından tamamladığınız işlemi aşağıda kaydedin. GitHub'daki bu elle işlem, bu kullanıcının diğer projelerdeki uygulama bağlantılarını da durdurur; bildirim sağlayıcı doğrulaması değildir.",
+  "For a selected GitHub grant only: I already completed remote revocation in GitHub Settings → Applications. Record my report instead of an API attempt.": "Yalnızca seçili GitHub yetkisi için: GitHub Settings → Applications bölümünde uzaktaki yetki iptalini zaten tamamladım. API denemesi yerine bildirimimi kaydedin.",
+  "Resolve unknown GitHub consent before deletion": "Silmeden önce sonucu bilinmeyen GitHub erişim onayını çözümleyin",
+  "Unknown token issuance remains unresolved even after project access expires. Revoke the application's authorization in the authorizing GitHub account first. That GitHub action can stop this user's app connections in other projects. This records your completed action, not provider confirmation.": "Sonucu bilinmeyen belirteç oluşturma işlemi, proje erişiminin süresi dolduktan sonra da çözümlenmemiş kalır. Önce yetki veren GitHub hesabında uygulamanın yetkisini iptal edin. GitHub'daki bu işlem, bu kullanıcının diğer projelerdeki uygulama bağlantılarını durdurabilir. Bu işlem sağlayıcı doğrulamasını değil, tamamladığınız işlemi kaydeder.",
+  "I completed remote GitHub app-authorization revocation for consent": "Şu erişim onayı için uzaktaki GitHub uygulama yetkisinin iptalini tamamladım:",
+  "Record completed revocation for consent": "Erişim onayı için tamamlanmış iptali kaydet",
+  "Consent": "Erişim onayı",
+  "is still inside the ten-minute in-flight fence.": "için devam eden isteklerin on dakikalık bekleme süresi henüz dolmadı.",
+  "At most20 unresolved consents are shown. Resolve and refresh to reach older records. This recovery requires current organization ownership and a closed or eligible deletion state.": "En fazla 20 çözümlenmemiş erişim onayı gösterilir. Daha eski kayıtlara ulaşmak için bunları çözümleyip yenileyin. Bu kurtarma işlemi güncel kuruluş sahipliği ve kapalı veya silmeye uygun durum gerektirir.",
+  "Your completed GitHub revocation was recorded as a human report, not provider verification.": "Tamamladığınız GitHub yetki iptali, sağlayıcı doğrulaması olarak değil, insan bildirimi olarak kaydedildi.",
+  "Consent recovery unconfirmed. Refresh closure/deletion state and inspect the exact consent.": "Erişim onayı kurtarma işlemi doğrulanmadı. Kapatma/silme durumunu yenileyip kesin erişim onayını inceleyin.",
+  "Your completed GitHub revocation was recorded; provider confirmation remains unverified.": "Tamamladığınız GitHub yetki iptali kaydedildi; sağlayıcı doğrulaması henüz yok.",
+
   "Organization retention and closure status": "Kuruluş saklama ve kapatma durumu",
   "Organization": "Kuruluş",
   "retention and closure status": "saklama ve kapatma durumu",
@@ -146,7 +162,7 @@ const organizationClosureTurkish: Record<string, string> = {
             </form>
           }
         }
-        <p>{{ t("Remote source revocation still pending:") }} Search Console {{ record.remote_revocation_pending.search_console }}, Analytics {{ record.remote_revocation_pending.analytics }}, Business Profile {{ record.remote_revocation_pending.business_profile ?? t('unavailable') }}, Yandex {{ record.remote_revocation_pending.yandex ?? t('unavailable') }}. <span lang="en">GitHub repositories {{ record.remote_revocation_pending.repository ?? 'unavailable' }}.</span></p>
+        <p>{{ t("Remote source revocation still pending:") }} Search Console {{ record.remote_revocation_pending.search_console }}, Analytics {{ record.remote_revocation_pending.analytics }}, Business Profile {{ record.remote_revocation_pending.business_profile ?? t('unavailable') }}, Yandex {{ record.remote_revocation_pending.yandex ?? t('unavailable') }}. {{ t('GitHub repositories') }} {{ record.remote_revocation_pending.repository ?? t('unavailable') }}.</p>
         @if (record.pending_grants.search_console.length || record.pending_grants.analytics.length || record.pending_grants.business_profile?.length || record.pending_grants.yandex?.length || record.pending_grants.repository?.length) {
           <section aria-labelledby="remote-revoke-title">
             <h2 id="remote-revoke-title">{{ t("Review one pending provider grant") }}</h2>
@@ -161,17 +177,17 @@ const organizationClosureTurkish: Record<string, string> = {
                   <option [value]="'analytics:' + id">{{ t("Analytics grant") }} {{ id }}</option>
                 }
                 @for (id of record.pending_grants.repository || []; track id) {
-                  <option lang="en" [value]="'repository:' + id">GitHub repository grant {{ id }}</option>
+                  <option [value]="'repository:' + id">{{ t("GitHub repository grant") }} {{ id }}</option>
                 }
                 @for (id of record.pending_grants.yandex || []; track id) {
-                  <option lang="en" [value]="'yandex:' + id">Yandex grant {{ id }}</option>
+                  <option [value]="'yandex:' + id">{{ t("Yandex grant") }} {{ id }}</option>
                 }
                 @for (id of record.pending_grants.business_profile || []; track id) {
                   <option [value]="'business_profile:' + id">{{ t("Business Profile grant") }} {{ id }}</option>
                 }
               </select>
-              <p lang="en">Automatic GitHub disconnect deletes only the selected connection's access token. Refresh revocation stays unconfirmed. To finish cleanup, revoke the app in the authorizing GitHub account first, then record your completed action below. That manual GitHub action also stops this user's app connections in other projects; the report is not provider confirmation.</p>
-              <label lang="en"><input name="repository_reported" type="checkbox"> For a selected GitHub grant only: I already completed remote revocation in GitHub Settings → Applications. Record my report instead of an API attempt.</label>
+              <p>{{ t("Automatic GitHub disconnect deletes only the selected connection's access token. Refresh revocation stays unconfirmed. To finish cleanup, revoke the app in the authorizing GitHub account first, then record your completed action below. That manual GitHub action also stops this user's app connections in other projects; the report is not provider confirmation.") }}</p>
+              <label><input name="repository_reported" type="checkbox"> {{ t("For a selected GitHub grant only: I already completed remote revocation in GitHub Settings → Applications. Record my report instead of an API attempt.") }}</label>
               <label for="grant-revoke-password">{{ t("Current password") }}</label>
               <input id="grant-revoke-password" lang="" type="password" name="password" autocomplete="current-password" required />
               <button type="submit" [disabled]="busy()">{{ t("Attempt the selected remote revocation") }}</button>
@@ -179,21 +195,20 @@ const organizationClosureTurkish: Record<string, string> = {
           </section>
         }
         @if (record.repository_unknown_exchanges?.length) {
-          <section lang="en" aria-labelledby="repository-unknown-closure-title">
-            <h2 id="repository-unknown-closure-title">Resolve unknown GitHub consent before deletion</h2>
-            <p>Unknown token issuance remains unresolved even after project access expires. Revoke the application's authorization in the authorizing GitHub account first.
-              That GitHub action can stop this user's app connections in other projects. This records your completed action, not provider confirmation.</p>
+          <section aria-labelledby="repository-unknown-closure-title">
+            <h2 id="repository-unknown-closure-title">{{ t("Resolve unknown GitHub consent before deletion") }}</h2>
+            <p>{{ t("Unknown token issuance remains unresolved even after project access expires. Revoke the application's authorization in the authorizing GitHub account first. That GitHub action can stop this user's app connections in other projects. This records your completed action, not provider confirmation.") }}</p>
             @for (consent of record.repository_unknown_exchanges || []; track consent.id) {
               @if (consent.can_report_revoked) {
                 <form (submit)="reportRepositoryConsent($event, consent.id)">
-                  <label><input name="confirmed" type="checkbox" required> I completed remote GitHub app-authorization revocation for consent {{ consent.id }}.</label>
-                  <label [for]="'closure-repository-password-' + consent.id">Current password</label>
+                  <label><input name="confirmed" type="checkbox" required> {{ t("I completed remote GitHub app-authorization revocation for consent") }} {{ consent.id }}.</label>
+                  <label [for]="'closure-repository-password-' + consent.id">{{ t("Current password") }}</label>
                   <input [id]="'closure-repository-password-' + consent.id" name="password" type="password" autocomplete="current-password" required>
-                  <button type="submit" [disabled]="busy()">Record completed revocation for consent {{ consent.id }}</button>
+                  <button type="submit" [disabled]="busy()">{{ t("Record completed revocation for consent") }} {{ consent.id }}</button>
                 </form>
-              } @else { <p>Consent {{ consent.id }} is still inside the ten-minute in-flight fence.</p> }
+              } @else { <p>{{ t("Consent") }} {{ consent.id }} {{ t("is still inside the ten-minute in-flight fence.") }}</p> }
             }
-            <p>At most20 unresolved consents are shown. Resolve and refresh to reach older records. This recovery requires current organization ownership and a closed or eligible deletion state.</p>
+            <p>{{ t("At most20 unresolved consents are shown. Resolve and refresh to reach older records. This recovery requires current organization ownership and a closed or eligible deletion state.") }}</p>
           </section>
         }
         <p lang="">{{ record.limitations }}</p>

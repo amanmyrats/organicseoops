@@ -88,6 +88,12 @@ class JobRun(models.Model):
         if self.handler == "analyze_repository":
             from .repository_analysis import validate_job
             validate_job(self, current=self._state.adding)
+        if self.handler == "collect_backlink_index":
+            from .backlink_index import validate_job
+            validate_job(self, current=self._state.adding)
+        if self.handler == "discover_external_keywords":
+            from .keyword_discovery import validate_job
+            validate_job(self, current=self._state.adding)
         if self.handler == "collect_serp":
             from .serp import validate_job
             validate_job(self, current=self._state.adding)
@@ -114,7 +120,7 @@ class JobRun(models.Model):
         if self._state.adding and self.project_id and self.actor_id:
             from tenancy.services import Action, require_project_action
             try:
-                action = (Action.MANAGE_PROJECT if self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+                action = (Action.MANAGE_PROJECT if self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
                           else Action.LAUNCH_JOB)
                 require_project_action(project=self.project, user=self.actor, action=action)
             except PermissionDenied:
@@ -126,7 +132,7 @@ class JobRun(models.Model):
                 raise ValidationError("Jobs must start queued.")
         else:
             previous = JobRun.objects.get(pk=self.pk)
-            if (self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "sample_ai_visibility", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "analyze_repository"} and previous.status not in LEGAL_TRANSITIONS
+            if (self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "sample_ai_visibility", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository"} and previous.status not in LEGAL_TRANSITIONS
                 and (self.output != previous.output or self.error_category != previous.error_category)):
                 raise ValidationError("Final visibility answer evidence and collection status are immutable.")
             if any(getattr(self, field) != getattr(previous, field) for field in (
@@ -157,6 +163,24 @@ class JobStep(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     def save(self, *args, **kwargs):
+        if self.pk and JobStep.objects.filter(pk=self.pk, job__handler="analyze_repository",
+                name__in={"Human repository patch draft", "Human repository patch review"}).exists():
+            raise ValidationError("Repository patch decisions are append-only.")
+        if self.pk:
+            prior_write = JobStep.objects.filter(pk=self.pk, job__handler="analyze_repository", name="GitHub repository write attempt").first()
+            if prior_write and (prior_write.status != self.Status.RUNNING
+                or (self.job_id, self.sequence, self.name) != (prior_write.job_id, prior_write.sequence, prior_write.name)
+                or any(self.output.get(key) != prior_write.output.get(key) for key in ("operation", "request_sha256"))):
+                raise ValidationError("Repository write identity and terminal receipts are immutable.")
+        if self.job_id and self.job.handler == "analyze_repository":
+            from .repository_patches import STAGES, validate_event
+            if self.name in STAGES:
+                if not self._state.adding:
+                    raise ValidationError("Repository patch decisions are append-only.")
+                validate_event(self)
+            from .repository_publication import ATTEMPT, validate_write_step
+            if self.name == ATTEMPT:
+                validate_write_step(self)
         if self.job_id and self.job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair"}:
             from .competitor_synthesis_job import _contract
             contract = _contract(self.job.handler)
@@ -221,7 +245,7 @@ class JobCancellation(models.Model):
         if self.job_id and self.requested_by_id and self._state.adding:
             from tenancy.services import Action, require_project_action
             try:
-                action = (Action.MANAGE_PROJECT if self.job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+                action = (Action.MANAGE_PROJECT if self.job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
                           else Action.LAUNCH_JOB)
                 require_project_action(project=self.job.project, user=self.requested_by, action=action)
             except PermissionDenied:
@@ -319,8 +343,12 @@ class AIUsageRecord(models.Model):
         ]
 
     def clean(self):
-        if self.job_id and self.step_id and (self.job.handler not in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "ai_text", "research_topic", "generate_content", "sample_ai_visibility"} or self.step.job_id != self.job_id
-                                             or self.step.sequence != 1):
+        repository_ai = (self.job_id and self.step_id and self.job.handler == "analyze_repository"
+            and self.job.method_version == "repository-root-manifests-v1" and self.job.input_snapshot.get("operation") == "selected_python_patch_generation"
+            and self.step.sequence == 18 and self.step.name == "Repository patch model request")
+        if self.job_id and self.step_id and (self.step.job_id != self.job_id or not repository_ai and
+            (self.job.handler not in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "ai_text", "research_topic", "generate_content", "sample_ai_visibility"}
+                or self.step.sequence != 1)):
             raise ValidationError("AI usage must refer to its attempted AI job step.")
         if self.job_id and (self.organization_id != self.job.organization_id or self.project_id != self.job.project_id
                             or self.operation_version != self.job.method_version):

@@ -52,7 +52,7 @@ startup guard and transition guide first.
 The workflow creates private `backend/.env.ci`; local task-specific checks use
 ignored `backend/.env.check-TASK` with distinct project/port values. Do not reuse
 the persistent dev `.env` or production `.env.prod` for disposable check stacks.
-`--profile development` configures the Angular4200 origin; `--profile production`
+`--profile development` configures the Angular 4210 origin; `--profile production`
 creates an unconfigured DEBUG=0 template without credentials.
 
 D421 builds/checks the images once and transfers only their Docker archive

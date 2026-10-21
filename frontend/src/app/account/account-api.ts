@@ -598,7 +598,15 @@ export class AccountApi {
   }
 
   readonly serpPendingRequests = new Map<string, string>();
+  readonly keywordPendingRequests = new Map<string, string>();
+  readonly backlinkPendingRequests = new Map<string, string>();
   readonly repositoryPendingRequests = new Map<string, string>();
+  readonly repositoryPatchPendingRequests = new Map<string, string>();
+
+  repositoryPatches(organizationId: number, projectId: number, jobId: number, draftId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
+    const params = new URLSearchParams(query).toString();
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repository-analysis/${jobId}/patches/${draftId ? `${draftId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
+  }
 
   repositoryAnalysis(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
     const params = new URLSearchParams(query).toString();
@@ -609,8 +617,8 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repositories/${before === null ? '' : `?before=${before}`}`, 'GET');
   }
 
-  repositoryConsent(organizationId: number, projectId: number, data: Record<string, unknown>) {
-    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repositories/consent/`, 'POST', data);
+  repositoryConsent(organizationId: number, projectId: number, data: Record<string, unknown>, write = false) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repositories/${write ? 'write-consent' : 'consent'}/`, 'POST', data);
   }
 
   repositoryDisconnect(organizationId: number, projectId: number, grantId: number, revision: number) {
@@ -624,6 +632,16 @@ export class AccountApi {
   serp(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
     const params = new URLSearchParams(query).toString();
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/serp/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
+  }
+
+  backlinks(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
+    const params = new URLSearchParams(query).toString();
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
+  }
+
+  keywords(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
+    const params = new URLSearchParams(query).toString();
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/keywords/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
   }
 
   serpOverlap(organizationId: number, projectId: number) {

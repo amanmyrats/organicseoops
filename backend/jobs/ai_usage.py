@@ -20,7 +20,9 @@ def _tokens(value):
 def record_ai_attempt(*, job, step):
     config = job.config_snapshot
     data = job.input_snapshot
-    if ((job.handler, job.method_version) not in {("classify_competitor_heading_topics", "competitor-heading-topics-v1"), ("synthesize_competitor_pair", "competitor-static-synthesis-v1"), ("synthesize_competitor_headings_pair", "competitor-heading-synthesis-v1"), ("ai_text", "ai-text-v2"), ("research_topic", "research-v1"), ("generate_content", "content-generation-v1"), ("sample_ai_visibility", "visibility-text-collection-v1")}
+    repository_ai = ((job.handler, job.method_version) == ("analyze_repository", "repository-root-manifests-v1")
+        and type(data) is dict and data.get("operation") == "selected_python_patch_generation")
+    if (not repository_ai and (job.handler, job.method_version) not in {("classify_competitor_heading_topics", "competitor-heading-topics-v1"), ("synthesize_competitor_pair", "competitor-static-synthesis-v1"), ("synthesize_competitor_headings_pair", "competitor-heading-synthesis-v1"), ("ai_text", "ai-text-v2"), ("research_topic", "research-v1"), ("generate_content", "content-generation-v1"), ("sample_ai_visibility", "visibility-text-collection-v1")}
         or type(config) is not dict or type(data) is not dict
         or any(type(config.get(key)) is not int or config[key] < 1 for key in ("provider_id",))
         or any(type(data.get(key)) is not int or data[key] < 1 for key in ("model_id", "account_id"))):

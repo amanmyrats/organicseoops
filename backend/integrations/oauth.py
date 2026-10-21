@@ -42,7 +42,7 @@ def configured_redirect_uri(value=None):
             valid_host = bool(parsed.hostname) and parsed.port in {None, 443}
         else:
             valid_host = (settings.DEBUG and parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
-                          and parsed.port in {None, 80, 4200, 18000})
+                          and parsed.port in {None, 80, 4210, 18000})
     except ValueError:
         valid_host = False
     if not valid_host or parsed.username or parsed.password or parsed.path != CALLBACK_PATH or parsed.query or parsed.fragment:

@@ -65,7 +65,7 @@ def callback_uri(value):
     try:
         parts = urlsplit(value)
         secure = parts.scheme == "https" and bool(parts.hostname) and parts.port in {None, 443}
-        local = settings.DEBUG and parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"} and parts.port in {None, 80, 4200, 18000}
+        local = settings.DEBUG and parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"} and parts.port in {None, 80, 4210, 18000}
         if (type(value) is not str or len(value) > 512 or not (secure or local) or parts.username or parts.password
             or parts.path != CALLBACK or parts.query or parts.fragment):
             raise ValueError

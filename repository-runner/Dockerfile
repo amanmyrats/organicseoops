@@ -5,5 +5,7 @@ RUN python -m pip uninstall --yes pip \
     && adduser -S -D -H -u 10001 -G app app
 WORKDIR /app
 COPY --chown=10001:10001 analyze.py /app/analyze.py
+COPY --chown=10001:10001 agent.py /app/agent.py
+COPY --chown=10001:10001 checks.py /app/checks.py
 USER 10001:10001
 CMD ["python", "-I", "/app/analyze.py"]

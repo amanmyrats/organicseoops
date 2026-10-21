@@ -410,6 +410,8 @@ ACCOUNT_RATE_LIMITS = {
     "yandex_csv_import": "10/h/user,30/h/ip",
     "yandex_sync": "10/h/user,30/h/ip",
     "serp_observation": "10/h/user,30/h/ip",
+    "keyword_discovery": "10/h/user,30/h/ip",
+    "backlink_index": "10/h/user,30/h/ip",
     "repository_consent": "10/h/user,30/h/ip",
     "repository_analysis": "10/h/user,30/h/ip",
     "repository_callback": "30/h/user,60/h/ip",
@@ -559,12 +561,24 @@ PRODUCTION_APP_HOST = PRODUCTION_APP_HOST == "1"
 REPOSITORY_CONTROLLER_HOST = os.environ.get("REPOSITORY_CONTROLLER_HOST", "0")
 REPOSITORY_ANALYSIS_ENABLED = os.environ.get("REPOSITORY_ANALYSIS_ENABLED", "0")
 REPOSITORY_ADVISORIES_ENABLED = os.environ.get("REPOSITORY_ADVISORIES_ENABLED", "0")
+REPOSITORY_PATCH_ENABLED = os.environ.get("REPOSITORY_PATCH_ENABLED", "0")
+REPOSITORY_CHECK_ENABLED = os.environ.get("REPOSITORY_CHECK_ENABLED", "0")
+REPOSITORY_PUBLICATION_ENABLED = os.environ.get("REPOSITORY_PUBLICATION_ENABLED", "0")
 if (REPOSITORY_CONTROLLER_HOST not in {"0", "1"} or REPOSITORY_ANALYSIS_ENABLED not in {"0", "1"} or REPOSITORY_ADVISORIES_ENABLED not in {"0", "1"}
+    or REPOSITORY_PATCH_ENABLED not in {"0", "1"}
+    or REPOSITORY_CHECK_ENABLED not in {"0", "1"}
+    or REPOSITORY_PUBLICATION_ENABLED not in {"0", "1"}
     or REPOSITORY_CONTROLLER_HOST == "1" and (PRODUCTION_APP_HOST or FEEDBACK_WORKER_HOST)):
     raise ImproperlyConfigured("Repository controller must be a separate dedicated host; analysis flags use0/1")
 REPOSITORY_CONTROLLER_HOST = REPOSITORY_CONTROLLER_HOST == "1"
 REPOSITORY_ANALYSIS_ENABLED = REPOSITORY_ANALYSIS_ENABLED == "1"
 REPOSITORY_ADVISORIES_ENABLED = REPOSITORY_ADVISORIES_ENABLED == "1"
+REPOSITORY_PATCH_ENABLED = REPOSITORY_PATCH_ENABLED == "1"
+REPOSITORY_CHECK_ENABLED = REPOSITORY_CHECK_ENABLED == "1"
+REPOSITORY_PUBLICATION_ENABLED = REPOSITORY_PUBLICATION_ENABLED == "1"
+REPOSITORY_PUBLICATION_REVIEW_REFERENCE = os.environ.get("REPOSITORY_PUBLICATION_REVIEW_REFERENCE", "")
+REPOSITORY_CHECK_REVIEW_REFERENCE = os.environ.get("REPOSITORY_CHECK_REVIEW_REFERENCE", "")
+REPOSITORY_PATCH_REVIEW_REFERENCE = os.environ.get("REPOSITORY_PATCH_REVIEW_REFERENCE", "")
 REPOSITORY_ADVISORY_REVIEW_REFERENCE = os.environ.get("REPOSITORY_ADVISORY_REVIEW_REFERENCE", "")
 REPOSITORY_CONTROLLER_ID = os.environ.get("REPOSITORY_CONTROLLER_ID", "")
 REPOSITORY_RUNNER_IMAGE = os.environ.get("REPOSITORY_RUNNER_IMAGE", "")
@@ -719,6 +733,8 @@ CELERY_TASK_ROUTES = {
     "jobs.import_bot_logs": {"queue": "default"},
     "jobs.sync_yandex": {"queue": "default"},
     "jobs.collect_serp": {"queue": "default"},
+    "jobs.discover_external_keywords": {"queue": "default"},
+    "jobs.collect_backlink_index": {"queue": "default"},
     "jobs.analyze_repository": {"queue": "repository"},
     "jobs.recover_repository": {"queue": "repository"},
     "jobs.execute_crawl": {"queue": "crawl"},

@@ -1,8 +1,11 @@
 import { Routes } from '@angular/router';
 
 export const workspaceRoutes: Routes = [
+  { path: 'repository-patches/:organizationId/:projectId/:jobId', title: 'Private repository patch review — OrganicSEOOps', loadComponent: () => import('./project-repository-patches').then((m) => m.ProjectRepositoryPatches) },
   { path: 'repository-analysis/:organizationId/:projectId', title: 'Private repository observations — OrganicSEOOps', loadComponent: () => import('./project-repository-analysis').then((m) => m.ProjectRepositoryAnalysis) },
   { path: 'repositories/:organizationId/:projectId', title: 'Private repository connections — OrganicSEOOps', loadComponent: () => import('./project-repositories').then((m) => m.ProjectRepositories) },
+  { path: 'backlinks/:organizationId/:projectId', title: 'Private backlink index observations — OrganicSEOOps', loadComponent: () => import('./project-backlinks').then((m) => m.ProjectBacklinks) },
+  { path: 'keywords/:organizationId/:projectId', title: 'Private keyword discovery — OrganicSEOOps', loadComponent: () => import('./project-keywords').then((m) => m.ProjectKeywords) },
   { path: 'serp/:organizationId/:projectId', title: 'Private search-result observations — OrganicSEOOps', loadComponent: () => import('./project-serp').then((m) => m.ProjectSerp) },
   { path: 'yandex/:organizationId/:projectId', title: 'Private Yandex Webmaster exports — OrganicSEOOps', loadComponent: () => import('./project-yandex').then((m) => m.ProjectYandex) },
   { path: 'competitor-page-formats/:organizationId/:projectId', title: 'Private selected competitor static content-element counts — OrganicSEOOps', data: { competitorObservation: 'formats' }, loadComponent: () => import('./competitor-roots').then((m) => m.CompetitorRoots) },

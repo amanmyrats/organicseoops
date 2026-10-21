@@ -46,7 +46,7 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
-          "options": { "host": "127.0.0.1", "proxyConfig": "proxy.conf.json" },
+          "options": { "host": "127.0.0.1", "port": 4210, "proxyConfig": "proxy.conf.json" },
           "configurations": {
             "development": { "buildTarget": "organicseoops:build:development" }
           },

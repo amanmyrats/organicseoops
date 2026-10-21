@@ -69,10 +69,14 @@ class ProviderResponse:
 def create_response(
     *, account, model, prompt, max_output_tokens, output_schema=None, web_search=False, timeout=30,
     transport=None, organization=None, expected_revision=None, expected_model_revision=None, preserve_answer=False,
-    checkpoint=None,
+    checkpoint=None, before_send=None,
 ):
     if checkpoint is not None and not callable(checkpoint):
         raise ValidationError("Provider checkpoint must be callable.")
+    if before_send is not None and not callable(before_send):
+        raise ValidationError("Provider attempt fence must be callable.")
+    if before_send is not None and checkpoint is None:
+        raise ValidationError("Provider attempt fence requires a current-authority checkpoint.")
     if not isinstance(prompt, str) or not prompt or len(prompt) > 100_000:
         raise ValidationError("Prompt must contain between 1 and 100000 characters.")
     if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 1_000_000:
@@ -146,6 +150,7 @@ def create_response(
         timeout=timeout,
         egress_policy=provider.egress_policy,
         **({"checkpoint": checkpoint} if checkpoint is not None else {}),
+        **({"before_send": before_send} if before_send is not None else {}),
     )
     response = _parse_response(result, output_schema=output_schema, include_citations=web_search,
                                preserve_answer=preserve_answer)
@@ -157,11 +162,15 @@ def create_response(
 def post_json(
     *, endpoint, body, secret, timeout, egress_policy, resolver=_system_resolver,
     connection_factory=_connection_factory, clock=time.monotonic,
-    checkpoint=None,
+    checkpoint=None, before_send=None,
 ):
     """An opt-in owning guard raises on lost authority; it never receives secrets or response data."""
     if checkpoint is not None and not callable(checkpoint):
         raise ValidationError("Provider checkpoint must be callable.")
+    if before_send is not None and not callable(before_send):
+        raise ValidationError("Provider attempt fence must be callable.")
+    if before_send is not None and checkpoint is None:
+        raise ValidationError("Provider attempt fence requires a current-authority checkpoint.")
     parsed = urlsplit(endpoint)
     hostname = parsed.hostname
     request_id = ""
@@ -206,6 +215,9 @@ def post_json(
             _remaining(deadline, clock)
             checkpoint()
             _set_socket_timeout(connection, _remaining(deadline, clock))
+        if before_send is not None:
+            before_send()
+            _remaining(deadline, clock)
         connection.request(
             "POST",
             parsed.path or "/",

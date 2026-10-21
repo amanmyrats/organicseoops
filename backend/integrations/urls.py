@@ -23,8 +23,11 @@ from .health_source_api import project_integration_health
 urlpatterns = [
     path("integrations/repository/oauth/callback/", repository_callback, name="repository-oauth-callback"),
     path("integrations/repository/webhook/", repository_webhook, name="repository-webhook"),
+    path("integrations/repository/write/oauth/callback/", repository_callback, {"write": True}, name="repository-write-oauth-callback"),
+    path("integrations/repository/write/webhook/", repository_webhook, {"write": True}, name="repository-write-webhook"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/repositories/", repository_connections, name="repository-connections"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/repositories/consent/", repository_command, name="repository-consent"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/repositories/write-consent/", repository_command, {"write": True}, name="repository-write-consent"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/repositories/grants/<int:grant_id>/revoke/", repository_command, name="repository-revoke"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/repositories/grants/<int:grant_id>/report-revoked/", repository_command, {"reported": True}, name="repository-report-revoked"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/repositories/consents/<int:consent_id>/report-revoked/", repository_command, name="repository-unknown-revoked"),

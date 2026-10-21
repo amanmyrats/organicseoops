@@ -20,7 +20,7 @@ class RepositoryError(Exception):
 
 
 @sensitive_variables()
-def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, basic=None, before_send=None, response_limit=524288):
+def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, basic=None, before_send=None, response_limit=524288, write=None):
     if (type(response_limit) is not int or response_limit not in {524288, 1048576}
         or response_limit > 524288 and (exchange is not None or revoke is not None or not re.fullmatch(
             r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/git/blobs/[0-9a-f]{40}", path))):
@@ -29,19 +29,35 @@ def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, 
     headers = {"Accept": "application/vnd.github+json", "Accept-Encoding": "identity", "Connection": "close",
         "User-Agent": "OrganicSEOOps-repository-readonly", "X-GitHub-Api-Version": "2026-03-10"}
     if exchange is not None:
-        if path != "/login/oauth/access_token" or token or revoke or basic:
+        if path != "/login/oauth/access_token" or token or revoke or basic or write is not None:
             raise RepositoryError("invalid_request")
         host, method = "github.com", "POST"
         body = urlencode(exchange).encode()
         headers.update({"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
     elif revoke is not None:
-        if not re.fullmatch(r"/applications/[A-Za-z0-9_.-]{1,128}/token", path) or token or type(basic) is not tuple or len(basic) != 2:
+        if not re.fullmatch(r"/applications/[A-Za-z0-9_.-]{1,128}/token", path) or token or type(basic) is not tuple or len(basic) != 2 or write is not None:
             raise RepositoryError("invalid_request")
         method, body = "DELETE", json.dumps({"access_token": revoke}).encode()
         headers.update({"Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode((basic[0] + ":" + basic[1]).encode()).decode()})
     else:
-        if (type(token) is not str or not re.fullmatch(r"ghu_[A-Za-z0-9_]{8,512}", token)
-            or not re.fullmatch(r"/(?:user|user/installations\?per_page=100|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/git/(?:commits|trees|blobs)/[0-9a-f]{40})?)", path)):
+        if type(token) is not str or not re.fullmatch(r"ghu_[A-Za-z0-9_]{8,512}", token):
+            raise RepositoryError("invalid_request")
+        if write is not None:
+            if (type(write) is not dict or set(write) != {"operation", "payload"} or not callable(before_send)
+                or write["operation"] not in {"tree", "commit", "branch", "draft_pr"}
+                or not re.fullmatch(r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/" +
+                    {"tree": "git/trees", "commit": "git/commits", "branch": "git/refs", "draft_pr": "pulls"}[write["operation"]], path)
+                or type(write["payload"]) is not dict
+                or set(write["payload"]) != {"tree": {"base_tree", "tree"}, "commit": {"message", "tree", "parents"},
+                    "branch": {"ref", "sha"}, "draft_pr": {"title", "head", "base", "body", "draft", "maintainer_can_modify"}}[write["operation"]]
+                or write["operation"] == "draft_pr" and (write["payload"]["draft"] is not True or write["payload"]["maintainer_can_modify"] is not False)):
+                raise RepositoryError("invalid_publication_request")
+            method, body = "POST", json.dumps(write["payload"], separators=(",", ":"), allow_nan=False).encode()
+            if len(body) > 500000:
+                raise RepositoryError("publication_request_limit")
+            headers["Content-Type"] = "application/json"
+            headers["User-Agent"] = "OrganicSEOOps-reviewed-publication"
+        elif not re.fullmatch(r"/(?:user|user/installations\?per_page=100|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/git/(?:commits|trees|blobs)/[0-9a-f]{40}|/git/ref/heads/[A-Za-z0-9_./-]{1,120}|/pulls/[1-9][0-9]{0,15})?)", path):
             raise RepositoryError("invalid_request")
         headers["Authorization"] = "Bearer " + token
     headers["Host"] = host
@@ -61,7 +77,7 @@ def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, 
         response = connection.getresponse()
         if method == "DELETE" and response.status == 204:
             return {"revoked": True}
-        if response.status != 200:
+        if response.status != (201 if write is not None else 200):
             raise RepositoryError("authorization_unavailable" if response.status in {401, 403, 404} else
                 "quota_limited" if response.status == 429 else "provider_unavailable")
         response_headers = {name.lower(): value.strip() for name, value in response.getheaders()}

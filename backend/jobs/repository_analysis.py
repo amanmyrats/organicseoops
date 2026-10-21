@@ -1,4 +1,4 @@
-"""Explicit, bounded GitHub manifest collection and disposable offline analysis."""
+"""Bounded GitHub source collection and disposable read-only analysis/patch proposals."""
 import base64
 from datetime import timedelta
 from hashlib import sha1, sha256
@@ -15,11 +15,15 @@ from django.views.decorators.debug import sensitive_variables
 from integrations.repository_models import RepositoryGrant
 from integrations.repository_oauth import grant_current, unseal, verify_grant_source
 from integrations.repository_transport import RepositoryError, github_request
+from providers.adapters import ProviderRequestError
 from tenancy.models import Organization, Project
 from tenancy.services import Action, require_project_action
 from .models import JobCancellation, JobRun, JobStatus, JobStep
 from . import repository_advisories as advisories
 from . import repository_code as code
+from . import repository_agent as agent
+from . import repository_checks as checks
+from . import repository_publication as publication
 from .repository_sandbox import CleanupPending, Engine
 from .usage import require_billable_access, settle_usage, usage_denial
 
@@ -42,23 +46,39 @@ def validate_input(data):
     fields = {"grant_id", "grant_revision", "operation", "acknowledge_read_only_analysis"}
     if scan:
         fields.add("acknowledge_package_disclosure")
-    if data["operation"] == code.OPERATION:
+    if data["operation"] in code.SOURCE_OPERATIONS:
         fields.add("source_path")
+    if data["operation"] == agent.OPERATION:
+        fields |= agent.FIELDS
+    if data["operation"] == checks.OPERATION:
+        fields |= checks.FIELDS
+    if data["operation"] == publication.OPERATION:
+        fields |= publication.FIELDS
     if (set(data) != fields
         or any(type(data[key]) is not int or not 0 < data[key] < 2**53 for key in ("grant_id", "grant_revision"))
-        or data["operation"] not in {"root_dependency_inventory", code.OPERATION, *advisories.OPERATIONS}
+        or data["operation"] not in {"root_dependency_inventory", *code.SOURCE_OPERATIONS, *advisories.OPERATIONS, checks.OPERATION, publication.OPERATION}
         or data["acknowledge_read_only_analysis"] is not True or scan and data["acknowledge_package_disclosure"] is not True):
         raise ValidationError("Explicitly select an active repository grant and authorize root dependency-manifest analysis.")
-    if data["operation"] == code.OPERATION:
+    if data["operation"] in code.SOURCE_OPERATIONS:
         code.validate_path(data["source_path"])
+    if data["operation"] == agent.OPERATION:
+        agent.validate_input(data)
+    if data["operation"] == checks.OPERATION:
+        checks.validate_input(data)
+    if data["operation"] == publication.OPERATION:
+        publication.validate_input(data)
 
 
 def maximum_requests(data):
-    return maximum_repository_requests(data) + int(data.get("operation") in advisories.OPERATIONS)
+    return maximum_repository_requests(data) + int(data.get("operation") in {*advisories.OPERATIONS, agent.OPERATION})
 
 
 def maximum_repository_requests(data):
-    if data.get("operation") == code.OPERATION:
+    if data.get("operation") == publication.OPERATION:
+        return 35 + len(data["source_path"].split("/"))
+    if data.get("operation") == checks.OPERATION:
+        return 9 + sum(len(path.split("/")) + 1 for path in checks.selected_paths(data))
+    if data.get("operation") in code.SOURCE_OPERATIONS:
         return 10 + len(data["source_path"].split("/"))
     return 11 if data.get("operation") == advisories.LOCK_OPERATION else MAX_REQUESTS
 
@@ -81,8 +101,16 @@ def selection(project, actor, data):
     extra = advisories.configuration(lockfile=lockfile) if data["operation"] in advisories.OPERATIONS else {}
     if lockfile:
         extra["parser_method"] = LOCK_METHOD
-    if data["operation"] == code.OPERATION:
+    if data["operation"] in code.SOURCE_OPERATIONS:
         extra["parser_method"], extra["code_rules"] = code.METHOD, code.RULES
+    if data["operation"] == agent.OPERATION:
+        extra.update(agent.selection(project, actor, data)[2])
+        extra["parser_method"] = agent.METHOD
+    if data["operation"] == checks.OPERATION:
+        extra.update(checks.configuration())
+        extra["patch_source"] = checks.binding(project, actor, data)
+    if data["operation"] == publication.OPERATION:
+        extra.update(publication.selection(project, actor, data))
     return grant, {**configuration(), **extra, "provider": "github", "repository": grant.repository, "repository_id": grant.repository_id,
         "commit_sha": grant.commit_sha, "permissions": {"contents": "read", "metadata": "read"}, "method": METHOD}
 
@@ -93,13 +121,22 @@ def validate_job(job, *, current=False):
     keys = {"runner_image", "controller_id", "isolation_review_reference", "provider", "repository", "repository_id", "commit_sha", "permissions", "method"}
     scan = job.input_snapshot["operation"] in advisories.OPERATIONS
     lockfile = job.input_snapshot["operation"] == advisories.LOCK_OPERATION
-    code_file = job.input_snapshot["operation"] == code.OPERATION
+    code_file = job.input_snapshot["operation"] in code.SOURCE_OPERATIONS
+    generation = job.input_snapshot["operation"] == agent.OPERATION
+    checking = job.input_snapshot["operation"] == checks.OPERATION
+    publishing = job.input_snapshot["operation"] == publication.OPERATION
     if scan:
         keys |= {"advisory_provider", "advisory_method", "advisory_review_reference"}
     if lockfile:
         keys.add("parser_method")
     if code_file:
         keys |= {"parser_method", "code_rules"}
+    if generation:
+        keys |= agent.CONFIG_KEYS
+    if checking:
+        keys |= checks.CONFIG_KEYS
+    if publishing:
+        keys |= publication.CONFIG_KEYS
     if (job.handler != HANDLER or job.method_version != METHOD or job.retry_of_id or job.schedule_id or job.scheduled_for
         or type(config) is not dict or set(config) != keys or config["provider"] != "github" or config["method"] != METHOD
         or config["permissions"] != {"contents": "read", "metadata": "read"}
@@ -108,8 +145,18 @@ def validate_job(job, *, current=False):
         raise ValidationError("Use immutable, separately authorized repository analysis.")
     if lockfile and config["parser_method"] != LOCK_METHOD:
         raise ValidationError("Use the frozen root npm lockfile parser.")
-    if code_file and (config["parser_method"] != code.METHOD or config["code_rules"] != code.RULES):
+    if code_file and (config["parser_method"] != (agent.METHOD if generation else code.METHOD) or config["code_rules"] != code.RULES):
         raise ValidationError("Use the frozen selected-source Python rule set.")
+    if generation and (config["agent_method"] != agent.METHOD
+        or type(config["agent_review_reference"]) is not str or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", config["agent_review_reference"])):
+        raise ValidationError("Use the frozen isolated patch-agent selection.")
+    if checking and (config["check_method"] != checks.METHOD or type(config["patch_source"]) is not dict
+        or type(config["check_review_reference"]) is not str or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", config["check_review_reference"])):
+        raise ValidationError("Use the frozen separately authorized repository-check selection.")
+    if publishing and (config["publication_method"] != publication.METHOD or config["write_permissions"] != publication.WRITE_PERMISSIONS
+        or type(config["patch_source"]) is not dict or type(config["check_source"]) is not dict
+        or type(config["publication_review_reference"]) is not str or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", config["publication_review_reference"])):
+        raise ValidationError("Use the exact separately authorized reviewed publication selection.")
     if scan and (config["advisory_provider"] != "osv" or config["advisory_method"] != (advisories.LOCK_METHOD if lockfile else advisories.METHOD)
         or type(config["advisory_review_reference"]) is not str or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", config["advisory_review_reference"])):
         raise ValidationError("Use the frozen reviewed OSV disclosure selection.")
@@ -121,8 +168,11 @@ def source_current(job):
     try:
         require_project_action(project=job.project, user=job.actor, action=Action.MANAGE_PROJECT)
         grant = RepositoryGrant.objects.select_related("actor", "consent").get(pk=job.input_snapshot["grant_id"], project=job.project)
-        return (grant_current(grant) and grant.revision == job.input_snapshot["grant_revision"]
+        current = (grant_current(grant) and grant.revision == job.input_snapshot["grant_revision"]
             and grant.repository_id == job.config_snapshot["repository_id"] and grant.commit_sha == job.config_snapshot["commit_sha"])
+        return (current and (job.input_snapshot["operation"] != agent.OPERATION or agent.finding_current(job))
+            and (job.input_snapshot["operation"] != checks.OPERATION or checks.current(job))
+            and (job.input_snapshot["operation"] != publication.OPERATION or publication.current(job)))
     except (PermissionDenied, ObjectDoesNotExist):
         return False
 
@@ -143,6 +193,8 @@ def queue_analysis(*, project, actor, data, request_key):
             return existing
         require_billable_access(organization=project.organization)
         _grant, config = selection(project, actor, data)
+        if data["operation"] == publication.OPERATION:
+            publication.require_new_publication(project, data)
         if JobRun.objects.filter(project=project, handler=HANDLER, status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
             raise ValidationError("This project has unfinished analysis or cleanup.")
         return queue_job(project=project, actor=actor, handler=HANDLER, input_snapshot=data, config_snapshot=config, idempotency_key=request_key)
@@ -168,7 +220,8 @@ def _attempt(job_id, *, advisory=False):
         _checkpoint(job_id)
         name = advisories.ATTEMPT if advisory else ATTEMPT
         count = job.steps.filter(name=name).count()
-        if count >= (1 if advisory else maximum_repository_requests(job.input_snapshot)) or advisory and job.input_snapshot["operation"] not in advisories.OPERATIONS:
+        attempted = job.steps.filter(name__in=[ATTEMPT, publication.ATTEMPT]).count() if job.input_snapshot["operation"] == publication.OPERATION else count
+        if attempted >= (1 if advisory else maximum_repository_requests(job.input_snapshot)) or advisory and job.input_snapshot["operation"] not in advisories.OPERATIONS:
             raise RepositoryError("repository_request_limit")
         return JobStep.objects.create(job=job, sequence=15 if advisory else count + 1, name=name, status=JobStep.Status.RUNNING)
 
@@ -218,12 +271,17 @@ def collect_manifests(job, grant):
     request = _request(job.pk)
     checkpoint = lambda: _checkpoint(job.pk)
     lockfile = job.input_snapshot["operation"] == advisories.LOCK_OPERATION
-    source_path = job.input_snapshot["source_path"] if job.input_snapshot["operation"] == code.OPERATION else ""
+    publishing = job.input_snapshot["operation"] == publication.OPERATION
+    source_path = job.input_snapshot["source_path"] if job.input_snapshot["operation"] in code.SOURCE_OPERATIONS or publishing else ""
     parts = source_path.split("/") if source_path else []
     allowed = {"package-lock.json"} if lockfile else FILES
     if parts:
         allowed = {parts[-1]}
     size_limit, encoded_limit = (524288, 720000) if lockfile else (131072, 180000)
+    if job.input_snapshot["operation"] == agent.OPERATION:
+        size_limit, encoded_limit = 16384, 24000
+    if publishing:
+        size_limit, encoded_limit = 65536, 100000
     verify_grant_source(grant, request=request, authority_checkpoint=checkpoint)
     token = unseal(f"grant:{grant.consent_id}", grant.encrypted_tokens)["access_token"]
     commit = request(f"/repos/{grant.repository}/git/commits/{grant.commit_sha}", token=token, checkpoint=checkpoint)
@@ -258,6 +316,8 @@ def collect_manifests(job, grant):
             if len(raw) != entry["size"] or sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw, usedforsecurity=False).hexdigest() != entry["sha"]:
                 raise ValueError
             files.append({"name": source_path or name, "content_b64": base64.b64encode(raw).decode(), "sha256": sha256(raw).hexdigest()})
+            if publishing:
+                files[-1]["mode"] = entry["mode"]
         return files, tree_sha
     except (KeyError, TypeError, ValueError, AttributeError, UnicodeError):
         raise RepositoryError("bounded_repository_source_unavailable") from None
@@ -325,7 +385,8 @@ def _sandbox_step(job):
     nonce = secrets.token_hex(32)
     name = f"seoops-repo-{job.pk}-{secrets.token_hex(16)}"
     label = sha256(f"{job.organization_id}:{job.project_id}:{job.pk}:{nonce}".encode()).hexdigest()
-    return JobStep.objects.create(job=job, sequence=17 if job.input_snapshot["operation"] == code.OPERATION else 14, name=SANDBOX, status=JobStep.Status.RUNNING,
+    return JobStep.objects.create(job=job, sequence=maximum_requests(job.input_snapshot) + 1 if job.input_snapshot["operation"] == checks.OPERATION else
+        17 if job.input_snapshot["operation"] in code.SOURCE_OPERATIONS else 14, name=SANDBOX, status=JobStep.Status.RUNNING,
         output={"name": name, "label": label, "cleanup_confirmed": False}), nonce
 
 
@@ -336,7 +397,7 @@ def _cleanup(engine, step):
     step.save(update_fields=["output", "progress_percent"])
 
 
-def _finish(job_id, *, output=None, error=""):
+def _finish(job_id, *, output=None, error="", patch=None):
     with transaction.atomic():
         identity = JobRun.objects.values_list("organization_id", flat=True).get(pk=job_id)
         Organization.objects.select_for_update().get(pk=identity)
@@ -349,16 +410,27 @@ def _finish(job_id, *, output=None, error=""):
             job.save(update_fields=["error_category"])  # Preserve original claim time for bounded controller recovery.
             return False
         cancelled = JobCancellation.objects.filter(job=job).exists() or not source_current(job) or bool(usage_denial(job=job))
+        if job.input_snapshot["operation"] == agent.OPERATION:
+            agent.finish_pending(job)
+        if job.input_snapshot["operation"] in {agent.OPERATION, checks.OPERATION, publication.OPERATION}:
+            try:
+                validate_job(job, current=True)
+            except (PermissionDenied, ValidationError, ObjectDoesNotExist):
+                cancelled = True
         job.status = JobStatus.CANCELLED if cancelled else JobStatus.FAILED if error or not output else JobStatus.SUCCEEDED
         job.error_category = "actor_or_source_revoked" if cancelled else error
         job.output = output if output and not cancelled else {}
+        if patch and job.status == JobStatus.SUCCEEDED:
+            from .repository_patches import record_generated
+            draft = record_generated(job, patch)
+            job.output["generation"]["draft_id"] = draft.pk
         job.save(update_fields=["status", "error_category", "output", "updated_at"])
         if step:
             step.status = JobStep.Status.SUCCEEDED if job.status == JobStatus.SUCCEEDED else JobStep.Status.FAILED
             step.error_category = job.error_category
             step.save(update_fields=["status", "error_category"])
         if hasattr(job, "usage"):
-            settle_usage(job=job, actual_units=job.steps.filter(name__in=[ATTEMPT, advisories.ATTEMPT]).count())
+            settle_usage(job=job, actual_units=job.steps.filter(name__in=[ATTEMPT, advisories.ATTEMPT, agent.ATTEMPT, publication.ATTEMPT]).count())
         return job.status == JobStatus.SUCCEEDED
 
 
@@ -382,31 +454,58 @@ def execute_analysis(job_id):
         try:
             job = _checkpoint(job_id)
             grant, _config = selection(job.project, job.actor, job.input_snapshot)
+            if job.input_snapshot["operation"] == publication.OPERATION:
+                return _finish(job_id, output=publication.execute(job, grant))
             engine = Engine(image=job.config_snapshot["runner_image"], controller_id=job.config_snapshot["controller_id"])
-            files, tree_sha = collect_manifests(job, grant)
+            checking = job.input_snapshot["operation"] == checks.OPERATION
+            if checking:
+                files, tree_sha, original = checks.collect_files(job, grant)
+            else:
+                files, tree_sha = collect_manifests(job, grant)
             _checkpoint(job_id)
             step, nonce = _sandbox_step(job)
             lockfile = job.input_snapshot["operation"] == advisories.LOCK_OPERATION
-            code_file = job.input_snapshot["operation"] == code.OPERATION
-            parser_method = job.config_snapshot.get("parser_method", METHOD)
-            raw = engine.run(name=step.output["name"], label=step.output["label"], request={"method": parser_method, "nonce": nonce, "files": files},
-                checkpoint=lambda: _checkpoint(job_id))
+            code_file = job.input_snapshot["operation"] in code.SOURCE_OPERATIONS
+            generation = job.input_snapshot["operation"] == agent.OPERATION
+            parser_method = checks.METHOD if checking else job.config_snapshot.get("parser_method", METHOD)
+            request = {"method": parser_method, "nonce": nonce, "files": files}
+            if checking:
+                request["check_path"] = job.input_snapshot["check_path"]
+            if generation:
+                request["context"] = agent.request_context(job, files)
+            raw = engine.run(name=step.output["name"], label=step.output["label"], request=request,
+                checkpoint=lambda: _checkpoint(job_id), **({"model_relay": agent.relay(job, files, nonce)} if generation else {}),
+                **({"observe_check": lambda value: checks.record_observation(job, step, value, files, original, tree_sha)} if checking else {}))
             _cleanup(engine, step)
-            result = code.validate_result(raw, nonce=nonce, files=files) if code_file else _result(raw, nonce=nonce, files=files, lockfile=lockfile)
+            patch = None
+            if checking:
+                result = None
+                check_result = checks.evidence(job, raw, files, original)
+            elif generation:
+                result, patch = agent.validate_result(raw, nonce=nonce, files=files)
+            else:
+                result = code.validate_result(raw, nonce=nonce, files=files) if code_file else _result(raw, nonce=nonce, files=files, lockfile=lockfile)
             advisory_result = collect_advisories(job, result) if job.input_snapshot["operation"] in advisories.OPERATIONS else None
             verify_grant_source(grant, request=_request(job_id), authority_checkpoint=lambda: _checkpoint(job_id))
             output = {"method": METHOD, "source": job.config_snapshot, "tree_sha": tree_sha,
-                "collected_at": timezone.now().isoformat(), "coverage": "selected_python_source_only_no_execution_or_whole_repository_assessment" if code_file else
+                "collected_at": timezone.now().isoformat(), "coverage": checks.SCOPE if checking else "selected_python_source_only_no_execution_or_whole_repository_assessment" if code_file else
                     "root_npm_package_lock_only_no_installed_or_manifest_consistency_proof" if lockfile else "three_supported_root_manifests_only_no_recursive_collection",
                 "cleanup_confirmed": True, "analysis": result}
+            if checking:
+                output["checks"] = check_result
             if advisory_result is not None:
                 output["advisories"] = advisory_result
+            if generation:
+                output["generation"] = {"method": agent.METHOD, "draft_id": None,
+                    "model_identifier": job.config_snapshot["model_identifier"], "provider_id": job.config_snapshot["provider_id"],
+                    "finding_id": job.input_snapshot["finding_id"], "checks": "unrun", "context_matched": True,
+                    "result_sha256": patch["result_sha256"], "interpretation": "unverified_model_patch_not_tested_approved_or_implemented"}
             if len(json.dumps(output).encode()) > 65536:
                 raise RepositoryError("repository_output_limit")
-            return _finish(job_id, output=output)
+            return _finish(job_id, output=output, patch=patch)
         except CleanupPending:
             return _finish(job_id, error="sandbox_cleanup_pending")
-        except (PermissionDenied, ValidationError, ObjectDoesNotExist, RepositoryError, OSError) as error:
+        except (PermissionDenied, ValidationError, ObjectDoesNotExist, RepositoryError, ProviderRequestError, OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError) as error:
             if engine and step and not step.output.get("cleanup_confirmed"):
                 try:
                     _cleanup(engine, step)
@@ -441,4 +540,4 @@ def recover_analysis(job_id):
                 _cleanup(engine, step)
             except (RepositoryError, OSError):
                 return _finish(job_id, error="sandbox_cleanup_pending")
-        return _finish(job_id, error="interrupted_analysis_not_replayed")
+        return _finish(job_id, error="interrupted_publication_not_replayed" if job.input_snapshot["operation"] == publication.OPERATION else "interrupted_analysis_not_replayed")
