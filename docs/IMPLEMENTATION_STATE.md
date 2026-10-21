@@ -2,6 +2,18 @@
 
 Updated 2026-10-21. D437 implementation-only override is active and explicitly reaffirmed by the user; tests and evidence-reconciliation work are deferred until explicitly requested.
 
+## Next Tasks
+
+Read this first (D453). Pick the first dependency-ready item, check what code already exists, implement only the missing part, then refresh this list (keep about three items).
+
+1. **P11-04b remainder**: check whether any original link-verification/recovery requirement still lacks a consumer beyond the D451 index reference. If it is external-only or already present, mark it so and move on.
+2. **P08-07 Scheduled summaries, alerts and preferences** (`docs/IMPLEMENTATION_TASKS.md#p08-07--scheduled-summaries-alerts-and-preferences-pending`): local configurable code only; real sender/domain/copy stays a human gate.
+3. **P08-09 Contextual help, support and retention visibility** (`#p08-09--contextual-help-support-and-retention-visibility-pending`), then **P12-02 Passive HTTPS/TLS/header/content findings** (`#p12-02--passive-httpstlsheadercontent-findings-pending`, passive only, verified-ownership gate stays).
+
+## Deferred Test Checkpoint
+
+Not started; runs only when the user explicitly asks for testing (D437). Scope when it does: apply unapplied migrations `backend/integrations/migrations/0018`–`0024` on the dev database, then focused backend/frontend checks for everything recorded as "implemented, untested" (P16-01/02 repository agent/checks/draft PR, P3A-02 EN/TR drafts, P11-03 keyword discovery and backlinks, P11-04b index provenance, D452 port 4210 incl. the host launcher's `check.py`), then the final current-source acceptance described in the archived CONTINUE.md.
+
 ## 1. Current Position
 
 | Field | Current value |
@@ -61,6 +73,8 @@ D437: no tests/checks/revalidation operations authorized until explicit request.
 - Pre-roadmap R06 backend2594 OK/29856.923s, R05 matched repair API2 and combined frontend1154/package PASS for their candidate only. Old `/tmp/organicseoops-r06-20261010-pkznwj7v` now unavailable, summary retained/no current hash reuse. Owner717066 released/DB destroyed. Later changed source needs final whole-roadmap current-source acceptance at local closure. Historical broad owner1012499/Python1012688/native1014514/container00e09e58c894 UNKNOWN/no current source/DB ownership; no suite restart. [History](IMPLEMENTATION_HISTORY_2026-10-10.md), [metadata/data handoff](IMPLEMENTATION_STATE_ARCHIVE_2026-10-12_ACCOUNT_METADATA.md).
 
 ## 4. Effects And Handoff
+
+**User-requested agent tooling update (2026-10-21, D453):** WIP snapshot commit f93516a on new local branch `autocode-wip`; slim AGENTS.md/CONTINUE.md (old copies in `docs/*_ARCHIVE_2026-10-21.md`); Next tasks list and Deferred test checkpoint above; host launcher prompt + usage-limit wait (`~/.local/bin/organicseoops-autocode`, backup `~/.local/share/organicseoops-opencode/organicseoops-autocode.before-usage-limit-20261021`). Launcher `check.py` exact-prompt assertion not updated or run (D437).
 
 **User-requested local port change (2026-10-21, D452):** Angular dev server moved from shared `4200` to dedicated `127.0.0.1:4210` (`frontend/angular.json`, `npm start`); `.env.example`, ignored `backend/.env`, `deploy/checks/create_check_env.py` (+ its existing assertion) and the five DEBUG loopback OAuth allowlists now use `4210`. Backend `18000` and DB/Redis ports unchanged; no servers started, no tests run. A running API container keeps its old origin env until restarted; existing `.env.check-TASK` files untouched.
 
