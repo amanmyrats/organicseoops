@@ -1178,7 +1178,9 @@ class SourceStageClaimTests(TransactionTestCase):
                 def writer():
                     close_old_connections()
                     try:
-                        return create("admitted-writer-001")
+                        # Lock-order fixture: the full capture can outlast the 1 s production writer timeout.
+                        with patch("tenancy.customer_artifact_barrier.WRITER_ADMISSION_TIMEOUT_MS", 15000):
+                            return create("admitted-writer-001")
                     finally:
                         close_old_connections()
                 with closing(coherent_customer_row_pages(organization_id=self.org.pk, actor_id=self.owner.pk)) as pages:
@@ -1344,7 +1346,11 @@ class SourceStageClaimTests(TransactionTestCase):
         with closing(coherent_customer_row_pages(organization_id=self.org.pk, actor_id=self.owner.pk)) as pages:
             next(pages)
             with ThreadPoolExecutor(max_workers=1) as pool:
-                pending = pool.submit(worker, queue)
+                def patient_queue():
+                    # Lock-order fixture: the full capture can outlast the 1 s production writer timeout.
+                    with patch("tenancy.customer_artifact_barrier.WRITER_ADMISSION_TIMEOUT_MS", 15000):
+                        return queue()
+                pending = pool.submit(worker, patient_queue)
                 try:
                     self.wait_for_artifact_admission()
                     with transaction.atomic():
@@ -1459,14 +1465,15 @@ class SourceStageClaimTests(TransactionTestCase):
                 return inner
             def paginate(inner, *, Bucket, Prefix):
                 self.assertEqual(Bucket, "private-bucket")
+                if inner.fail_once:
+                    # Known failure before any delete; an unknown delete_version stays unresolved by design.
+                    inner.fail_once = False
+                    raise OSError("fixture listing unavailable")
                 return iter([{"Versions": [row for row in inner.versions if row["Key"].startswith(Prefix)],
                               "DeleteMarkers": [row for row in inner.markers if row["Key"].startswith(Prefix)]}])
             def delete_object(inner, *, Bucket, Key, VersionId):
                 self.assertEqual(Bucket, "private-bucket")
                 self.assertTrue(Key.startswith(prefix))
-                if inner.fail_once:
-                    inner.fail_once = False
-                    raise OSError("fixture unknown deletion result")
                 inner.versions = [row for row in inner.versions if row["VersionId"] != VersionId]
                 inner.markers = [row for row in inner.markers if row["VersionId"] != VersionId]
         client = Client()

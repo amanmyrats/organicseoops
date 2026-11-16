@@ -138,7 +138,7 @@ describe('Private customer-reported local organic observations', () => {
       for (const result of [
         { status: 503, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } },
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'en' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'en' } },
       ]) {
         preference.mockResolvedValue(result);
         expect((await reload()).querySelector('[aria-labelledby="local-visibility-title"]')?.getAttribute('lang')).toBe('en');
@@ -152,9 +152,9 @@ describe('Private customer-reported local organic observations', () => {
       try {
         buildEnvironment.production = true; const productionElement = await reload();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(productionElement.querySelector('[aria-labelledby="local-visibility-title"]')?.getAttribute('lang')).toBe('en');
-        expect(TestBed.inject(Title).getTitle()).toBe('Private manual local organic observations — OrganicSEOOps');
-        expect(productionElement.querySelector('h1')?.textContent).toBe('Manual local organic-link observations');
+        expect(productionElement.querySelector('[aria-labelledby="local-visibility-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Private manual local organic observations — OrganicSEOOps');
+        expect(productionElement.querySelector('h1')?.textContent).not.toBe('Manual local organic-link observations');
         expect(productionElement.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }

@@ -1,6 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { Component, inject, OnDestroy } from '@angular/core';
 import { Meta } from '@angular/platform-browser';
+import { SupportHours } from '../support-hours';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 const helpTurkish: Record<string, string> = {
@@ -28,9 +29,9 @@ const helpTurkish: Record<string, string> = {
 
 @Component({
   selector: 'app-help',
-  imports: [RouterLink],
+  imports: [RouterLink, SupportHours],
   template: `
-    <article class="help-draft" [attr.lang]="language">
+    <article class="help-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/help" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/help" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -42,7 +43,7 @@ const helpTurkish: Record<string, string> = {
       <section aria-labelledby="help-2"><h2 id="help-2">{{ t("Evidence and human approval") }}</h2><p>{{ t("Keep observations, calculations, estimates and AI drafts separate. Inspect original evidence and limitations before accepting a recommendation. Content and remediation require human approval. A recorded change or before/after comparison alone does not prove a search outcome or causation.") }}</p></section>
       <section aria-labelledby="help-3"><h2 id="help-3">{{ t("Jobs, cancellation and retry") }}</h2><p>{{ t("Check the project, job identifier, stage and error before retrying. Queued, running, partial, failed and canceled states are different. Cancellation is a request, not proof that work stopped or costs were refunded. After an uncertain response, inspect the existing job or command status before an explicit retry; do not assume a new submission is safe.") }}</p></section>
       <section aria-labelledby="help-4"><h2 id="help-4">{{ t("Accounts, billing and retention") }}</h2><p>{{ t("Account access, organization ownership, subscriptions and project permissions are separate. Ask the current organization owner about billing and organization exports. A checkout link or browser return does not confirm paid access. An export is not proof of complete legal disclosure, and a closure status is not proof of hosted deletion or backup expiry. Reviewed commercial and retention terms remain pending for public release.") }}</p></section>
-      <section aria-labelledby="help-5"><h2 id="help-5">{{ t("Accessibility and support limits") }}</h2><p>{{ t("Core keyboard, narrow-screen and assistive-technology acceptance remains unverified. This draft provides no public support endpoint or response-time commitment. In an authorized local support flow, use safe project/job identifiers and a concise problem description. Never include passwords, API keys, OAuth tokens or private exports. Turkish product and support coverage remains partial and unreviewed.") }}</p></section>
+      <section aria-labelledby="help-5"><h2 id="help-5">{{ t("Accessibility and support limits") }}</h2><p>{{ t("Core keyboard, narrow-screen and assistive-technology acceptance remains unverified. This draft provides no public support endpoint or response-time commitment. In an authorized local support flow, use safe project/job identifiers and a concise problem description. Never include passwords, API keys, OAuth tokens or private exports. Turkish product and support coverage remains partial and unreviewed.") }}</p><app-support-hours [language]="language" /></section>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/contact' : '/preview/contact'">{{ t("Read contact and support limits") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/sample-report' : '/sample-report'">{{ t("Inspect a synthetic action example") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/terms' : '/preview/terms'">{{ t("Read local terms draft") }}</a></p>
@@ -50,11 +51,6 @@ const helpTurkish: Record<string, string> = {
       <p><a [routerLink]="language === 'tr' ? '/preview/tr' : '/preview'">{{ t("Read development status") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .help-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class Help implements OnDestroy {

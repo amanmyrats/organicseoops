@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, signal, computed, effect } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -25,9 +26,8 @@ type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: s
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="first-audit-title">
       <h1 id="first-audit-title">{{ t("First project audit: evidence before action") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish first-audit interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Return to project source setup") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Checking this project's sources, work and findings.") }}</p> }
+      <p class="back-link"><a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Return to project source setup") }}</a></p>
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking this project's sources, work and findings.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <p>{{ t("Active project") }} <span lang="">{{ projectName() }}</span>. {{ t("This is a guided, bounded view of the current project—not a full-site audit or a universal score. An empty source or finding does not mean a clean website, indexed pages or zero conversions.") }}</p>
@@ -37,7 +37,7 @@ type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: s
         <section aria-labelledby="first-source-title">
           <h2 id="first-source-title">{{ t("1. Import or connect a first-party source") }}</h2>
           @if (imports().length) {
-            <ul>@for (item of imports(); track item.id) {
+            <ul class="record-list">@for (item of imports(); track item.id) {
               <li>{{ t("Import") }} {{ item.id }} · <span lang="en">{{ item.state }}</span> · {{ t("coverage") }} <span lang="en">{{ item.coverage }}</span> · {{ t("row errors") }} {{ item.row_errors }} · {{ item.recorded_at }}.</li>
             }</ul>
           } @else { <p>{{ t("No project source import recorded. Search query coverage and business conversion remain unknown.") }}</p> }
@@ -55,7 +55,7 @@ type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: s
           } @else { <p>{{ t("Current role can review evidence but cannot start or cancel work.") }}</p> }
           @if (!crawls().length) { <p>{{ t("No crawl has been requested. Technical issues are not yet checked.") }}</p> }
           @else {
-            <ul>@for (job of crawls(); track job.id) {
+            <ul class="record-list">@for (job of crawls(); track job.id) {
               <li>{{ t("Audit") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · {{ job.attempted_units }} {{ t("recorded units from up to") }} {{ job.estimated_units }} {{ t("reserved") }} · {{ job.updated_at }}.
                 @if (job.error_category) { <span> <span lang="en">{{ job.error_category }}</span>; {{ t("results may be partial or unknown.") }}</span> }
                 <button type="button" (click)="refresh(job.id)" [disabled]="busy()">{{ t("Refresh audit") }} {{ job.id }}</button>
@@ -99,7 +99,7 @@ type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: s
         <section aria-labelledby="first-performance-title">
           <h2 id="first-performance-title">{{ t("3. Optional separate performance observations") }}</h2>
           @if (performance().length) {
-            <ul>@for (job of performance(); track job.id) {
+            <ul class="record-list">@for (job of performance(); track job.id) {
               <li>{{ t("Audit") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · {{ t("up to") }} {{ job.estimated_units }} {{ t("reserved units.") }} @if (job.error_category) { <span lang="en">{{ job.error_category }}</span> } @else { {{ t("See lab/field coverage in source history.") }} }</li>
             }</ul>
           } @else { <p>{{ t("No lab or field observation recorded. Performance remains unknown; a configured provider key and budget are required for a new audit.") }}</p> }
@@ -143,7 +143,7 @@ type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: s
       }
     </section>
   `,
-  styles: `section {overflow-wrap:anywhere;border-top:1px solid #b9cfd5;padding-block:1rem} button {margin:.5rem .5rem .5rem 0} label {display:block}`,
+  styles: `section {overflow-wrap:anywhere;border-top:1px solid var(--color-border);padding-block:1rem} button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } label {display:block}`,
 })
 export class FirstAudit implements OnInit {
   organizationId = 0;
@@ -152,7 +152,7 @@ export class FirstAudit implements OnInit {
   private pendingRetries = new Map<number, string>();
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? firstAuditTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(firstAuditTurkish, text) : text; }
   readonly projectName = signal('');
   readonly loading = signal(true);
   readonly busy = signal(false);
@@ -417,7 +417,6 @@ const firstAuditTurkish: Readonly<Record<string, string>> = {
   "Audit retry outcome unavailable. Refresh status; retrying this same audit reuses the same request.": "Denetimi yeniden denemenin sonucu bilinmiyor. Durumu yenileyin; aynı denetimi yeniden denemek aynı isteği kullanır.",
   "Budgeted first project audit": "Bütçeli ilk proje denetimi",
   "First project audit: evidence before action": "İlk proje denetimi: eylemden önce kanıt",
-  "Unreviewed Turkish first-audit interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe ilk denetim arayüzü taslağı. Kayıtlı kaynak/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to project source setup": "Proje kaynak kurulumuna dön",
   "Checking this project's sources, work and findings.": "Bu projenin kaynakları, işleri ve bulguları kontrol ediliyor.",
   "Active project": "Etkin proje",

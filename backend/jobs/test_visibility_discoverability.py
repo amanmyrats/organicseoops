@@ -16,7 +16,7 @@ from .visibility_discoverability import discoverability_evidence
 @override_settings(STORAGES=TEST_STORAGES,
     ARTIFACT_ALLOWED_CONTENT_TYPES=frozenset({"text/html", "text/plain", "application/json", "text/csv"}),
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
-class DiscoverabilityTests(TestCase):
+class DiscoverabilityTests(TransactionTestCase):  # fixture pages need artifact admission outside a transaction
     page = crawl_fixtures.TechnicalDiagnosticsTests.page
 
     def setUp(self):

@@ -1,6 +1,7 @@
 # Allowlist application source; never send virtualenvs, .env or host artifacts.
 *
 !requirements.txt
+!requirements-dev.txt
 !manage.py
 !config/
 !config/**
@@ -14,6 +15,8 @@
 !providers/**
 !integrations/
 !integrations/**
+!publishing/
+!publishing/**
 **/__pycache__/
 **/*.py[cod]
 **/.env*

@@ -52,6 +52,13 @@ def _clear_personal_resources(user):
     ProjectSummaryPreference.objects.filter(user=user).delete()
     ProjectAlertPreference.objects.filter(user=user).delete()
     ProjectCruxAlertPreference.objects.filter(user=user).delete()
+    from tenancy.consent_models import AcquisitionAttribution
+    AcquisitionAttribution.objects.filter(user=user).delete()  # P3A-11aa: personal acquisition source.
+    from tenancy.support_ops_models import SupportAssignment, SupportInternalNote, SupportNotification
+    # P03-03aj rows reference requests/updates with PROTECT; remove them first so personal closure completes.
+    SupportNotification.objects.filter(request__requester=user).delete()
+    SupportInternalNote.objects.filter(request__requester=user).delete()
+    SupportAssignment.objects.filter(request__requester=user).delete()
     SupportRequestUpdate.objects.filter(request__requester=user).delete()
     SupportRequest.objects.filter(requester=user).delete()
 

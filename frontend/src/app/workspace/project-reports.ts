@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, DestroyRef, effect, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -24,11 +25,10 @@ type Share = { id: number; report_id: number; intended_recipient: string; expire
   imports: [RouterLink, ProjectSummaryPreference, ProjectCrawlFailures, ProjectIntegrationHealth, ProjectAlertPreference, ProjectCruxAlertPreference, ProjectJobReference, ProjectSupport],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="reports-title">
-      <h1 id="reports-title">{{ t("Private project evidence reports") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish report, notification and support interface draft in local development. Provider values and customer text are not translated; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
+      <h1 id="reports-title">{{ t("Reports and shares") }}</h1>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
       <p>{{ t("Exports contain only the selected project findings and their recorded source-limited evidence. They are snapshots, not complete traffic reports or proof of causal improvement. Access to authenticated downloads is checked again for each request.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current project report permissions.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project report permissions.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <section [attr.lang]="uiLanguage()" aria-labelledby="project-help-title">
@@ -80,7 +80,7 @@ type Share = { id: number; report_id: number; intended_recipient: string; expire
         }
         <section aria-labelledby="saved-reports-title"><h2 id="saved-reports-title">{{ t("Saved private reports") }}</h2>
           @if (!reports().length) { <p>{{ t("No report snapshots have been created for this project.") }}</p> }
-          <ul>@for (report of reports(); track report.id) {
+          <ul class="record-list">@for (report of reports(); track report.id) {
             <li>{{ t("Report") }} {{ report.id }} · {{ report.created_at }} · <span lang="en">{{ report.format }}</span> · {{ report.size_bytes }} {{ t("bytes") }} ·
               {{ report.source_counts.findings }} {{ t("finding(s),") }} {{ report.source_counts.actions }} {{ t("action(s),") }} {{ report.source_counts.outcomes }} {{ t("outcome(s).") }}
               <a [href]="downloadUrl(report)" download>{{ t("Download (current project permission required)") }}</a>
@@ -110,7 +110,7 @@ type Share = { id: number; report_id: number; intended_recipient: string; expire
               <label for="share-link">{{ t("One-time report link") }}</label><input id="share-link" lang="" readonly [value]="shareLink()" />
             }
             @if (!shares().length && !shareError()) { <p>{{ t("No share history for this project.") }}</p> }
-            <ul>@for (share of shares(); track share.id) {
+            <ul class="record-list">@for (share of shares(); track share.id) {
               <li>{{ t("Report") }} {{ share.report_id }} · {{ t("intended recipient") }} <span lang="">{{ share.intended_recipient }}</span> · <span lang="en">{{ share.state }}</span> · {{ t("expires") }} {{ share.expires_at }}.
                 @if (share.state === 'active') { <button type="button" [disabled]="busy()" (click)="revoke(share.id)">{{ t("Revoke future access") }}</button> }
               </li>
@@ -133,7 +133,7 @@ type Share = { id: number; report_id: number; intended_recipient: string; expire
   styles: `
     form, fieldset { display: grid; gap: 0.6rem; max-width: 48rem; }
     fieldset label { display: block; overflow-wrap: anywhere; }
-    section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+    section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     input[readonly] { max-width: 100%; width: 48rem; }
     li { margin-block: 0.75rem; overflow-wrap: anywhere; }
   `,
@@ -141,7 +141,7 @@ type Share = { id: number; report_id: number; intended_recipient: string; expire
 export class ProjectReports implements OnInit {
   private readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? reportsTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(reportsTurkish, text) : text; }
   readonly loading = signal(true);
   readonly error = signal('');
   readonly message = signal('');
@@ -321,6 +321,7 @@ function isShare(value: unknown): value is Share {
 }
 
 const reportsTurkish: Readonly<Record<string, string>> = {
+  "Reports and shares": "Raporlar ve paylaşımlar",
   "Private project reports and shares": "Özel proje raporları ve paylaşımları",
   "Help, evidence terms and data handling": "Yardım, kanıt terimleri ve veri işleme",
   "How should I interpret missing data and evidence?": "Eksik verileri ve kanıtları nasıl yorumlamalıyım?",
@@ -353,7 +354,6 @@ const reportsTurkish: Readonly<Record<string, string>> = {
   "Private project evidence reports": "Özel proje kanıt raporları",
   "Return to project dashboard": "Proje panosuna dön",
   "Exports contain only the selected project findings and their recorded source-limited evidence. They are snapshots, not complete traffic reports or proof of causal improvement. Access to authenticated downloads is checked again for each request.": "Dışa aktarımlar yalnızca seçilen proje bulgularını ve kayıtlı, kaynakla sınırlı kanıtlarını içerir. Bunlar anlık görüntülerdir; tam trafik raporları veya nedensel iyileşme kanıtı değildir. Kimlik doğrulamalı indirme erişimi her istekte yeniden kontrol edilir.",
-  "Unreviewed Turkish report, notification and support interface draft in local development. Provider values and customer text are not translated; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe rapor, bildirim ve destek arayüzü taslağı. Sağlayıcı değerleri ve müşteri metni çevrilmez; iki dilli onay bekleniyor.",
   "Loading current project report permissions.": "Güncel proje raporu izinleri yükleniyor.",
   "Create a bounded evidence snapshot": "Sınırlı bir kanıt anlık görüntüsü oluştur",
   "Current finding sources are unavailable; no export can be created from missing evidence.": "Güncel bulgu kaynakları kullanılamıyor; eksik kanıttan dışa aktarım oluşturulamaz.",

@@ -26,7 +26,7 @@ const agencyTurkish: Record<string, string> = {
   selector: 'app-seo-agencies',
   imports: [RouterLink],
   template: `
-    <article class="agency-draft" [attr.lang]="language">
+    <article class="agency-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/seo-agencies" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/seo-agencies" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -44,11 +44,6 @@ const agencyTurkish: Record<string, string> = {
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/data-sources' : '/preview/data-sources'">{{ t("Inspect source scope and readiness") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .agency-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class SeoAgencies implements OnDestroy {

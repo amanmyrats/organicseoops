@@ -24,6 +24,7 @@ from config.observability import redact
 from .models import AccountEmailDelivery, User, UserManager
 from .closure import close_personal_access
 from .localization import product_email_language
+from tenancy.legal_policy import account_closure_enabled
 
 
 def _write_personal_account_export(actor, output):
@@ -135,7 +136,7 @@ def personal_account_closure_status(request):
 
         active_membership = OrganizationMembership.objects.filter(user=request.user,
                                                                   organization__closed_at__isnull=True).exists()
-        response = JsonResponse({"action_available": settings.SELF_SERVICE_ACCOUNT_CLOSURE_ENABLED
+        response = JsonResponse({"action_available": account_closure_enabled()
                                  and not active_membership and not request.user.is_staff,
                                  "requires_org_exit": active_membership,
                                  "retained_identity": "restricted_policy_review_not_erased"})
@@ -148,7 +149,7 @@ def personal_account_closure_status(request):
 def personal_account_close(request):
     if not request.user.is_authenticated or not request.user.is_active:
         status, body = HTTPStatus.UNAUTHORIZED, {"message": "Authentication required."}
-    elif not settings.SELF_SERVICE_ACCOUNT_CLOSURE_ENABLED:
+    elif not account_closure_enabled():
         status, body = HTTPStatus.SERVICE_UNAVAILABLE, {"message": "Personal closure is not available."}
     elif not ratelimit.consume(request, action="account_close", user=request.user):
         status, body = HTTPStatus.TOO_MANY_REQUESTS, {"message": "Too many closure requests. Try again later."}
@@ -215,8 +216,11 @@ def product_language(request):
                 return response
             request.user.product_language = payload["language"]
             request.user.save(update_fields=["product_language"])
+        from tenancy.translations import surface_enabled
+        # D458: the app serves agent-authored Turkish whenever the operator keeps the app surface on.
+        ui_language = request.user.product_language if surface_enabled("app") else "en"
         response = JsonResponse({"language": request.user.product_language,
-                                 "current_ui_language": "en",
+                                 "current_ui_language": ui_language,
                                  "current_email_language": product_email_language(request.user)})
     response["Cache-Control"] = "private, no-store"
     return response

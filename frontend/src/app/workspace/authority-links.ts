@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -155,6 +156,7 @@ function isReview(value: unknown, project: number): value is Review {
 }
 
 const authorityLinksTurkish: Record<string, string> = {
+  "Link reports and recovery": "Bağlantı raporları ve kurtarma",
   'Optional stored backlink reference': 'İsteğe bağlı kayıtlı geri bağlantı referansı',
   'Independent report without an index reference': 'Dizin referansı olmayan bağımsız bildirim',
   'Stored reference outside this recent list': 'Bu güncel listenin dışındaki kayıtlı referans',
@@ -302,15 +304,13 @@ const authorityLinksTurkish: Record<string, string> = {
   "No decision found. Current exact target/recovery/assignee/role match; a deliberate same-command retry is available.": "Karar bulunamadı. Güncel tam hedef/kurtarma/atanan kişi/rol eşleşiyor; aynı komutu bilinçli tekrar deneme kullanılabilir.",
   "Outcome or matching current authority remains unavailable. No command replayed.": "Sonuç veya eşleşen güncel yetki hâlâ kullanılamıyor. Komut yeniden yürütülmedi.",
   "Latest human link reviews": "İnsanın yaptığı son bağlantı incelemeleri",
-  "Unreviewed Turkish human link-report interface draft in local development. Human reports and proposals retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe insan bağlantı bildirimi arayüzü taslağı. İnsan bildirimleri ve önerileri özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-authority-links', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="link-title">
-      <h1 id="link-title">{{ t("Human link reports and separate destination recovery review") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish human link-report interface draft in local development. Human reports and proposals retain their original language; bilingual approval is pending.") }}</p> }
+      <h1 id="link-title">{{ t("Link reports and recovery") }}</h1>
       <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span>.
         <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
         <a [routerLink]="['/app/authority-prospects', organizationId, projectId]">{{ t("Research-quote prospects") }}</a> ·
@@ -318,7 +318,7 @@ const authorityLinksTurkish: Record<string, string> = {
         <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Separately approve site actions and inspect technical follow-up") }}</a></p>
       <p>{{ t("External links are independent customer reports, not independently verified crawl or index observations. Even a declared complete-document absence does not prove an unlinked mention or lost link. Own-target HTTP evidence is dated and separate; 404/410 supports useful-destination review, not a current broken inbound-link claim.") }}</p>
       <p>{{ t("No automatic fetch, AI draft, link creation or sending. Supply no identities, secrets or restricted provider copies. Independent use/storage declarations cover private export, 90-day retained access after lapse, active deletion within 30 days of closure/retention expiry and up to 35-day backup rotation after active deletion.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current target candidates and private human review history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current target candidates and private human review history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
       @if (!context() && !pending() && !loading()) { <button type="button" (click)="load()" [disabled]="busy()">{{ t("Reload current project") }}</button> }
@@ -480,7 +480,7 @@ const authorityLinksTurkish: Record<string, string> = {
 export class AuthorityLinks implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? authorityLinksTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(authorityLinksTurkish, text) : text; }
   readonly context = signal<Context | null>(null); readonly selected = signal<Review | null>(null);
   readonly editing = signal<Review | null>(null); readonly historyRows = signal<Review[]>([]); readonly historyMore = signal(false);
   readonly indexSelection = signal('');

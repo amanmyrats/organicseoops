@@ -52,7 +52,10 @@ def _eligibility(organization, now):
         if trial is None or trial.ends_at is None:
             raise PermissionDenied
         source, effective = OrganizationDeletionRun.Source.TRIAL_ELAPSED, trial.ends_at
-    eligible = effective + timedelta(days=90)
+    from .legal_policy import legal_hold_active, retention_days
+    if legal_hold_active():
+        raise PermissionDenied  # Legal hold: retention-driven deletion waits.
+    eligible = effective + timedelta(days=retention_days("customer_content", 90))
     if now < eligible or Organization.objects.filter(pk=organization.pk).filter(
         retained_content_window(now=now)
     ).exists():
@@ -74,7 +77,8 @@ def prepare_customer_data_deletion(*, organization, now=None):
         run = OrganizationDeletionRun.objects.create(organization=organization, source=source,
             eligible_at=eligible_at, due_at=eligible_at + timedelta(days=30), project_ids=ids)
         if source != OrganizationDeletionRun.Source.OWNER_CLOSED:
-            from integrations.models import RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant, IntegrationConnection
+            from integrations.bing_auth import delete_organization_credentials as delete_bing_credentials
+            from integrations.models import BingWebmasterIntent, RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant, IntegrationConnection
             from jobs.models import JobSchedule
             from .models import AuditEvent, AuditEventType
             IntegrationConnection.objects.filter(project__organization=organization).exclude(
@@ -82,6 +86,16 @@ def prepare_customer_data_deletion(*, organization, now=None):
                 state=IntegrationConnection.State.DISCONNECTED, updated_at=now)
             BusinessProfileOAuthIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)
             YandexOAuthIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now, encrypted_verifier="")
+            BingWebmasterIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)
+            delete_bing_credentials(organization, kind="bing_webmaster_deleted_at_retention_elapsed")
+            from publishing.wordpress import delete_organization_connections as delete_wordpress_connections
+            delete_wordpress_connections(organization, evidence="retention_local_delete_only")
+            from publishing.meta import delete_organization_connections as delete_meta_connections
+            from publishing.meta_models import MetaIntent
+            MetaIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)
+            delete_meta_connections(organization, evidence="retention_local_delete_only")
+            from publishing.site_api import revoke_organization_assignments
+            revoke_organization_assignments(organization, reason="retention_elapsed")
             RepositoryConsent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now, encrypted_verifier="")
             for model in (GoogleOAuthGrant, GA4OAuthGrant, BusinessProfileOAuthGrant, YandexOAuthGrant, RepositoryGrant):
                 model.objects.filter(organization=organization).exclude(state__in=[
@@ -212,7 +226,7 @@ def _delete_customer_database_records(*, run, now=None):
         if current.state != current.State.STORAGE_CLEARED or current.claimed_at is not None:
             raise ValidationError("Customer artifact versions must be cleared first.")
         require_complete_ownership_map()
-        from integrations.models import RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant
+        from integrations.models import BingWebmasterGrant, BingWebmasterIntent, RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant
         from jobs.models import AuthorityLinkReview, AuthorityProspectReview, ContentLifecycleReview, ContentRevision, CrawlPageSnapshot, JobRun, JobStatus, LocalFeedbackReview, UsageReservation
         if (GoogleOAuthGrant.objects.filter(organization=organization).exclude(
                 state=GoogleOAuthGrant.State.REVOKED).exists()
@@ -220,6 +234,7 @@ def _delete_customer_database_records(*, run, now=None):
                 state=GA4OAuthGrant.State.REVOKED).exists()
             or BusinessProfileOAuthGrant.objects.filter(organization=organization).exclude(state="revoked").exists()
             or YandexOAuthGrant.objects.filter(organization=organization).exclude(state="revoked").exists()
+            or BingWebmasterGrant.objects.filter(organization=organization).exclude(state="revoked").exists()
             or RepositoryGrant.objects.filter(organization=organization).exclude(state="revoked").exists()):
             raise ValidationError("Confirm provider grant revocation before deleting customer records.")
         if RepositoryConsent.objects.filter(organization=organization, status="consumed", repositorygrant__isnull=True).filter(
@@ -228,6 +243,16 @@ def _delete_customer_database_records(*, run, now=None):
         if YandexOAuthIntent.objects.filter(organization=organization, status="consumed", yandexoauthgrant__isnull=True).filter(
                 Q(user_reported_revoked_at__isnull=True) | Q(used_at__gt=now - timedelta(minutes=10))).exists():
             raise ValidationError("Resolve the unknown Yandex token exchange before deleting customer records.")
+        if BingWebmasterIntent.objects.filter(organization=organization, status="consumed", bingwebmastergrant__isnull=True).filter(
+                Q(user_reported_revoked_at__isnull=True) | Q(used_at__gt=now - timedelta(minutes=10))).exists():
+            raise ValidationError("Resolve the unknown Bing token exchange before deleting customer records.")
+        from publishing.models import MetaConnection, SiteApiPublication, SocialSchedule, WordPressConnection, WordPressPublication
+        if (WordPressConnection.objects.filter(organization=organization, state="active").exists()
+            or WordPressPublication.objects.filter(organization=organization, state__in=["queued", "sending"]).exists()
+            or SiteApiPublication.objects.filter(organization=organization, state__in=["queued", "sending"]).exists()
+            or MetaConnection.objects.filter(organization=organization, state__in=["selecting", "active"]).exists()
+            or SocialSchedule.objects.filter(organization=organization, state__in=["queued", "sending"]).exists()):
+            raise ValidationError("Disconnect WordPress and settle in-flight publications before deleting customer records.")
         if BusinessProfileOAuthIntent.objects.filter(organization=organization, status="consumed",
                 used_at__gt=now - timedelta(minutes=10), businessprofileoauthgrant__isnull=True).exists():
             raise ValidationError("Wait for the in-flight business consent exchange before deleting customer records.")

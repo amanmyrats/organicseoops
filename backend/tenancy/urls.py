@@ -43,7 +43,21 @@ from .api import (
 )
 
 
+from .legal_policy_api import public_legal_policy
+from .translation_api import public_app_translations
+from .support_ops_api import public_support_operations
+from .consent_api import (account_attribution, public_consent_choice, public_consent_csrf, public_consent_policy,
+                          public_consent_withdraw)
+
 urlpatterns = [
+    path("public/legal-policy/", public_legal_policy, name="public-legal-policy"),
+    path("public/translations/app/", public_app_translations, name="public-app-translations"),
+    path("public/support-operations/", public_support_operations, name="public-support-operations"),
+    path("public/consent-policy/", public_consent_policy, name="public-consent-policy"),
+    path("public/consent/", public_consent_choice, name="public-consent-choice"),
+    path("public/consent/csrf/", public_consent_csrf, name="public-consent-csrf"),
+    path("public/consent/withdraw/", public_consent_withdraw, name="public-consent-withdraw"),
+    path("account/attribution/", account_attribution, name="account-attribution"),
     *[path(f"public-contact/{action}/", public_contact_intake, {"action": action},
            name=f"public-contact-{action}") for action in ("csrf", "create", "receipt")],
     path("organizations/<int:organization_id>/projects/<int:project_id>/support-requests/",

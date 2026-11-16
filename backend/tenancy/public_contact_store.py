@@ -41,7 +41,8 @@ def own_contact_receipt(*, browser_key, request_key):
 def create_contact_request(*, browser_key, command):
     digest = browser_key_hash(browser_key)
     command = validate_contact_command(command)
-    days = getattr(settings, "PUBLIC_CONTACT_RETENTION_DAYS", None)
+    from .legal_policy import retention_days
+    days = retention_days("public_contact", getattr(settings, "PUBLIC_CONTACT_RETENTION_DAYS", None))
     if type(days) is not int or not 1 <= days <= 365:
         raise ValidationError("Configure reviewed contact retention before intake.")
     assessed = timezone.now()

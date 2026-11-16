@@ -28,7 +28,7 @@ METHOD = "dataforseo-backlink-host-sample-v1"
 STAGE = "Attempt one paid backlink index observation"
 LIMIT = 20
 DEFINITION = "https://docs.dataforseo.com/v3/backlinks-backlinks-live/"
-PAID_HANDLERS = ("collect_serp", "discover_external_keywords", HANDLER)
+PAID_HANDLERS = ("collect_serp", "discover_external_keywords", HANDLER, "estimate_organic_traffic")
 
 
 def _hostname(origin):
@@ -305,11 +305,11 @@ def _finish(job_id, *, output=None, error="", cost=None):
         if step and (cost is None or Decimal(cost) > money(job.input_snapshot["max_cost_usd"])):
             config.backlink_enabled = False
             if cost is not None:
-                config.enabled = config.keyword_enabled = False
+                config.enabled = config.keyword_enabled = config.traffic_enabled = False
                 error = "reported_cost_exceeded_estimate"
             config.revision += 1
             SerpConfiguration.objects.filter(pk=config.pk).update(enabled=config.enabled, keyword_enabled=config.keyword_enabled,
-                backlink_enabled=False, revision=config.revision, updated_at=timezone.now())
+                backlink_enabled=False, traffic_enabled=config.traffic_enabled, revision=config.revision, updated_at=timezone.now())
         try:
             if not source_current(job):
                 raise PermissionDenied

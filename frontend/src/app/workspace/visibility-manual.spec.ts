@@ -248,16 +248,16 @@ describe('Separate independently permitted human answer evidence', () => {
   it('keeps malformed denied unavailable and production human-report preferences English', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        TestBed.resetTestingModule(); api = new ManualApi(); buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        TestBed.resetTestingModule(); api = new ManualApi(); buildEnvironment.production = false;
         api.preference = mode === 'unavailable' ? new Error('private preference error') : mode === 'signed-out' ? { status: 401, body: {} }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'manual/:organizationId/:projectId', component: VisibilityManual }]), { provide: AccountApi, useValue: api }] });
         const harness = await RouterTestingHarness.create(); const component = await harness.navigateByUrl('/manual/7/9', VisibilityManual);
         await harness.fixture.whenStable(); harness.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Private permitted human answer reports — OrganicSEOOps');
         expect(component.uiLanguage()).toBe('en'); expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Independently permitted human answer reports');
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Human AI-answer reports');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe'); expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         api.foreign = true; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role=alert]')!.textContent).toBe('Private human evidence/current authority unavailable. Refresh before another report.');

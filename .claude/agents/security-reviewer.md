@@ -2,7 +2,7 @@
 name: security-reviewer
 description: Read-only security review only for explicitly marked implementation cards or direct user requests.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 maxTurns: 10
 permissionMode: plan
 ---

@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from allauth.core import ratelimit
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import JsonResponse
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from providers.google_app import google_analytics_oauth_client
 from jobs.models import JobRun
@@ -263,7 +263,7 @@ def ga4_sync_start(request, organization_id, project_id, connection_id):
     except GoogleTokenError:
         return _error("Analytics application is not configured.", HTTPStatus.SERVICE_UNAVAILABLE)
     except GA4OriginAttributionUnavailable:
-        return _error("GA4 cannot attribute landing sessions to this exact HTTPS origin; reports are unavailable.",
+        return _error("Confirm which GA4 web stream serves only this verified origin before syncing landing pages.",
                       HTTPStatus.CONFLICT)
     except UsageLimitError as exc:
         return _response({"errors": [{"message": "Trial or source capacity is unavailable.",
@@ -291,11 +291,21 @@ def ga4_sync_status(request, organization_id, project_id, connection_id):
         return _error("Source not found.", HTTPStatus.NOT_FOUND)
     job = JobRun.objects.filter(project=project, handler="sync_ga4_landing",
         input_snapshot__connection_id=connection.pk).order_by("-created_at", "-pk").first()
-    # Previously collected hostname-only pages cannot establish exact-origin ownership either.
+    # Pages are shown only for jobs bound to the mapping that is still confirmed now (P06-05c);
+    # hostname-only pages without a current owner confirmation cannot establish exact-origin ownership.
+    from .ga4_mapping import ATTRIBUTION, active_mapping, mapping_reference
+    from .models import GA4LandingPageSnapshot
+    reference = job.config_snapshot.get("stream_mapping") if job else None
+    mapping = active_mapping(connection, job.config_snapshot.get("origin")) if job else None
+    current = bool(mapping and reference == mapping_reference(mapping))
+    pages = [{"id": row.pk, "offset": row.offset, "report_kind": row.report_kind,
+              "collected_at": row.collected_at.isoformat(), "result": row.result}
+             for row in GA4LandingPageSnapshot.objects.filter(job=job, project=project).order_by("offset")[:2]] if current else []
     return _response({"project_id": project.pk, "connection_id": connection.pk,
-        "source_current": False, "report_availability": "exact_origin_attribution_unavailable",
-        "job": {**_job(job), "pages_recorded": 0, "source_coverage": "unavailable"} if job else None,
-        "pages": []})
+        "source_current": current, "report_availability": ATTRIBUTION if current else "exact_origin_attribution_unavailable",
+        "job": ({**_job(job), "stream_mapping": reference} if current
+                else {**_job(job), "pages_recorded": 0, "source_coverage": "unavailable"}) if job else None,
+        "pages": pages})
 
 
 @require_POST
@@ -369,3 +379,73 @@ def ga4_quality_review(request, organization_id, project_id, connection_id):
         return _error("Measurement definitions changed or their GA4 scope is unavailable.", HTTPStatus.CONFLICT)
     return _response({"project_id": project.pk, "connection_id": connection.pk,
                       "review": _quality_row(review), "provider_instrumentation_verified": False}, HTTPStatus.CREATED)
+
+
+@require_http_methods(["GET", "POST"])
+def ga4_stream_mappings(request, organization_id, project_id):
+    """P06-05c: list mappings to project readers; owners/admins confirm a stream → verified origin mapping."""
+    from .ga4_mapping import confirm_mapping, mapping_payload
+    from .ga4_mapping_models import ATTESTATION, GA4StreamOriginMapping
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _error("Authentication required.", HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    if project is None:
+        return _error("Project not found.", HTTPStatus.NOT_FOUND)
+    try:
+        if request.method == "POST":
+            if not ratelimit.consume(request, action="ga4_sync", user=request.user):
+                return _error("Analytics requests are temporarily limited.", HTTPStatus.TOO_MANY_REQUESTS)
+            data = _payload(request, {"connection_id", "stream_id", "origin", "attestation"})
+            mapping = confirm_mapping(request=request, project=project, actor=request.user, connection_id=data["connection_id"],
+                stream_id=data["stream_id"], origin=data["origin"], attestation=data["attestation"])
+            return _response({"project_id": project.pk, "mapping": mapping_payload(mapping)}, HTTPStatus.CREATED)
+        require_project_action(project=project, user=request.user, action=Action.VIEW_PROJECT)
+        rows = GA4StreamOriginMapping.objects.filter(project=project, organization_id=organization_id).order_by("-pk")[:20]
+        return _response({"project_id": project.pk, "attestation": ATTESTATION,
+                          "mappings": [mapping_payload(row) for row in rows]})
+    except PermissionDenied:
+        return _error("Reauthenticate as a project owner or admin to confirm stream mappings.", HTTPStatus.FORBIDDEN)
+    except (ValidationError, TypeError, KeyError):
+        return _error("Connect GA4, select and verify this origin, and confirm the exact statement.", HTTPStatus.CONFLICT)
+
+
+@require_POST
+def ga4_stream_mapping_revoke(request, organization_id, project_id, mapping_id):
+    from .ga4_mapping import mapping_payload, revoke_mapping
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _error("Authentication required.", HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    if project is None:
+        return _error("Project not found.", HTTPStatus.NOT_FOUND)
+    try:
+        data = _payload(request, {"revision", "reason"})
+        mapping = revoke_mapping(project=project, actor=request.user, mapping_id=mapping_id,
+            expected_revision=data["revision"], reason=data["reason"])
+        return _response({"project_id": project.pk, "mapping": mapping_payload(mapping)})
+    except PermissionDenied:
+        return _error("Only project owners or admins can revoke stream mappings.", HTTPStatus.FORBIDDEN)
+    except ValidationError:
+        return _error("Mapping changed; refresh before revoking.", HTTPStatus.CONFLICT)
+
+
+@require_POST
+def ga4_conversion_candidates(request, organization_id, project_id, connection_id):
+    """P08-01b: record review candidates from complete mapped landing days."""
+    from jobs.ga4_findings import record_ga4_conversion_findings
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _error("Authentication required.", HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    if project is None:
+        return _error("Project not found.", HTTPStatus.NOT_FOUND)
+    try:
+        if not ratelimit.consume(request, action="ga4_sync", user=request.user):
+            return _error("Analytics requests are temporarily limited.", HTTPStatus.TOO_MANY_REQUESTS)
+        data = _payload(request, {"date_start", "date_end"})
+        findings = record_ga4_conversion_findings(project=project, actor=request.user, connection_id=connection_id,
+            date_start=data["date_start"], date_end=data["date_end"])
+        return _response({"project_id": project.pk, "connection_id": connection_id,
+                          "finding_ids": [row.pk for row in findings], "count": len(findings)}, HTTPStatus.CREATED)
+    except PermissionDenied:
+        return _error("You cannot record findings for this Analytics source.", HTTPStatus.FORBIDDEN)
+    except ValidationError:
+        return _error("Confirm the stream mapping and sync every day in the window (at most 31 days) first.", HTTPStatus.CONFLICT)

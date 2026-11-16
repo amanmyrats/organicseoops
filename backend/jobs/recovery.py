@@ -328,16 +328,26 @@ def reconcile_diagnostic_jobs():
     from integrations.search_console import reconcile_search_console_artifacts
     from integrations.business_profile_read import recover_business_attempts
     from integrations.yandex_sync import reconcile_stuck_syncs
+    from integrations.bing_sync import reconcile_stuck_syncs as reconcile_stuck_bing_syncs
+    from publishing.wordpress import recover_publications
+    from publishing.meta_schedule import recover_schedules
+    from publishing.site_api import recover_publications as recover_site_api_publications
     from .backlink_index import recover_snapshots
+    from .traffic_estimate import recover_estimates
     from .keyword_discovery import recover_discoveries
     from .serp import recover_observations
     from .repository_analysis import enqueue_recovery
     return {
         "dispatch": reconcile_dispatch(),
         "yandex": reconcile_stuck_syncs(),
+        "bing": reconcile_stuck_bing_syncs(),
+        "wordpress": recover_publications(),
+        "meta": recover_schedules(),
+        "site_api": recover_site_api_publications(),
         "serp": recover_observations(),
         "external_keywords": recover_discoveries(),
         "backlink_index": recover_snapshots(),
+        "traffic_estimates": recover_estimates(),
         "repository_recovery_queued": enqueue_recovery(),
         "stuck": stuck,
         "crawls": reconcile_stuck_crawls(),

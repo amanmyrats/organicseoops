@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, HostListener, Input, OnChanges, OnDestroy, SimpleChanges, signal } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage } from '../product-language';
@@ -21,7 +22,7 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
       <p>{{ t("Separate site-level daily indicators for all devices. These are not query/page pairs, final coverage, indexing proof or Google measurements. Dates retain the offset returned by Yandex; missing days and indicators are unavailable, not zero.") }}</p>
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading current private sync history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current private sync history.") }}</p> }
       @if (canManage) {
         @for (grant of grants; track grant.id) {
           @if (grant.state === 'active' && !grant.refresh_unknown) {
@@ -44,7 +45,7 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
       }
       @if (history(); as data) {
         <h3>{{ t("Separate API sync history") }}</h3>
-        <ul>@for (job of data.jobs; track job.id) {
+        <ul class="record-list">@for (job of data.jobs; track job.id) {
           <li>{{ t("Sync") }} {{ job.id }} · {{ job.status }} · {{ job.date_start }} {{ t("through") }} {{ job.date_end }} · {{ job.created_at }}
             @if (job.error_category) { <p>{{ t("Recorded result:") }} {{ job.error_category }}.</p> }
             @if (!job.source_current) { <p>{{ t("Original source authority unavailable; observations are withheld.") }}</p> }
@@ -73,13 +74,13 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh private API history") }}</button>
     </section>`,
-  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:44rem } button { margin:.5rem } .table-scroll { overflow:auto } table { border-collapse:collapse } th,td { border:1px solid currentColor; padding:.5rem; text-align:start }`,
+  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:44rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } `,
 })
 export class ProjectYandexSync implements OnChanges, OnDestroy {
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
   textLanguage(text: string) { return Object.hasOwn(yandexSyncTurkish, text) ? this.uiLanguage() : 'en'; }
-  t(text: string) { return this.uiLanguage() === 'tr' ? yandexSyncTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(yandexSyncTurkish, text) : text; }
   @Input() organizationId = 0; @Input() projectId = 0; @Input() canManage = false; @Input() grants: YandexSyncGrant[] = [];
   @Input() requestKeys = new Map<string, string>();
   readonly history = signal<History | null>(null); readonly selected = signal<Evidence | null>(null);

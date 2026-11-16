@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, input, OnChanges, signal, computed, SimpleChanges } from '@angular/core';
 import { AccountApi } from './account-api';
 import { draftProductLanguage } from '../product-language';
@@ -54,7 +55,6 @@ const checkoutReceiptTurkish: Record<string, string> = {
   "No saved receipt found. The same unexpired acknowledgment may be retried deliberately.": "Kaydedilmiş alındı bulunamadı. Süresi dolmamış aynı onay bilerek yeniden denenebilir.",
   "No matching receipt found. The original proof or current source is unavailable; no retry is allowed.": "Eşleşen alındı bulunamadı. Özgün kanıt veya güncel kaynak kullanılamıyor; yeniden denemeye izin verilmez.",
   "Exact receipt lookup is unavailable. No acknowledgment was replayed.": "İlgili alındı sorgulaması kullanılamıyor. Hiçbir onay tekrarlanmadı.",
-  "Unreviewed Turkish browser-link receipt interface draft in local development; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe tarayıcı bağlantı alındısı arayüzü taslağı; iki dilde onay bekleniyor."
 };
 
 @Component({
@@ -62,10 +62,9 @@ const checkoutReceiptTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" [attr.aria-label]="t('Checkout link receipt')">
       <h2>{{ t("Browser link receipt · organization") }} {{ organizationId() }} · {{ t("attempt") }} {{ attemptId() }}</h2>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish browser-link receipt interface draft in local development; bilingual approval is pending.") }}</p> }
       <p>{{ t("This optional record means the current owner acknowledged obtaining this application's payment link. It does not prove Paddle loaded, payment, paid access or a first-ever conversion. Older attempts remain unknown.") }}</p>
       <button type="button" (click)="inspect()" [disabled]="busy() || unknown()">{{ t("Inspect this exact saved link receipt") }}</button>
-      @if (busy()) { <p role="status">{{ t("Checking the current owner and exact saved attempt.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking the current owner and exact saved attempt.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="uiLanguage()">{{ t(message()) }}</p> }
       @if (receipt(); as saved) {
@@ -94,7 +93,7 @@ const checkoutReceiptTurkish: Record<string, string> = {
 export class CheckoutLinkReceipt implements OnChanges {
   readonly language = input<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.language()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? checkoutReceiptTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(checkoutReceiptTurkish, text) : text; }
   readonly organizationId = input.required<number>();
   readonly attemptId = input.required<number>();
   readonly checkoutUrl = input<string | null>(null);

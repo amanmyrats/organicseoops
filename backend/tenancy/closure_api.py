@@ -29,7 +29,8 @@ def _private_response(payload, status=HTTPStatus.OK):
 def organization_close(request, organization_id):
     if not _authenticated(request):
         return _error("Authentication required.", status=HTTPStatus.UNAUTHORIZED)
-    if not settings.SELF_SERVICE_CLOSURE_ENABLED:
+    from .legal_policy import organization_closure_enabled
+    if not organization_closure_enabled():
         return _error("Organization closure is not yet available.", status=HTTPStatus.SERVICE_UNAVAILABLE)
     organization = Organization.objects.filter(pk=organization_id).first()
     if organization is None:

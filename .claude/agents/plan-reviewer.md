@@ -2,7 +2,7 @@
 name: plan-reviewer
 description: Read-only review of architecture, tenancy/jobs/integrations, delivery dependencies, and plan consistency.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 permissionMode: plan
 ---
 

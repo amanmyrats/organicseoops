@@ -151,7 +151,7 @@ describe('Private independent feedback source and exact human reply journey', ()
       for (const result of [
         { status: 503, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } },
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'en' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'en' } },
       ]) {
         preference.mockResolvedValue(result);
         expect((await reload()).querySelector('[aria-labelledby="feedback-title"]')?.getAttribute('lang')).toBe('en');
@@ -166,9 +166,9 @@ describe('Private independent feedback source and exact human reply journey', ()
       try {
         buildEnvironment.production = true; const productionElement = await reload();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(productionElement.querySelector('[aria-labelledby="feedback-title"]')?.getAttribute('lang')).toBe('en');
-        expect(TestBed.inject(Title).getTitle()).toBe('Private customer-owned feedback review — OrganicSEOOps');
-        expect(productionElement.querySelector('h1')?.textContent).toBe('Customer-owned website feedback and human replies');
+        expect(productionElement.querySelector('[aria-labelledby="feedback-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Private customer-owned feedback review — OrganicSEOOps');
+        expect(productionElement.querySelector('h1')?.textContent).not.toBe('Customer-owned website feedback and human replies');
         expect(productionElement.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }

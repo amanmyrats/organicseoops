@@ -1,11 +1,27 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
-import { Component, DestroyRef, effect, ElementRef, OnInit, computed, signal, ViewChild } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Component, DestroyRef, effect, ElementRef, inject, OnInit, computed, signal, ViewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi, ApiResult, InvitationInfo, OrganizationInfo, OwnershipTransferInfo, ProjectInfo, TeamMemberInfo, TrialInfo } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
 
 const overviewTurkish: Record<string, string> = {
+  "Open a project to review its evidence, or add a new one.": "Kanıtlarını incelemek için bir proje açın veya yeni bir proje ekleyin.",
+  "Invite people and decide which projects they can access.": "Kişileri davet edin ve hangi projelere erişebileceklerine karar verin.",
+  "Organization details, trial status, project settings and membership.": "Kuruluş bilgileri, deneme durumu, proje ayarları ve üyelik.",
+  "No projects yet": "Henüz proje yok",
+  "Projects": "Projeler",
+  "Restricted": "Kısıtlı",
+  "All members": "Tüm üyeler",
+  "alias origin(s)": "takma ad kökeni",
+  "Open dashboard": "Panoyu aç",
+  "Setup and sources": "Kurulum ve kaynaklar",
+  "Settings": "Ayarlar",
+  "Team": "Ekip",
+  "Only owners and admins manage team access.": "Ekip erişimini yalnızca sahipler ve yöneticiler yönetir.",
+  "Membership and ownership": "Üyelik ve sahiplik",
   "Authenticated workspace": "Kimliği doğrulanmış çalışma alanı",
   "Organization and project context": "Kuruluş ve proje bağlamı",
   "Active context": "Etkin bağlam",
@@ -25,6 +41,9 @@ const overviewTurkish: Record<string, string> = {
   "Inspect owner-only customer-data export parts and retention status": "Yalnızca sahibin erişebildiği müşteri verisi dışa aktarım parçalarını ve saklama durumunu inceleyin",
   "Inspect closure and retention progress": "Kapanma ve saklama ilerlemesini inceleyin",
   "Trial status": "Deneme durumu",
+  "Organization administration": "Kuruluş yönetimi",
+  "Project areas": "Proje alanları",
+  "About these values": "Bu değerler hakkında",
   "Active.": "Etkin.",
   "The trial ends": "Deneme bitişi:",
   "in your local time.": "yerel saatinize göre.",
@@ -164,29 +183,66 @@ const overviewTurkish: Record<string, string> = {
   "Projects are temporarily unavailable. Try again.": "Projeler geçici olarak kullanılamıyor. Tekrar deneyin.",
   "Ownership status could not be loaded. Retry the organization context before changing ownership.": "Sahiplik durumu yüklenemedi. Sahipliği değiştirmeden önce kuruluş bağlamını yeniden yükleyin.",
   "Your organization access changed. The active context was refreshed.": "Kuruluş erişiminiz değişti. Etkin bağlam yenilendi.",
-  "Unreviewed Turkish workspace interface draft in local development. Organization and project names retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe çalışma alanı arayüzü taslağı. Kuruluş ve proje adları özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-overview',
   imports: [RouterLink],
+  styles: `
+    .ov-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-4) var(--space-8); margin-bottom: var(--space-6); }
+    .ov-heading { display: grid; gap: var(--space-2); }
+    .ov-heading > * { margin: 0; }
+    .ov-heading h1 { max-width: none; font-size: var(--text-3xl); }
+    .ov-lead { font-size: var(--text-base); }
+    .ov-org-select { display: grid; gap: var(--space-1); min-width: min(100%, 16rem); }
+    .ov-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--space-4); margin: 0 0 var(--space-8); padding: 0; list-style: none; }
+    .ov-project { display: grid; align-content: start; gap: var(--space-2); max-width: none; margin: 0; padding: var(--space-5); }
+    .ov-project-head { display: flex; align-items: start; justify-content: space-between; gap: var(--space-3); }
+    .ov-project-name { margin: 0; font-size: var(--text-lg); }
+    .ov-project-name a { color: var(--color-text); text-decoration: none; }
+    .ov-project-name a:hover { color: var(--color-link); text-decoration: underline; }
+    .ov-origin { margin: 0; color: var(--color-text-muted); font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; }
+    .ov-aliases { margin: 0; color: var(--color-text-subtle); font-size: var(--text-xs); }
+    .ov-project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-3); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+    .ov-project-actions .button-link { min-height: 2.25rem; padding-inline: var(--space-4); }
+    .ov-empty { margin-bottom: var(--space-6); }
+    .ov-add > summary { display: inline-flex; list-style: none; cursor: pointer; }
+    .ov-add > summary::-webkit-details-marker { display: none; }
+    .ov-add[open] > summary { margin-bottom: var(--space-4); }
+    .ov-zone-title { margin: var(--space-8) 0 var(--space-4); font-size: var(--text-lg); }
+    .ov-field { display: grid; gap: var(--space-1); max-width: 48rem; margin-bottom: var(--space-4); }
+    .ov-account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: var(--space-8); padding-top: var(--space-6); border-top: 1px solid var(--color-border); }
+    .ov-account .scope-summary { display: flex; flex-wrap: wrap; flex-basis: 100%; gap: var(--space-1) var(--space-4); margin: 0;
+      padding: 0; border: 0; background: none; box-shadow: none; color: var(--color-text-muted); font-size: var(--text-sm); }
+    .ov-account .workspace-links { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+  `,
   template: `
-    <section [attr.lang]="uiLanguage()" class="workspace-shell" aria-labelledby="workspace-title">
-      <p class="eyebrow">{{ t("Authenticated workspace") }}</p>
-      <h1 id="workspace-title">{{ t("Organization and project context") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish workspace interface draft in local development. Organization and project names retain their original language; bilingual approval is pending.") }}</p> }
-
-      <div class="scope-summary" aria-live="polite">
-        <strong>{{ t("Active context") }}</strong>
-        <span>{{ t("Organization:") }} <span [attr.lang]="activeOrganization()?.name ? '' : uiLanguage()">{{ activeOrganization()?.name || t("none selected") }}</span></span>
-        <span>{{ t("Project:") }} <span [attr.lang]="activeProject()?.name ? '' : uiLanguage()">{{ activeProject()?.name || t("none selected") }}</span></span>
-      </div>
+    <section [attr.lang]="uiLanguage()" class="workspace-shell ov" aria-labelledby="workspace-title">
+      <header class="ov-header">
+        <div class="ov-heading">
+          <p class="eyebrow">@if (activeOrganization(); as organization) {<span lang="">{{ organization.name }}</span>} @else {{{ t("Authenticated workspace") }}}</p>
+          <h1 id="workspace-title">{{ t("Organization and project context") }}</h1>
+          <p class="lead ov-lead">{{ t(tabLead()) }}</p>
+        </div>
+        @if (!loadingOrganizations() && organizations().length > 1) {
+          <div class="ov-org-select">
+            <label for="organization-selector">{{ t("Organization") }}</label>
+            <select id="organization-selector" (change)="selectOrganization($event)" [disabled]="submitting()">
+              @for (organization of organizations(); track organization.id) {
+                <option lang="" [value]="organization.id" [selected]="organization.id === activeOrganization()?.id">
+                  {{ organization.name }} ({{ organization.role }})
+                </option>
+              }
+            </select>
+          </div>
+        }
+      </header>
 
       @if (message()) { <p class="form-status" role="status">{{ t(message()) }}</p> }
       @if (error()) { <p #errorSummary class="form-status error" role="alert" tabindex="-1">{{ t(error()) }}</p> }
 
       @if (loadingOrganizations()) {
-        <p role="status">{{ t("Loading organizations.") }}</p>
+        <p role="status" class="is-loading">{{ t("Loading organizations.") }}</p>
       } @else if (organizationLoadFailed()) {
         <p role="status">{{ t("Organization context could not be loaded. Your access has not been changed.") }}</p>
         <button type="button" class="retry-organizations" (click)="retryOrganizations()">{{ t("Retry organizations") }}</button>
@@ -201,141 +257,71 @@ const overviewTurkish: Record<string, string> = {
           </form>
         </section>
       } @else {
-        <div class="scope-selectors">
-          <div>
-            <label for="organization-selector">{{ t("Organization") }}</label>
-            <select id="organization-selector" (change)="selectOrganization($event)" [disabled]="submitting()">
-              @for (organization of organizations(); track organization.id) {
-                <option lang="" [value]="organization.id" [selected]="organization.id === activeOrganization()?.id">
-                  {{ organization.name }} ({{ organization.role }})
-                </option>
-              }
-            </select>
-          </div>
-          <div>
-            <label for="project-selector">{{ t("Project") }}</label>
-            <select id="project-selector" (change)="selectProject($event)"
-              [disabled]="loadingProjects() || !projects().length || submitting()">
-              @if (!projects().length) { <option value="">{{ t("No accessible projects") }}</option> }
+        <div class="ov-panel" [hidden]="activeTab() !== 'projects'">
+          @if (activeOrganization()?.is_suspended) {
+            <p class="alert alert-warning" role="status">{{ t("This organization is suspended. Project and team operations are unavailable. Contact support to resolve the hold.") }}</p>
+          }
+          @if (loadingProjects()) {
+            <p role="status" class="is-loading">{{ t("Loading projects. Previous project context has been cleared.") }}</p>
+          } @else if (projectLoadFailed()) {
+            <button type="button" class="retry-projects" (click)="retryProjects()">{{ t("Retry projects") }}</button>
+          } @else if (!projects().length) {
+            <div class="empty-state ov-empty">
+              <strong>{{ t("No projects yet") }}</strong>
+              <p class="form-status">{{ t("No accessible projects are available in this organization.") }}</p>
+            </div>
+          } @else {
+            <ul class="ov-projects" [attr.aria-label]="t('Projects')">
               @for (project of projects(); track project.id) {
-                <option lang="" [value]="project.id" [selected]="project.id === activeProject()?.id">{{ project.name }}</option>
+                <li class="card card-interactive ov-project">
+                  <div class="ov-project-head">
+                    <h2 class="ov-project-name"><a [routerLink]="['/app/dashboard', activeOrganization()!.id, project.id]" lang="">{{ project.name }}</a></h2>
+                    <span class="badge">{{ project.access_restricted ? t("Restricted") : t("All members") }}</span>
+                  </div>
+                  <p class="ov-origin" lang="en">{{ project.canonical_origin }}</p>
+                  @if (project.aliases.length) { <p class="ov-aliases">{{ project.aliases.length }} {{ t("alias origin(s)") }}</p> }
+                  <div class="ov-project-actions">
+                    <a class="button-link" [routerLink]="['/app/dashboard', activeOrganization()!.id, project.id]">{{ t("Open dashboard") }}</a>
+                    <a [routerLink]="['/app/onboarding', activeOrganization()!.id, project.id]">{{ t("Setup and sources") }}</a>
+                    @if (canManageProjects()) {
+                      <a [routerLink]="[]" [queryParams]="{ tab: 'settings' }" queryParamsHandling="merge" (click)="activeProject.set(project)">{{ t("Settings") }}</a>
+                    }
+                  </div>
+                </li>
               }
-            </select>
-          </div>
-        </div>
-
-        @if (activeOrganization()?.role === 'owner') {
-          <p><a [routerLink]="['/app/billing', activeOrganization()!.id]">{{ t("Review organization billing and hosted checkout") }}</a></p>
-          <p><a [routerLink]="['/app/export', activeOrganization()!.id]">{{ t("Inspect owner-only customer-data export parts and retention status") }}</a></p>
-          <p><a [routerLink]="['/app/closure-status', activeOrganization()!.id]">{{ t("Inspect closure and retention progress") }}</a></p>
-          <section class="workspace-panel" aria-labelledby="trial-status-title">
-            <h2 id="trial-status-title">{{ t("Trial status") }}</h2>
-            @if (activeOrganization()?.trial; as trial) {
-              @if (trial.access_state === 'active') {
-                <p><strong>{{ t("Active.") }}</strong> {{ t("The trial ends") }}
-                  <time [attr.datetime]="trial.ends_at"><span [attr.lang]="trial.ends_at ? 'en' : uiLanguage()">{{ t(trialEndLabel(trial)) }}</span></time> {{ t("in your local time.") }}</p>
-              } @else if (trial.access_state === 'pending_review') {
-                <p><strong>{{ t("Eligibility review required.") }}</strong> {{ t("The trial clock has not started.") }}</p>
-              } @else if (trial.access_state === 'read_only') {
-                <p><strong>{{ t("Expired.") }}</strong> {{ t("New billable work is paused. Stored project results and private report exports remain readable under current project permissions while retained; complete organization export and hosted timed deletion are not yet verified.") }}</p>
-              } @else if (trial.state === 'expired') {
-                <p><strong>{{ t("Expired and suspended.") }}</strong> {{ t("The trial ended and organization access is also suspended.") }}</p>
-              } @else {
-                <p><strong>{{ t("Suspended.") }}</strong> {{ t("Trial access is unavailable while the organization is suspended.") }}</p>
-              }
-              <p>{{ t("Recorded policy values:") }} <span lang="en">{{ trial.project_limit }}</span> {{ t("project,") }} <span lang="en">{{ trial.member_limit }}</span> {{ t("members and") }}
-                <span lang="en">{{ trial.unit_limit }}</span> {{ t("internal units across this trial.") }}</p>
-              <p>{{ t("Recorded usage:") }} <span lang="en">{{ trial.settled_units }}</span> {{ t("settled internal units and") }}
-                <span lang="en">{{ trial.reserved_units }}</span> {{ t("currently reserved.") }}</p>
-              <p>{{ t("Recorded usage is not a live remaining-unit balance. New work rechecks effective trial or paid capacity on the server.") }}</p>
-            } @else {
-              <p><strong>{{ t("Unavailable.") }}</strong> {{ t("Trial status could not be loaded for this organization.") }}</p>
-            }
-            @if (!environment.production) {
-              <p>{{ t("Local implementation only: project reports and owner-only export parts are fixture-checked; complete organization export, hosted deletion and real provider acceptance remain unavailable.") }}</p>
-            }
-          </section>
-        }
-
-        @if (activeOrganization()?.is_suspended) {
-          <p class="form-status" role="status">{{ t("This organization is suspended. Project and team operations are unavailable. Contact support to resolve the hold.") }}</p>
-        } @else {
-          @if (pendingTransfer(); as transfer) {
-            <section class="workspace-panel" aria-labelledby="ownership-title">
-              <h2 id="ownership-title">{{ t("Ownership transfer pending") }}</h2>
-              <p><span lang="">{{ transfer.from_email }}</span> {{ t("proposed transferring ownership to") }} <span lang="">{{ transfer.to_email }}</span>.</p>
-              @if (activeOrganization()?.role !== 'owner') {
-                <form (submit)="acceptTransfer($event, transfer)">
-                  <label for="accept-transfer-password">{{ t("Re-enter your password to accept ownership") }}</label>
-                  <input id="accept-transfer-password" name="password" type="password" autocomplete="current-password" required />
-                  <button type="submit" [disabled]="submitting()">{{ t("Accept ownership") }}</button>
-                </form>
-              }
-              <form (submit)="cancelTransfer($event, transfer)">
-                <label for="cancel-transfer-password">{{ t("Re-enter your password to") }} {{ activeOrganization()?.role === 'owner' ? t("cancel") : t("decline") }} {{ t("the transfer") }}</label>
-                <input id="cancel-transfer-password" name="password" type="password" autocomplete="current-password" required />
-                <button type="submit" class="danger-button" [disabled]="submitting()">
-                  {{ activeOrganization()?.role === 'owner' ? t("Cancel transfer") : t("Decline transfer") }}
-                </button>
-              </form>
-            </section>
+            </ul>
           }
-          @if (activeOrganization()?.role === 'owner' && !pendingTransfer()) {
-            <section class="workspace-panel" aria-labelledby="transfer-title">
-              <h2 id="transfer-title">{{ t("Transfer ownership") }}</h2>
-              <p>{{ t("The selected member must explicitly accept. You will become an admin after acceptance.") }}</p>
-              <form (submit)="proposeTransfer($event)">
-                <label for="transfer-member">{{ t("Existing member") }}</label>
-                <select id="transfer-member" name="member" required>
-                  <option value="">{{ t("Select a verified member") }}</option>
-                  @for (member of members(); track member.id) {
-                    @if (member.role !== 'owner') { <option lang="" [value]="member.id">{{ member.email }}</option> }
-                  }
-                </select>
-                <label for="transfer-password">{{ t("Re-enter your password") }}</label>
-                <input id="transfer-password" name="password" type="password" autocomplete="current-password" required />
-                <button type="submit" [disabled]="submitting() || loadingTeam() || teamLoadFailed()">{{ t("Propose transfer") }}</button>
-              </form>
-            </section>
-          }
-          <section class="workspace-panel" aria-labelledby="leave-title">
-            <h2 id="leave-title">{{ t("Leave organization") }}</h2>
-            <p>{{ t("Leaving removes only your access to this organization. A last active owner must transfer ownership or close the organization first.") }}</p>
-            <form (submit)="leave($event)">
-              <label for="leave-password">{{ t("Re-enter your password") }}</label>
-              <input id="leave-password" name="password" type="password" autocomplete="current-password" required />
-              <button type="submit" class="danger-button" [disabled]="submitting()">
-                {{ pendingLeave() ? t("Confirm leave organization") : t("Leave organization") }}
-              </button>
+          @if (canManageProjects()) {
+          <details class="ov-add" [open]="!projects().length">
+          <summary class="button-link secondary-button">{{ t("Add project") }}</summary>
+          <section class="workspace-panel" aria-labelledby="new-project-title">
+            <h2 id="new-project-title">{{ t("Add project") }}</h2>
+            <p>{{ t("Enter one canonical HTTP or HTTPS origin. Aliases stay explicit and do not widen crawl scope.") }}</p>
+            <form (submit)="createProject($event)">
+              <label for="new-project-name">{{ t("Project name") }}</label>
+              <input lang="" id="new-project-name" name="name" required maxlength="160" />
+              <label for="new-project-origin">{{ t("Canonical origin") }}</label>
+              <input lang="" id="new-project-origin" name="canonical-origin" type="url" required placeholder="https://example.com" />
+              <label for="new-project-aliases">{{ t("Aliases") }} <span class="field-help">{{ t("One origin per line") }}</span></label>
+              <textarea lang="" id="new-project-aliases" name="aliases" rows="3"></textarea>
+              <label class="check-row" for="new-project-restricted">
+                <input id="new-project-restricted" name="restricted" type="checkbox" /> {{ t("Restrict access to assigned members") }}
+              </label>
+              <button type="submit" [disabled]="submitting()">{{ t("Create project") }}</button>
             </form>
           </section>
-        }
+          </details>
 
-        @if (loadingProjects()) {
-          <p role="status">{{ t("Loading projects. Previous project context has been cleared.") }}</p>
-        } @else if (projectLoadFailed()) {
-          <button type="button" class="retry-projects" (click)="retryProjects()">{{ t("Retry projects") }}</button>
-        } @else if (!projects().length) {
-          <p class="form-status">{{ t("No accessible projects are available in this organization.") }}</p>
-        } @else if (activeProject()) {
-          <div class="project-context">
-            <p><strong>{{ t("Canonical origin:") }}</strong> <span lang="en">{{ activeProject()!.canonical_origin }}</span></p>
-            <p><strong>{{ t("Access:") }}</strong> {{ activeProject()!.access_restricted ? t("Restricted to assigned members") : t("All organization members") }}</p>
-            <a [routerLink]="['/app/dashboard', activeOrganization()!.id, activeProject()!.id]">{{ t("Review source evidence and next human actions") }}</a>
-            <a [routerLink]="['/app/onboarding', activeOrganization()!.id, activeProject()!.id]">{{ t("Project onboarding and configuration") }}</a>
-            <a [routerLink]="['/app/ai-text', activeOrganization()!.id, activeProject()!.id]">{{ t("Select model and run a bounded AI text job") }}</a>
-            @if (!environment.production) {
-              <a [routerLink]="['/app/jobs', activeOrganization()!.id, activeProject()!.id]">{{ t("Diagnostic job progress (local development)") }}</a>
-            }
-          </div>
-        }
+          }
+        </div>
 
-        @if (canManageTeam()) {
+        <div class="ov-panel" [hidden]="activeTab() !== 'team'">
+          @if (canManageTeam()) {
           <section class="workspace-panel" aria-labelledby="team-title">
             <h2 id="team-title">{{ t("Team and project access") }}</h2>
             <p><a [routerLink]="['/app/provider-accounts', activeOrganization()!.id]">{{ t("Organization AI provider credentials") }}</a></p>
             @if (loadingTeam()) {
-              <p role="status">{{ t("Loading team access.") }}</p>
+              <p role="status" class="is-loading">{{ t("Loading team access.") }}</p>
             } @else if (teamLoadFailed()) {
               <button type="button" class="retry-team" (click)="retryTeam()">{{ t("Retry team access") }}</button>
             } @else {
@@ -413,9 +399,45 @@ const overviewTurkish: Record<string, string> = {
               </form>
             }
           </section>
-        }
+          } @else {
+            <div class="empty-state"><strong>{{ t("Team") }}</strong><p>{{ t("Only owners and admins manage team access.") }}</p></div>
+          }
+        </div>
 
-        @if (activeOrganization()?.role === 'owner' && !activeOrganization()?.is_suspended) {
+        <div class="ov-panel" [hidden]="activeTab() !== 'settings'">
+          @if (activeOrganization()?.role === 'owner') {
+          <section class="workspace-panel" aria-labelledby="trial-status-title">
+            <h2 id="trial-status-title">{{ t("Trial status") }}</h2>
+            @if (activeOrganization()?.trial; as trial) {
+              @if (trial.access_state === 'active') {
+                <p><strong>{{ t("Active.") }}</strong> {{ t("The trial ends") }}
+                  <time [attr.datetime]="trial.ends_at"><span [attr.lang]="trial.ends_at ? 'en' : uiLanguage()">{{ t(trialEndLabel(trial)) }}</span></time> {{ t("in your local time.") }}</p>
+              } @else if (trial.access_state === 'pending_review') {
+                <p><strong>{{ t("Eligibility review required.") }}</strong> {{ t("The trial clock has not started.") }}</p>
+              } @else if (trial.access_state === 'read_only') {
+                <p><strong>{{ t("Expired.") }}</strong> {{ t("New billable work is paused. Stored project results and private report exports remain readable under current project permissions while retained; complete organization export and hosted timed deletion are not yet verified.") }}</p>
+              } @else if (trial.state === 'expired') {
+                <p><strong>{{ t("Expired and suspended.") }}</strong> {{ t("The trial ended and organization access is also suspended.") }}</p>
+              } @else {
+                <p><strong>{{ t("Suspended.") }}</strong> {{ t("Trial access is unavailable while the organization is suspended.") }}</p>
+              }
+              <p>{{ t("Recorded policy values:") }} <span lang="en">{{ trial.project_limit }}</span> {{ t("project,") }} <span lang="en">{{ trial.member_limit }}</span> {{ t("members and") }}
+                <span lang="en">{{ trial.unit_limit }}</span> {{ t("internal units across this trial.") }}</p>
+              <p>{{ t("Recorded usage:") }} <span lang="en">{{ trial.settled_units }}</span> {{ t("settled internal units and") }}
+                <span lang="en">{{ trial.reserved_units }}</span> {{ t("currently reserved.") }}</p>
+              <details>
+                <summary>{{ t("About these values") }}</summary>
+                <p>{{ t("Recorded usage is not a live remaining-unit balance. New work rechecks effective trial or paid capacity on the server.") }}</p>
+                @if (!environment.production) {
+                  <p>{{ t("Local implementation only: project reports and owner-only export parts are fixture-checked; complete organization export, hosted deletion and real provider acceptance remain unavailable.") }}</p>
+                }
+              </details>
+            } @else {
+              <p><strong>{{ t("Unavailable.") }}</strong> {{ t("Trial status could not be loaded for this organization.") }}</p>
+            }
+          </section>
+          }
+          @if (activeOrganization()?.role === 'owner' && !activeOrganization()?.is_suspended) {
           <section class="workspace-panel" aria-labelledby="organization-settings-title">
             <h2 id="organization-settings-title">{{ t("Organization settings") }}</h2>
             <form (submit)="saveOrganization($event)">
@@ -425,29 +447,18 @@ const overviewTurkish: Record<string, string> = {
             </form>
           </section>
 
-        }
-
-        @if (canManageProjects()) {
-          <section class="workspace-panel" aria-labelledby="new-project-title">
-            <h2 id="new-project-title">{{ t("Add project") }}</h2>
-            <p>{{ t("Enter one canonical HTTP or HTTPS origin. Aliases stay explicit and do not widen crawl scope.") }}</p>
-            <form (submit)="createProject($event)">
-              <label for="new-project-name">{{ t("Project name") }}</label>
-              <input lang="" id="new-project-name" name="name" required maxlength="160" />
-              <label for="new-project-origin">{{ t("Canonical origin") }}</label>
-              <input lang="" id="new-project-origin" name="canonical-origin" type="url" required placeholder="https://example.com" />
-              <label for="new-project-aliases">{{ t("Aliases") }} <span class="field-help">{{ t("One origin per line") }}</span></label>
-              <textarea lang="" id="new-project-aliases" name="aliases" rows="3"></textarea>
-              <label class="check-row" for="new-project-restricted">
-                <input id="new-project-restricted" name="restricted" type="checkbox" /> {{ t("Restrict access to assigned members") }}
-              </label>
-              <button type="submit" [disabled]="submitting()">{{ t("Create project") }}</button>
-            </form>
-          </section>
-
-          @if (activeProject()) {
+          }
+          @if (canManageProjects() && activeProject()) {
             <section class="workspace-panel" aria-labelledby="project-settings-title">
               <h2 id="project-settings-title">{{ t("Project settings") }}</h2>
+              <div class="ov-field">
+                <label for="project-selector">{{ t("Project") }}</label>
+                <select id="project-selector" (change)="selectProject($event)" [disabled]="loadingProjects() || !projects().length || submitting()">
+                  @for (project of projects(); track project.id) {
+                    <option lang="" [value]="project.id" [selected]="project.id === activeProject()?.id">{{ project.name }}</option>
+                  }
+                </select>
+              </div>
               <form (submit)="saveProject($event)">
                 <label for="project-name">{{ t("Project name") }}</label>
                 <input lang="" id="project-name" name="name" required maxlength="160" [value]="activeProject()!.name" />
@@ -462,23 +473,85 @@ const overviewTurkish: Record<string, string> = {
               </form>
             </section>
           }
+          <h2 class="ov-zone-title">{{ t("Membership and ownership") }}</h2>
+        @if (activeOrganization()?.is_suspended) {
+          <p class="form-status" role="status">{{ t("This organization is suspended. Project and team operations are unavailable. Contact support to resolve the hold.") }}</p>
+        } @else {
+          @if (pendingTransfer(); as transfer) {
+            <section class="workspace-panel" aria-labelledby="ownership-title">
+              <h2 id="ownership-title">{{ t("Ownership transfer pending") }}</h2>
+              <p><span lang="">{{ transfer.from_email }}</span> {{ t("proposed transferring ownership to") }} <span lang="">{{ transfer.to_email }}</span>.</p>
+              @if (activeOrganization()?.role !== 'owner') {
+                <form (submit)="acceptTransfer($event, transfer)">
+                  <label for="accept-transfer-password">{{ t("Re-enter your password to accept ownership") }}</label>
+                  <input id="accept-transfer-password" name="password" type="password" autocomplete="current-password" required />
+                  <button type="submit" [disabled]="submitting()">{{ t("Accept ownership") }}</button>
+                </form>
+              }
+              <form (submit)="cancelTransfer($event, transfer)">
+                <label for="cancel-transfer-password">{{ t("Re-enter your password to") }} {{ activeOrganization()?.role === 'owner' ? t("cancel") : t("decline") }} {{ t("the transfer") }}</label>
+                <input id="cancel-transfer-password" name="password" type="password" autocomplete="current-password" required />
+                <button type="submit" class="danger-button" [disabled]="submitting()">
+                  {{ activeOrganization()?.role === 'owner' ? t("Cancel transfer") : t("Decline transfer") }}
+                </button>
+              </form>
+            </section>
+          }
+          @if (activeOrganization()?.role === 'owner' && !pendingTransfer()) {
+            <section class="workspace-panel" aria-labelledby="transfer-title">
+              <h2 id="transfer-title">{{ t("Transfer ownership") }}</h2>
+              <p>{{ t("The selected member must explicitly accept. You will become an admin after acceptance.") }}</p>
+              <form (submit)="proposeTransfer($event)">
+                <label for="transfer-member">{{ t("Existing member") }}</label>
+                <select id="transfer-member" name="member" required>
+                  <option value="">{{ t("Select a verified member") }}</option>
+                  @for (member of members(); track member.id) {
+                    @if (member.role !== 'owner') { <option lang="" [value]="member.id">{{ member.email }}</option> }
+                  }
+                </select>
+                <label for="transfer-password">{{ t("Re-enter your password") }}</label>
+                <input id="transfer-password" name="password" type="password" autocomplete="current-password" required />
+                <button type="submit" [disabled]="submitting() || loadingTeam() || teamLoadFailed()">{{ t("Propose transfer") }}</button>
+              </form>
+            </section>
+          }
+          <section class="workspace-panel" aria-labelledby="leave-title">
+            <h2 id="leave-title">{{ t("Leave organization") }}</h2>
+            <p>{{ t("Leaving removes only your access to this organization. A last active owner must transfer ownership or close the organization first.") }}</p>
+            <form (submit)="leave($event)">
+              <label for="leave-password">{{ t("Re-enter your password") }}</label>
+              <input id="leave-password" name="password" type="password" autocomplete="current-password" required />
+              <button type="submit" class="danger-button" [disabled]="submitting()">
+                {{ pendingLeave() ? t("Confirm leave organization") : t("Leave organization") }}
+              </button>
+            </form>
+          </section>
         }
+
+        </div>
       }
 
-      <nav class="workspace-links" [attr.aria-label]="t('Personal and preview links')">
-        <a routerLink="/account/security">{{ t("Security and sessions") }}</a>
-        <a routerLink="/">{{ t("Preview home") }}</a>
-      </nav>
-      <button type="button" class="sign-out secondary-button" (click)="logout()" [disabled]="submitting()">
-        {{ submitting() ? t("Working…") : t("Sign out") }}
-      </button>
+      <div class="ov-account" [hidden]="activeTab() !== 'settings' && organizations().length > 0">
+      <div class="scope-summary" aria-live="polite">
+        <strong>{{ t("Active context") }}</strong>
+        <span>{{ t("Organization:") }} <span [attr.lang]="activeOrganization()?.name ? '' : uiLanguage()">{{ activeOrganization()?.name || t("none selected") }}</span></span>
+        <span>{{ t("Project:") }} <span [attr.lang]="activeProject()?.name ? '' : uiLanguage()">{{ activeProject()?.name || t("none selected") }}</span></span>
+      </div>
+        <nav class="workspace-links" [attr.aria-label]="t('Personal and preview links')">
+          <a routerLink="/account/security">{{ t("Security and sessions") }}</a>
+          <a routerLink="/">{{ t("Preview home") }}</a>
+        </nav>
+        <button type="button" class="sign-out secondary-button" (click)="logout()" [disabled]="submitting()">
+          {{ submitting() ? t("Working…") : t("Sign out") }}
+        </button>
+      </div>
     </section>
   `,
 })
 export class Overview implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? overviewTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(overviewTurkish, text) : text; }
   readonly environment = environment;
   @ViewChild('errorSummary') private errorSummary?: ElementRef<HTMLElement>;
   readonly organizations = signal<OrganizationInfo[]>([]);
@@ -501,6 +574,8 @@ export class Overview implements OnInit {
   readonly pendingInvitationReissue = signal<number | null>(null);
   readonly pendingTransfer = signal<OwnershipTransferInfo | null>(null);
   readonly pendingLeave = signal(false);
+  readonly activeTab = signal<'projects' | 'team' | 'settings'>('projects');
+  private readonly route = inject(ActivatedRoute);
   private organizationRequest = 0;
   private projectRequest = 0;
   private teamRequest = 0;
@@ -512,7 +587,23 @@ export class Overview implements OnInit {
 
   ngOnInit() {
     void this.loadProductLanguage();
-    void this.loadOrganizations();
+    let first = true;
+    // The workspace shell links here with ?org= and ?tab=; the page keeps its own loading and authorization.
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
+      const tab = params.get('tab');
+      this.activeTab.set(tab === 'team' || tab === 'settings' ? tab : 'projects');
+      const organizationId = Number(params.get('org'));
+      const preferred = Number.isSafeInteger(organizationId) && organizationId > 0 ? organizationId : undefined;
+      if (first) { first = false; void this.loadOrganizations(preferred); }
+      else if (preferred && preferred !== this.activeOrganization()?.id
+        && this.organizations().some((item) => item.id === preferred)) this.selectOrganizationId(preferred);
+    });
+  }
+
+  tabLead() {
+    return this.activeTab() === 'team' ? 'Invite people and decide which projects they can access.'
+      : this.activeTab() === 'settings' ? 'Organization details, trial status, project settings and membership.'
+        : 'Open a project to review its evidence, or add a new one.';
   }
 
   private async loadProductLanguage() {
@@ -571,6 +662,11 @@ export class Overview implements OnInit {
 
   selectOrganization(event: Event) {
     const id = Number((event.target as HTMLSelectElement).value);
+    this.selectOrganizationId(id);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { org: id }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+
+  private selectOrganizationId(id: number) {
     const organization = this.organizations().find((item) => item.id === id) || null;
     this.activeOrganization.set(organization);
     this.clearStatus();

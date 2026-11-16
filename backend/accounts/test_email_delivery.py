@@ -51,7 +51,7 @@ class AccountEmailDeliveryTests(TestCase):
         self.assertFalse(AccountEmailDelivery.objects.exists())
 
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-    def test_account_email_locale_uses_recipient_drafts_and_production_english_fallback(self):
+    def test_account_email_locale_follows_recipient_preference_and_operator_surface_flag(self):
         self.user.product_language = "tr"
         self.user.save(update_fields=["product_language"])
         context = {"current_site": SimpleNamespace(name="OrganicSEOOps", domain="mail.example.invalid"),
@@ -68,12 +68,16 @@ class AccountEmailDeliveryTests(TestCase):
                     AccountAdapter().send_mail(f"account/email/{template}", self.user.email, context)
                 self.assertEqual(get_language(), "de")
                 self.assertIn(turkish_subject, mail.outbox[-1].subject)
-                self.assertIn("Türkçe taslak", mail.outbox[-1].subject)
+                self.assertNotIn("Türkçe taslak", mail.outbox[-1].subject)  # D458: no draft label
                 self.assertIn(turkish_body, mail.outbox[-1].body)
                 self.assertEqual(mail.outbox[-1].to, [self.user.email])
                 if template != "password_changed":
                     self.assertIn("#fixture-token", mail.outbox[-1].body)
-                with override_settings(DEBUG=False):
+                # D458: production follows the preference unless the operator turns the email surface off.
+                with override_settings(DEBUG=False, TURKISH_PRODUCTION_SURFACES=frozenset({"app", "email"})):
+                    AccountAdapter().send_mail(f"account/email/{template}", self.user.email, context)
+                self.assertIn(turkish_subject, mail.outbox[-1].subject)
+                with override_settings(DEBUG=False, TURKISH_PRODUCTION_SURFACES=frozenset({"app"})):
                     AccountAdapter().send_mail(f"account/email/{template}", self.user.email, context)
                 self.assertEqual(get_language(), "de")
                 self.assertIn(english_subject, mail.outbox[-1].subject)

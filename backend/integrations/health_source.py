@@ -39,11 +39,17 @@ def _snapshot(project):
     yandex = {row["connection_id"]: row for row in YandexOAuthGrant.objects.filter(
         project=current, organization_id=current.organization_id, connection_id__in=[item["id"] for item in connections]
     ).exclude(state="revoked").values("id", "connection_id", "state", "revision", "origin", "refresh_started_at", "updated_at")}
+    from .bing_models import BingWebmasterGrant
+    bing = {row["connection_id"]: row for row in BingWebmasterGrant.objects.filter(
+        project=current, organization_id=current.organization_id, connection_id__in=[item["id"] for item in connections]
+    ).exclude(state="revoked").values("id", "connection_id", "state", "revision", "origin", "refresh_started_at", "updated_at")}
     records = []
     for connection in connections:
         grant = grants.get(connection["credential_reference"]) if connection["provider"] == "google_search_console" else None
         if connection["provider"] == "yandex_webmaster":
             grant = yandex.get(connection["id"])
+        if connection["provider"] == "bing_webmaster":
+            grant = bing.get(connection["id"])
         cursor = cursors.get(connection["id"])
         domain = connection["provider"] == "google_search_console" and connection["external_property_id"].startswith("sc-domain:")
         approved = verified_domain_origins(current, connection["external_property_id"]) if domain else []
@@ -53,8 +59,11 @@ def _snapshot(project):
 
 def _source_state(connection, grant, origins, approved):
     if connection["provider"] == "google_analytics_4":
-        return "exact_origin_attribution_unavailable"
-    if connection["provider"] == "yandex_webmaster":
+        from .ga4_mapping_models import GA4StreamOriginMapping
+        mapped = GA4StreamOriginMapping.objects.filter(connection_id=connection["id"], state="active",
+            origin__in=origins).exists()
+        return "owner_confirmed_stream_mapping" if mapped and connection["state"] == "active" else "exact_origin_attribution_unavailable"
+    if connection["provider"] in {"yandex_webmaster", "bing_webmaster"}:
         if connection["state"] != "active":
             return connection["state"]
         if connection["external_property_id"] not in origins:
@@ -81,7 +90,7 @@ def _source_state(connection, grant, origins, approved):
 
 def _row(record, origins, assessed):
     connection, grant, cursor, approved = record
-    if (not 1 <= connection["id"] < 2**53 or connection["provider"] not in {"google_search_console", "google_analytics_4", "yandex_webmaster"}
+    if (not 1 <= connection["id"] < 2**53 or connection["provider"] not in {"google_search_console", "google_analytics_4", "yandex_webmaster", "bing_webmaster"}
         or connection["state"] not in IntegrationConnection.State.values
         or type(connection["capabilities"]) is not list
         or any(type(item) is not str for item in connection["capabilities"])
@@ -90,7 +99,7 @@ def _row(record, origins, assessed):
         raise ValidationError("Integration metadata needs review.")
     sync = None
     # Hypothetical or legacy hostname-only GA4 cursors cannot become project reporting evidence.
-    if cursor and connection["provider"] in {"google_search_console", "yandex_webmaster"}:
+    if cursor and connection["provider"] in {"google_search_console", "yandex_webmaster", "bing_webmaster"}:
         if (cursor["project_id"] != connection["project_id"] or "api_sync" not in connection["capabilities"]
             or cursor["status"] not in SyncCursor.Status.values or cursor["quota_state"] not in SyncCursor.QuotaState.values
             or cursor["revision"] < 0):
@@ -102,7 +111,7 @@ def _row(record, origins, assessed):
         if cursor["created_at"] > cursor["updated_at"]:
             raise ValidationError("Integration metadata needs review.")
         try:
-            today = assessed.date() if connection["provider"] == "yandex_webmaster" else assessed.astimezone(ZoneInfo(connection["timezone"])).date()
+            today = assessed.date() if connection["provider"] in {"yandex_webmaster", "bing_webmaster"} else assessed.astimezone(ZoneInfo(connection["timezone"])).date()
         except (ValueError, ZoneInfoNotFoundError):
             raise ValidationError("Integration metadata needs review.") from None
         if cursor["fresh_through"] and cursor["fresh_through"] > today:

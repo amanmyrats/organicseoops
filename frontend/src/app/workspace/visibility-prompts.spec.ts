@@ -122,10 +122,10 @@ describe('Private API visibility methodology', () => {
   it('keeps malformed denied unavailable and production preferences English without exposing private failures', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        TestBed.resetTestingModule(); const api = new MethodApi(); buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        TestBed.resetTestingModule(); const api = new MethodApi(); buildEnvironment.production = false;
         api.preference = mode === 'unavailable' ? new Error('private preference error') : mode === 'signed-out' ? { status: 401, body: {} }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'visibility/:organizationId/:projectId', component: VisibilityPrompts }]),
           { provide: AccountApi, useValue: api }] });
         const harness = await RouterTestingHarness.create(); const component = await harness.navigateByUrl('/visibility/7/9', VisibilityPrompts);

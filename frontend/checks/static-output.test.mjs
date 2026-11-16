@@ -383,7 +383,7 @@ test('paired local DATA-HANDLING drafts explain selected controls and unfinished
     const document = new JSDOM(await readFile(new URL(`${path}/index.html`, browser), 'utf8')).window.document;
     const main = document.querySelector('main');
     assert.equal(main.querySelector('article').lang, language);
-    assert.equal(main.querySelectorAll('section h2').length, 5);
+    assert.equal(main.querySelectorAll('section h2').length, 6);  // P02-06c retention policy summary
     const claims = language === 'tr'
       ? [/onaylı gizlilik bildirimi veya güvenlik sertifikasyonu değildir/, /şifrelenmiş depolama/, /OAuth/, /sağlayıcı tarafındaki silmeyi kanıtlamaz/, /uygun kullanım ve depolama hakları/, /sıfır saklama sözü verilmez/, /alıcılarında kalır/, /90 gün/, /30 gün/, /35 günlük/, /self servis kapatılması devre dışıdır/]
       : [/not an approved privacy notice or security certification/, /encrypted storage/, /OAuth/, /does not prove provider-side deletion/, /appropriate use and storage rights/, /zero-retention promise/, /remain with their recipients/, /90 days/, /30 days/, /35-day/, /Self-service organization closure remains disabled/];

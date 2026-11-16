@@ -5,7 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
-type Provider = { id: number; name: string; kind: 'openai' | 'openai_compatible' };
+type Provider = { id: number; name: string; kind: 'openai' | 'openai_compatible' | 'anthropic' };
 type Account = { id: number; provider_id: number; label: string; state: 'active' | 'revoked'; stored: boolean };
 
 const organizationProviderTurkish: Record<string, string> = {
@@ -53,7 +53,6 @@ const organizationProviderTurkish: Record<string, string> = {
   "Key disconnected. Future provider jobs cannot use it.": "Anahtarın bağlantısı kesildi. Gelecekteki sağlayıcı işleri bunu kullanamaz.",
   "Disconnect outcome is unknown. Refresh before retrying.": "Bağlantıyı kesme sonucu bilinmiyor. Yeniden denemeden önce yenileyin.",
   "Credential was not saved. Check your role and configuration.": "Kimlik bilgisi kaydedilmedi. Rolünüzü ve yapılandırmayı kontrol edin.",
-  "Unreviewed Turkish organization-provider-key interface draft in local development. Stored provider/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe kuruluş sağlayıcı anahtarı arayüzü taslağı. Saklanan sağlayıcı/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilde onay bekleniyor."
 };
 
 @Component({
@@ -63,11 +62,10 @@ const organizationProviderTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="org-credentials-title">
       <p><a routerLink="/app">{{ t("Back to organization and project context") }}</a></p>
       <h1 id="org-credentials-title">{{ t("Organization AI provider credentials") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish organization-provider-key interface draft in local development. Stored provider/status values and other screens remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Only organization owners and admins can configure a supported provider key. Your saved key will never be shown again. Model selection and supported capabilities are configured separately.") }}</p>
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading provider accounts.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading provider accounts.") }}</p> }
       @if (!loading() && denied()) { <p>{{ t("Provider credentials are unavailable for this organization or role.") }}</p> }
       @if (!loading() && !denied()) {
         <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh accounts") }}</button>
@@ -118,7 +116,7 @@ const organizationProviderTurkish: Record<string, string> = {
         <section aria-labelledby="org-performance-title">
           <h2 id="org-performance-title">{{ t("Organization performance API key") }}</h2>
           <p>{{ t("Use your own restricted PageSpeed/CrUX key for this organization's audited sites. A missing key may use available platform funding; revoking an organization key stops fallback until you replace it.") }}</p>
-          @if (performanceState() === 'loading') { <p role="status">{{ t("Loading performance key status.") }}</p> }
+          @if (performanceState() === 'loading') { <p role="status" class="is-loading">{{ t("Loading performance key status.") }}</p> }
           @else if (performanceState() === 'denied') { <p>{{ t("Performance key settings are unavailable.") }}</p> }
           @else {
             <p role="status">{{ t("Organization key:") }} <span lang="en">{{ performanceState() }}</span></p>
@@ -349,7 +347,7 @@ function isProvider(value: unknown): value is Provider {
   if (!value || typeof value !== 'object') return false;
   const row = value as Record<string, unknown>;
   return Number.isSafeInteger(row['id']) && Number(row['id']) > 0 && typeof row['name'] === 'string'
-    && typeof row['kind'] === 'string' && ['openai', 'openai_compatible'].includes(row['kind']);
+    && typeof row['kind'] === 'string' && ['openai', 'openai_compatible', 'anthropic'].includes(row['kind']);
 }
 
 function isAccount(value: unknown): value is Account {

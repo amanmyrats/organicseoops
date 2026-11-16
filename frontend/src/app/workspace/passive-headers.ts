@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -381,7 +382,6 @@ const passiveTurkish: Record<string, string> = {
   "parsed public cookie fields without": "ayrıştırılmış herkese açık çerez alanında bulunmayan bayrak:",
   "recognized SameSite": "tanınan SameSite",
   "unclassified fields excluded.": "sınıflandırılmamış alan dışlandı.",
-  "Unreviewed Turkish passive-observation interface draft in local development. Original evidence values remain unchanged; human review reasons retain their original language. Bilingual approval and wider product coverage are pending.": "Yerel geliştirmede incelenmemiş Türkçe pasif gözlem arayüzü taslağı. Özgün kanıt değerleri değişmeden kalır; insan inceleme gerekçeleri özgün dillerini korur. İki dilli onay ve ürünün daha geniş dil kapsamı bekleniyor."
 };
 
 @Component({
@@ -389,8 +389,7 @@ const passiveTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="headers-title">
       <h1 id="headers-title">{{ chain ? t("Exact permitted redirect-chain observations") : httpRedirects ? t("Exact plaintext HTTP Location metadata") : redirects ? t("Exact first-response Location metadata") : resources ? t("Exact static resource-reference candidates") : tls ? t("Exact certificate-date and negotiated TLS observations") : t("Exact public response-header observations") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish passive-observation interface draft in local development. Original evidence values remain unchanged; human review reasons retain their original language. Bilingual approval and wider product coverage are pending.") }}</p> }
-      <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> · <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a></p>
+      <p class="page-context-links"><span class="page-context-ids">{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> ·</span> <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a></p>
       @if (chain) {
         <p>{{ t("Owner/admin only. Independently configure and verify EVERY selected HTTP or HTTPS origin, including targets never visited. Separately permit one exact initial URL and zero–five distinct exact target URLs. The allowlist is permission, not a predicted chain. Follow only fresh single Location references matching those exact URLs, at most five redirects and six header-only responses. Stop before unknown, unsupported, outside-allowlist, loop or budget targets. No bodies, probes, cookies, browser execution, active scanning or automatic schedule. HTTPS uses default hostname and chain validation; plaintext HTTP is unauthenticated. Failed TLS is never retried without validation.") }}</p>
       } @else if (httpRedirects) {
@@ -405,7 +404,7 @@ const passiveTurkish: Record<string, string> = {
       }
       <p>{{ t("One internal operation unit is reserved. An attempted or uncertain request consumes it; this is not a provider charge.") }}
         {{ chain ? t("Only explicitly selected URLs, original dated response status and minimized Location syntax are retained, never raw Location values, headers, bodies or their digests.") : redirects || httpRedirects ? t("Raw Location values, target URLs, headers, bodies and their digests are not retained.") : resources ? t("Raw HTML, resource URLs, headers and their digests are not retained.") : tls ? t("Raw certificates, identities, certificate links and their digests are not retained.") : t("Raw cookies, policies, server values and body are not retained.") }} {{ t("Minimized private evidence follows export/closure policy: 90-day retained access after lapse, active deletion within 30 days of closure/expiry, up to 35-day backup rotation after active deletion.") }}</p>
-      @if (busy()) { <p role="status">{{ t("Checking exact current source and private state.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking exact current source and private state.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       <button type="button" (click)="load()" [disabled]="busy() || !!pending() || !!priorityPending()">{{ t("Refresh current ownership and private history") }}</button>
@@ -422,7 +421,7 @@ const passiveTurkish: Record<string, string> = {
           <p>{{ t("Shown once, only in this page's memory. Place these exact contents at") }} <span lang="en">{{ item.origin }}</span><span lang="en">{{ challengePath }}</span> {{ t("with HTTP 200 and no redirect.") }}</p>
           <pre lang="en"><span lang="en">{{ item.content }}</span></pre>
         }
-        <ul>@for (row of verifications(); track row.id) {
+        <ul class="record-list">@for (row of verifications(); track row.id) {
           <li><span lang="en">{{ row.origin }}</span> · <span lang="en">{{ row.state }}</span> {{ t("· original verification") }} <span [attr.lang]="row.verified_at ? 'en' : uiLanguage()">{{ row.verified_at || t("not verified") }}</span> {{ t("· updated") }} <span lang="en">{{ row.updated_at }}</span>
             @if (row.state === 'pending' && selectableOrigins.includes(row.origin)) {
               <button type="button" (click)="verify(row)" [disabled]="busy() || !!pending()">{{ t("I deployed the file; request exact ownership check") }}</button>
@@ -471,7 +470,7 @@ const passiveTurkish: Record<string, string> = {
         <h2>{{ t("Private") }} <span lang="en">{{ family }}</span>{{ t("-job metadata") }}</h2>
         @if (!jobs().length) { <p>{{ t("No retained") }} <span lang="en">{{ family }}</span> {{ t("jobs. Missing is not a clean security result.") }}</p> }
         @if (hasMore()) { <p>{{ t("Only the latest 20 jobs are shown.") }}</p> }
-        <ul>@for (job of jobs(); track job.id) {
+        <ul class="record-list">@for (job of jobs(); track job.id) {
           <li>{{ t("Job") }} <span lang="en">{{ job.id }}</span> · <span lang="en">{{ job.status }}</span> {{ t("· created") }} <span lang="en">{{ job.created_at }}</span> {{ t("· updated") }} <span lang="en">{{ job.updated_at }}</span> · <span lang="en">{{ job.error_category }}</span>
             <button type="button" (click)="inspect(job.id)" [disabled]="busy() || !!pending()">{{ t("Inspect exact private job") }}</button>
             @if (family === 'headers' && job.status === 'succeeded' && !job.cancel_requested) {
@@ -546,7 +545,7 @@ const passiveTurkish: Record<string, string> = {
             <p>{{ t("Originally selected URLs:") }} <span lang="en">{{ $any(report['availability'])['selected_urls'] }}</span> {{ t("· actually captured responses:") }} <span lang="en">{{ $any(report['availability'])['observed_hops'] }}</span>
               {{ t("· last target syntax:") }} <span lang="en">{{ $any(report['availability'])['last_target_metadata'] }}</span> {{ t("· original stop:") }} <span lang="en">{{ $any(report['collection'])['evidence']['state'] }}</span>.</p>
             <p>{{ t("Original first capture") }} <span lang="en">{{ $any(report['collection'])['observed_at'] }}</span> {{ t("· last capture") }} <span lang="en">{{ $any(report['collection'])['last_observed_at'] }}</span>{{ t(". Hop indices are zero-based; dates and status remain in the original collection below. Selected UNVISITED targets are permissions, not observations.") }}</p>
-            <ul>@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
+            <ul class="record-list">@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
             @if (!candidateRows().length) { <p>{{ t("No eligible transition or loop/budget-stop candidates in these original captured responses. This is not a clean, secure or whole-site result.") }}</p> }
             @if ($any(report['availability'])['last_target_metadata'] === 'unavailable') { <p>{{ t("Last target syntax is unknown; scheme and same-origin remain null, not zero or a secure verdict.") }}</p> }
             <p>{{ t("A stopped loop is not a repeated response; a budget stop is incomplete coverage, not a broken destination. Unknown, unsupported and outside-allowlist targets were not followed. Minimized syntax cannot reconstruct raw Location target paths. No current availability, browser behavior, authenticated HTTP identity, severity, approval or target authority is established. Inspection makes no site request, new unit reservation, Finding save, human prioritization or general report/share grant. No raw target link is available.") }}</p>
@@ -559,7 +558,7 @@ const passiveTurkish: Record<string, string> = {
             @if ($any(report['availability'])['target_metadata'] === 'unavailable') {
               <p>{{ t("Original target metadata unknown. Target scheme and same-origin remain null; absent, empty, multiple or unclassified fields are not zero candidates or a secure verdict.") }}</p>
             } @else {
-              <ul>@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
+              <ul class="record-list">@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
               @if (!candidateRows().length) { <p>{{ t("Original classified HTTPS reference has no eligible HTTP-scheme candidate. This is not a secure or whole-site result.") }}</p> }
             }
             <p>{{ t("A common redirect status is a literal original status flag, not proof of followed redirection, downgrade, HTTPS upgrade, browser behavior, severity or target authority. Same-origin is only a syntactic scheme, host and effective-port comparison. No raw target link is available. Inspection makes no site request, new unit reservation, Finding save or human prioritization.") }}</p>
@@ -570,7 +569,7 @@ const passiveTurkish: Record<string, string> = {
             <h2>{{ t("Original certificate-date and negotiated-version review candidates · job") }} <span lang="en">{{ report['job_id'] }}</span></h2>
             <p>{{ t("Original observation") }} <span lang="en">{{ $any(report['collection'])['observed_at'] }}</span> {{ t("· exact origin") }} <span lang="en">{{ $any(report['collection'])['origin'] }}</span>{{ t(". Dated literal facts only, not supported server configuration, revocation, browser behavior, severity, approval or exploitability.") }}</p>
             <p>{{ t("Certificate dates:") }} <span lang="en">{{ $any(report['availability'])['certificate_dates'] }}</span> {{ t("· actual negotiated version:") }} <span lang="en">{{ $any(report['availability'])['negotiated_version'] }}</span>{{ t(". Each unavailable value remains independently unknown, not zero candidates or a secure verdict.") }}</p>
-            <ul>@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
+            <ul class="record-list">@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
             @if (!candidateRows().length) { <p>{{ t("No eligible review candidates among the available original date/version observations. Unavailable evidence is still unknown; this is not a clean or whole-site result.") }}</p> }
             <p>{{ t("Reported interval bounds are inclusive; remaining_microseconds is the exact signed decimal string, without rounding or a warning threshold. Cipher metadata is not the actual negotiated version. Inspection makes no site request, handshake, unit reservation, fact save or human prioritization.") }}</p>
             <details><summary>{{ t("Original minimized binding, dates, negotiated parameters, availability and coverage") }}</summary><pre lang="en"><span lang="en">{{ json(report) }}</span></pre></details>
@@ -582,7 +581,7 @@ const passiveTurkish: Record<string, string> = {
             @if (report['state'] === 'original_lexical_evaluation_unavailable') {
               <p>{{ t("Original lexical evaluation unavailable ·") }} <span lang="en">{{ report['reason'] }}</span>{{ t(". All counts remain null; unavailable is not zero candidates or a clean result.") }}</p>
             } @else {
-              <ul>@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
+              <ul class="record-list">@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
               @if (!candidateRows().length) { <p>{{ t("No eligible literal HTTP review candidate in this original selected-attribute observation. Unclassified is not secure or insecure; this is not a clean or whole-page result.") }}</p> }
             }
             <p>{{ t("Only script/src, iframe/src, img/src and stylesheet/preload/modulepreload link/href are selected. Navigation, CSS, srcset, JavaScript, dynamic/media, inert/raw-text and foreign descendants are excluded. Inspection makes no site request, new unit reservation, fact save or human prioritization.") }}</p>
@@ -592,7 +591,7 @@ const passiveTurkish: Record<string, string> = {
           } @else if (family === 'headers' && report['method_version'] === 'passive-header-candidates-v1') {
           <h2>{{ t("Original response-header review candidates · job") }} <span lang="en">{{ report['job_id'] }}</span></h2>
           <p>{{ t("These dated facts are review candidates, not severity, approval, policy effectiveness, browser behavior or exploitability. Report-only CSP does not provide enforcement. Multiple fields do not prove invalidity or nonempty policy. Unsupported cookie fields remain unclassified and do not contribute missing-flag counts.") }}</p>
-          <ul>@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
+          <ul class="record-list">@for (item of candidateRows(); track item.detector) { <li><span [attr.lang]="uiLanguage()">{{ candidateText(item) }}</span></li> }</ul>
           @if (!candidateRows().length) { <p>{{ t("No eligible review candidates in this original bounded response. This is not a clean, secure or whole-site result.") }}</p> }
           <details><summary>{{ t("Original minimized source, date, status and candidate facts") }}</summary><pre lang="en"><span lang="en">{{ json(report) }}</span></pre></details>
           <button type="button" (click)="saveFindings()" [disabled]="busy() || !!pending() || !!findingPending() || !candidateRows().length">{{ t("Explicitly save these original header facts") }}</button>
@@ -608,7 +607,7 @@ const passiveTurkish: Record<string, string> = {
             <p>{{ t("A complete original fact set is currently retained. This does not identify who saved it or assign risk severity.") }}</p>
           }
           <details><summary>{{ t("Original compact finding identities, dates and facts") }}</summary><pre lang="en"><span lang="en">{{ json(info.findingSet) }}</span></pre></details>
-          <ul>@for (finding of findingRows(); track finding['id']) {
+          <ul class="record-list">@for (finding of findingRows(); track finding['id']) {
             <li>{{ t("Finding") }} <span lang="en">{{ finding['id'] }}</span> · <span lang="en">{{ finding['detector'] }}</span> {{ t("· detected") }} <span lang="en">{{ finding['detected_at'] }}</span>
               <button type="button" (click)="inspectPriority($any(finding['id']))" [disabled]="busy() || !!pending() || !!findingPending() || !!priorityPending()">{{ t("Inspect this fact's current human judgment") }}</button>
             </li>
@@ -656,7 +655,7 @@ export class PassiveHeaders implements OnInit {
   readonly documentTitle = signal('Private exact response-header observations');
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? passiveTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(passiveTurkish, text) : text; }
   readonly ready = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
   readonly origins = signal<string[]>([]); readonly origin = signal(''); readonly url = signal(''); readonly permission = signal(false);
   readonly targetUrls = signal<string[]>([]);

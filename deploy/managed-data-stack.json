@@ -1,0 +1,132 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "P15-02 managed PostgreSQL (RDS) and Redis-compatible broker/cache (ElastiCache Valkey) in private subnets; prepare only, sizes are drafts pending measured need and explicit migration authorization",
+  "Parameters": {
+    "VpcId": { "Type": "AWS::EC2::VPC::Id" },
+    "PrivateSubnetA": { "Type": "AWS::EC2::Subnet::Id" },
+    "PrivateSubnetB": { "Type": "AWS::EC2::Subnet::Id" },
+    "AppHostSecurityGroupId": { "Type": "AWS::EC2::SecurityGroup::Id", "Description": "Security group of the application host (API, Beat, workers)" },
+    "WorkerHostSecurityGroupId": { "Type": "String", "Default": "", "AllowedPattern": "^(sg-[0-9a-f]{8,17})?$", "Description": "Optional worker-only host group" },
+    "FeedbackHostSecurityGroupId": { "Type": "String", "Default": "", "AllowedPattern": "^(sg-[0-9a-f]{8,17})?$", "Description": "Optional SES feedback worker host group" },
+    "DbEngineVersion": { "Type": "String", "Default": "18", "AllowedPattern": "^18(\\.[0-9]+)?$", "Description": "Draft pending confirmation: must match the pinned PostgreSQL 18 release line" },
+    "DbParameterFamily": { "Type": "String", "Default": "postgres18" },
+    "DbInstanceClass": { "Type": "String", "Default": "db.t4g.medium", "AllowedPattern": "^db\\.[a-z0-9]+\\.[a-z0-9]+$", "Description": "Draft pending measured load" },
+    "DbAllocatedStorageGiB": { "Type": "Number", "Default": 50, "MinValue": 20, "MaxValue": 2000 },
+    "DbMultiAz": { "Type": "String", "Default": "false", "AllowedValues": ["true", "false"], "Description": "Draft pending availability decision" },
+    "DbBackupRetentionDays": { "Type": "Number", "Default": 14, "MinValue": 7, "MaxValue": 35 },
+    "CacheEngineVersion": { "Type": "String", "Default": "8.0", "AllowedPattern": "^[0-9]+\\.[0-9]+$", "Description": "Draft pending confirmation: Valkey replaces the self-hosted Redis 8 line" },
+    "CacheParameterFamily": { "Type": "String", "Default": "valkey8" },
+    "CacheNodeType": { "Type": "String", "Default": "cache.t4g.small", "AllowedPattern": "^cache\\.[a-z0-9]+\\.[a-z0-9]+$", "Description": "Draft pending measured queue load" },
+    "CacheNodeCount": { "Type": "Number", "Default": 1, "MinValue": 1, "MaxValue": 3, "Description": "Two or more enables automatic failover" },
+    "CacheAuthSecretArn": { "Type": "String", "AllowedPattern": "^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$", "Description": "Pre-created secret whose SecretString is the 16-128 character AUTH token" }
+  },
+  "Conditions": {
+    "HasWorkerHost": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "WorkerHostSecurityGroupId" }, ""] }] },
+    "HasFeedbackHost": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "FeedbackHostSecurityGroupId" }, ""] }] },
+    "CacheFailover": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "CacheNodeCount" }, 1] }] }
+  },
+  "Resources": {
+    "DbSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Managed PostgreSQL reachable only from OrganicSEOOps backend hosts",
+        "VpcId": { "Ref": "VpcId" },
+        "SecurityGroupIngress": [{ "IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "SourceSecurityGroupId": { "Ref": "AppHostSecurityGroupId" } }]
+      }
+    },
+    "DbFromWorkerHost": {
+      "Type": "AWS::EC2::SecurityGroupIngress", "Condition": "HasWorkerHost",
+      "Properties": { "GroupId": { "Ref": "DbSecurityGroup" }, "IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "SourceSecurityGroupId": { "Ref": "WorkerHostSecurityGroupId" } }
+    },
+    "DbFromFeedbackHost": {
+      "Type": "AWS::EC2::SecurityGroupIngress", "Condition": "HasFeedbackHost",
+      "Properties": { "GroupId": { "Ref": "DbSecurityGroup" }, "IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "SourceSecurityGroupId": { "Ref": "FeedbackHostSecurityGroupId" } }
+    },
+    "CacheSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Managed broker/cache reachable only from OrganicSEOOps backend hosts",
+        "VpcId": { "Ref": "VpcId" },
+        "SecurityGroupIngress": [{ "IpProtocol": "tcp", "FromPort": 6379, "ToPort": 6379, "SourceSecurityGroupId": { "Ref": "AppHostSecurityGroupId" } }]
+      }
+    },
+    "CacheFromWorkerHost": {
+      "Type": "AWS::EC2::SecurityGroupIngress", "Condition": "HasWorkerHost",
+      "Properties": { "GroupId": { "Ref": "CacheSecurityGroup" }, "IpProtocol": "tcp", "FromPort": 6379, "ToPort": 6379, "SourceSecurityGroupId": { "Ref": "WorkerHostSecurityGroupId" } }
+    },
+    "CacheFromFeedbackHost": {
+      "Type": "AWS::EC2::SecurityGroupIngress", "Condition": "HasFeedbackHost",
+      "Properties": { "GroupId": { "Ref": "CacheSecurityGroup" }, "IpProtocol": "tcp", "FromPort": 6379, "ToPort": 6379, "SourceSecurityGroupId": { "Ref": "FeedbackHostSecurityGroupId" } }
+    },
+    "DbSubnetGroup": {
+      "Type": "AWS::RDS::DBSubnetGroup",
+      "Properties": { "DBSubnetGroupDescription": "Private subnets for OrganicSEOOps PostgreSQL", "SubnetIds": [{ "Ref": "PrivateSubnetA" }, { "Ref": "PrivateSubnetB" }] }
+    },
+    "DbParameterGroup": {
+      "Type": "AWS::RDS::DBParameterGroup",
+      "Properties": { "Description": "TLS-only connections", "Family": { "Ref": "DbParameterFamily" }, "Parameters": { "rds.force_ssl": "1" } }
+    },
+    "Database": {
+      "Type": "AWS::RDS::DBInstance",
+      "DeletionPolicy": "Snapshot",
+      "UpdateReplacePolicy": "Snapshot",
+      "Properties": {
+        "Engine": "postgres",
+        "EngineVersion": { "Ref": "DbEngineVersion" },
+        "DBInstanceClass": { "Ref": "DbInstanceClass" },
+        "AllocatedStorage": { "Ref": "DbAllocatedStorageGiB" },
+        "StorageType": "gp3",
+        "StorageEncrypted": true,
+        "MultiAZ": { "Ref": "DbMultiAz" },
+        "DBName": "organicseoops",
+        "MasterUsername": "organicseoops",
+        "ManageMasterUserPassword": true,
+        "DBSubnetGroupName": { "Ref": "DbSubnetGroup" },
+        "DBParameterGroupName": { "Ref": "DbParameterGroup" },
+        "VPCSecurityGroups": [{ "Ref": "DbSecurityGroup" }],
+        "PubliclyAccessible": false,
+        "BackupRetentionPeriod": { "Ref": "DbBackupRetentionDays" },
+        "CopyTagsToSnapshot": true,
+        "DeletionProtection": true,
+        "AutoMinorVersionUpgrade": true,
+        "EnableCloudwatchLogsExports": ["postgresql"]
+      }
+    },
+    "CacheSubnetGroup": {
+      "Type": "AWS::ElastiCache::SubnetGroup",
+      "Properties": { "Description": "Private subnets for the OrganicSEOOps broker/cache", "SubnetIds": [{ "Ref": "PrivateSubnetA" }, { "Ref": "PrivateSubnetB" }] }
+    },
+    "CacheParameterGroup": {
+      "Type": "AWS::ElastiCache::ParameterGroup",
+      "Properties": { "CacheParameterGroupFamily": { "Ref": "CacheParameterFamily" }, "Description": "Durable Celery broker: never evict queued jobs",
+        "Properties": { "maxmemory-policy": "noeviction" } }
+    },
+    "Cache": {
+      "Type": "AWS::ElastiCache::ReplicationGroup",
+      "DeletionPolicy": "Snapshot",
+      "UpdateReplacePolicy": "Snapshot",
+      "Properties": {
+        "ReplicationGroupDescription": "OrganicSEOOps Celery broker and Django cache",
+        "Engine": "valkey",
+        "EngineVersion": { "Ref": "CacheEngineVersion" },
+        "CacheNodeType": { "Ref": "CacheNodeType" },
+        "NumCacheClusters": { "Ref": "CacheNodeCount" },
+        "AutomaticFailoverEnabled": { "Fn::If": ["CacheFailover", true, false] },
+        "MultiAZEnabled": { "Fn::If": ["CacheFailover", true, false] },
+        "CacheSubnetGroupName": { "Ref": "CacheSubnetGroup" },
+        "CacheParameterGroupName": { "Ref": "CacheParameterGroup" },
+        "SecurityGroupIds": [{ "Ref": "CacheSecurityGroup" }],
+        "TransitEncryptionEnabled": true,
+        "AtRestEncryptionEnabled": true,
+        "AuthToken": { "Fn::Sub": "{{resolve:secretsmanager:${CacheAuthSecretArn}:SecretString}}" },
+        "SnapshotRetentionLimit": 7,
+        "AutoMinorVersionUpgrade": true
+      }
+    }
+  },
+  "Outputs": {
+    "DatabaseEndpoint": { "Value": { "Fn::GetAtt": ["Database", "Endpoint.Address"] }, "Description": "MANAGED_POSTGRES_HOST" },
+    "DatabaseMasterSecretArn": { "Value": { "Fn::GetAtt": ["Database", "MasterUserSecret.SecretArn"] }, "Description": "Read only by the operator to set POSTGRES_PASSWORD" },
+    "CachePrimaryEndpoint": { "Value": { "Fn::GetAtt": ["Cache", "PrimaryEndPoint.Address"] }, "Description": "Host for PRIVATE_APP_BROKER_URL / PRIVATE_APP_CACHE_URL (rediss://default:TOKEN@HOST:6379/N)" }
+  }
+}

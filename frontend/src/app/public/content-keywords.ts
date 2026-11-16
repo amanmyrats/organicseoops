@@ -24,7 +24,7 @@ const contentTurkish: Record<string, string> = {
   selector: 'app-content-keywords',
   imports: [RouterLink],
   template: `
-    <article class="content-draft" [attr.lang]="language">
+    <article class="content-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/content-and-keywords" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/content-and-keywords" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -40,11 +40,6 @@ const contentTurkish: Record<string, string> = {
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/airport-transfer-seo' : '/preview/airport-transfer-seo'">{{ t("Read the airport-transfer use case") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .content-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class ContentKeywords implements OnDestroy {

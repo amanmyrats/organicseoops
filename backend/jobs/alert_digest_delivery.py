@@ -74,7 +74,7 @@ def _message(delivery, project, recipient):
     count = len(delivery.source_metadata["claimed_episodes"])
     link = f"{settings.FRONTEND_ORIGIN}/app/reports/{project.organization_id}/{project.pk}"
     if product_email_language(recipient) == "tr":
-        return ("[OrganicSEOOps] İsteğe bağlı günlük işlem özeti (Türkçe taslak)",
+        return ("[OrganicSEOOps] İsteğe bağlı günlük işlem özeti",
                 f"Bu özet, tamamlanan {delivery.day_start:%Y-%m-%d} UTC gününden {count} işlem kaynak kaydı seçer. "
                 "Bunlar seçtiğiniz kaynak aileleri ve sınırlı kapsam içindeki saklanan kök tarama başarısızlık durum "
                 "güncellemeleri veya Search Console yeniden bağlantı gereksinimi denetim kayıtlarıdır. Diğer kayıtlar bu "

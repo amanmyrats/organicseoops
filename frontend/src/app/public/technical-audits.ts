@@ -24,7 +24,7 @@ const auditsTurkish: Record<string, string> = {
   selector: 'app-technical-audits',
   imports: [RouterLink],
   template: `
-    <article class="audits-draft" [attr.lang]="language">
+    <article class="audits-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/technical-seo-audits" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/technical-seo-audits" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -40,11 +40,6 @@ const auditsTurkish: Record<string, string> = {
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/data-sources' : '/preview/data-sources'">{{ t("Inspect source scope and readiness") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .audits-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class TechnicalAudits implements OnDestroy {

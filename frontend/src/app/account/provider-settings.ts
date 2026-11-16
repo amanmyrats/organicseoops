@@ -8,8 +8,9 @@ import { StaffNoticeInspector } from './staff-notice-inspector';
 import { StaffMailInspector } from './staff-mail-inspector';
 import { StaffFeedbackInspector } from './staff-feedback-inspector';
 import { StaffReceiptInspector } from './staff-receipt-inspector';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 
-type Provider = { id: number; key: string; name: string; kind: 'openai' | 'openai_compatible'; enabled: boolean };
+type Provider = { id: number; key: string; name: string; kind: 'openai' | 'openai_compatible' | 'anthropic'; enabled: boolean };
 type Account = { id: number; provider_id: number; label: string; state: 'active' | 'revoked'; stored: boolean };
 type Model = { id: number; provider_id: number; identifier: string; name: string; capabilities: string[];
   enabled: boolean; max_output_tokens: number | null; capability_source: string;
@@ -37,7 +38,7 @@ const providerSettingsTurkish: Record<string, string> = {
   "Provider key": "Sağlayıcı kodu",
   "Display name": "Görünen ad",
   "API type": "API türü",
-  "Compatible API base URL (HTTPS; leave blank for OpenAI)": "Uyumlu API temel URL adresi (HTTPS; OpenAI için boş bırakın)",
+  "Compatible API base URL (HTTPS; leave blank for OpenAI and Anthropic)": "Uyumlu API temel URL adresi (HTTPS; OpenAI ve Anthropic için boş bırakın)",
   "Add a platform credential": "Platform kimlik bilgisi ekleyin",
   "Provider": "Sağlayıcı",
   "Account label": "Hesap etiketi",
@@ -194,7 +195,6 @@ const providerSettingsTurkish: Record<string, string> = {
   "unspecified": "belirtilmemiş",
   "Unavailable model": "Model kullanılamıyor",
   "Unknown provider": "Bilinmeyen sağlayıcı",
-  "Unreviewed Turkish platform-settings interface draft in local development. Provider values and identifiers retain their source form; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe platform ayarları arayüzü taslağı. Sağlayıcı değerleri ve kimlikler kaynak biçimlerini korur; iki dilli onay bekleniyor.",
   "Notice reissue was not confirmed. Check staff MFA, recipient and trial state.": "Bildirim yeniden gönderimi doğrulanamadı. Personel MFA doğrulamasını, alıcıyı ve deneme durumunu kontrol edin.",
   "Email suppression could not be cleared. Check staff MFA and current status.": "E-posta engellemesi kaldırılamadı. Personel MFA doğrulamasını ve güncel durumu kontrol edin.",
   "Seller settings were not saved. Check MFA, catalog IDs, encryption and linked subscriptions.": "Satıcı ayarları kaydedilmedi. MFA doğrulamasını, katalog kimliklerini, şifrelemeyi ve bağlı abonelikleri kontrol edin.",
@@ -232,17 +232,16 @@ const providerSettingsTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="provider-title">
       <p class="eyebrow">{{ t("Platform settings") }}</p>
       <h1 id="provider-title">{{ t("AI provider credentials") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish platform-settings interface draft in local development. Provider values and identifiers retain their source form; bilingual approval is pending.") }}</p> }
-      <p><a routerLink="/account/security">{{ t("Return to security settings") }}</a></p>
+      <p class="back-link"><a routerLink="/account/security">{{ t("Return to security settings") }}</a></p>
       <p>{{ t("Only authorized platform staff can manage these credentials. Saved keys cannot be viewed again. Customer project selection and organization-owned keys are separate settings.") }}</p>
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (error()) { <p role="alert" class="form-status error">{{ t(error()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading platform providers.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading platform providers.") }}</p> }
       @if (!loading() && denied()) { <p>{{ t("Platform provider access is unavailable for this account or session.") }}</p> }
       @if (!loading() && !denied()) {
         <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh provider list") }}</button>
         @if (hasMore()) { <p>{{ t("Only the first 100 providers or accounts are shown.") }}</p> }
-        <ul>
+        <ul class="record-list">
           @for (provider of providers(); track provider.id) {
             <li><span lang="">{{ provider.name }}</span> (<span lang="en">{{ provider.kind }}</span>) — {{ t(provider.enabled ? 'enabled' : 'disabled') }}</li>
           }
@@ -258,8 +257,9 @@ const providerSettingsTurkish: Record<string, string> = {
             <select id="provider-kind" name="kind" required>
               <option value="openai">OpenAI</option>
               <option value="openai_compatible">OpenAI-compatible</option>
+              <option value="anthropic">Anthropic (Claude)</option>
             </select>
-            <label for="provider-url">{{ t("Compatible API base URL (HTTPS; leave blank for OpenAI)") }}</label>
+            <label for="provider-url">{{ t("Compatible API base URL (HTTPS; leave blank for OpenAI and Anthropic)") }}</label>
             <input id="provider-url" name="base_url" type="url" maxlength="1024" />
             <button type="submit" [disabled]="busy()">{{ t("Add provider") }}</button>
           </form>
@@ -315,7 +315,7 @@ const providerSettingsTurkish: Record<string, string> = {
       <section aria-labelledby="google-app-title">
         <h2 id="google-app-title">{{ t("Search Console OAuth application") }}</h2>
         <p>{{ t("Configure the platform's Google web application client here. Customers authorize their own projects through Google sign-in; they never paste refresh tokens into this page.") }}</p>
-        @if (googleState() === 'loading') { <p role="status">{{ t("Loading Google application status.") }}</p> }
+        @if (googleState() === 'loading') { <p role="status" class="is-loading">{{ t("Loading Google application status.") }}</p> }
         @else if (googleState() === 'denied') { <p>{{ t("Google application settings are unavailable for this staff session.") }}</p> }
         @else {
           <p role="status">{{ t("Application:") }} <span lang="en">{{ googleState() }}</span>
@@ -345,7 +345,7 @@ const providerSettingsTurkish: Record<string, string> = {
       <section aria-labelledby="analytics-app-title">
         <h2 id="analytics-app-title">{{ t("Google Analytics OAuth application") }}</h2>
         <p>{{ t("Configure a separate Analytics read-only web application. Search Console consent cannot authorize Analytics; customer properties and source grants are selected per project after separate browser consent.") }}</p>
-        @if (analyticsState() === 'loading') { <p role="status">{{ t("Loading Analytics application status.") }}</p> }
+        @if (analyticsState() === 'loading') { <p role="status" class="is-loading">{{ t("Loading Analytics application status.") }}</p> }
         @else if (analyticsState() === 'denied') { <p>{{ t("Analytics application settings are unavailable for this staff session.") }}</p> }
         @else {
           <p role="status">{{ t("Analytics application:") }} <span lang="en">{{ analyticsState() }}</span>
@@ -375,7 +375,7 @@ const providerSettingsTurkish: Record<string, string> = {
       <section aria-labelledby="business-app-title">
         <h2 id="business-app-title">{{ t("Google Business Profile OAuth application") }}</h2>
         <p>{{ t("Dedicated business.manage consent; Search Console and Analytics grants cannot authorize business profiles. App approval, quota, eligible business access and terms remain unverified release checks. The reader is still under implementation.") }}</p>
-        @if (businessState() === 'loading') { <p role="status">{{ t("Loading Business Profile application status.") }}</p> }
+        @if (businessState() === 'loading') { <p role="status" class="is-loading">{{ t("Loading Business Profile application status.") }}</p> }
         @else if (businessState() === 'denied') { <p>{{ t("Business Profile settings are unavailable for this staff session.") }}</p> }
         @else {
           <p role="status">{{ t("Business Profile application:") }} <span lang="en">{{ businessState() }}</span></p>
@@ -406,7 +406,7 @@ const providerSettingsTurkish: Record<string, string> = {
         @for (environment of paddleEnvironments; track environment) {
           <div>
             <h3>{{ t(environment === 'sandbox' ? 'Sandbox' : 'Live') }}</h3>
-            @if (paddleStates()[environment] === 'loading') { <p role="status">{{ t("Loading seller status.") }}</p> }
+            @if (paddleStates()[environment] === 'loading') { <p role="status" class="is-loading">{{ t("Loading seller status.") }}</p> }
             @else if (paddleStates()[environment] === 'denied') { <p>{{ t("Seller settings are unavailable for this session.") }}</p> }
             @else {
               <p role="status"><span lang="en">{{ paddleStates()[environment] }}</span> {{ t("· catalog not provider-verified") }}</p>
@@ -496,7 +496,7 @@ const providerSettingsTurkish: Record<string, string> = {
       <section aria-labelledby="performance-key-title">
         <h2 id="performance-key-title">{{ t("PageSpeed and CrUX API key") }}</h2>
         <p>{{ t("The audit worker uses this platform key for bounded performance reports. It is never shown after saving.") }}</p>
-        @if (performanceState() === 'loading') { <p role="status">{{ t("Loading performance key status.") }}</p> }
+        @if (performanceState() === 'loading') { <p role="status" class="is-loading">{{ t("Loading performance key status.") }}</p> }
         @else if (performanceState() === 'denied') { <p>{{ t("Performance key settings are unavailable for this staff session.") }}</p> }
         @else {
           <p role="status">{{ t("Performance key:") }} <span lang="en">{{ performanceState() }}</span></p>
@@ -520,12 +520,12 @@ const providerSettingsTurkish: Record<string, string> = {
       <section aria-labelledby="models-title">
         <h2 id="models-title">{{ t("AI model catalog") }}</h2>
         <p>{{ t("Staff confirm the model's documented capabilities before enabling it. Saving the same provider and identifier updates its record.") }}</p>
-        @if (modelLoading()) { <p role="status">{{ t("Loading model catalog.") }}</p> }
+        @if (modelLoading()) { <p role="status" class="is-loading">{{ t("Loading model catalog.") }}</p> }
         @else if (modelDenied()) { <p>{{ t("Model configuration is unavailable for this staff session.") }}</p> }
         @else {
           <button type="button" (click)="loadModels()" [disabled]="busy()">{{ t("Refresh model catalog") }}</button>
           @if (modelHasMore()) { <p>{{ t("Only the first 100 models are shown.") }}</p> }
-          <ul>
+          <ul class="record-list">
             @for (model of models(); track model.id) {
               <li><span lang="">{{ model.name }}</span> (<span lang="en">{{ model.identifier }}</span>) — {{ t(model.enabled ? 'enabled' : 'disabled') }};
                 <span lang="en">{{ model.capabilities.join(', ') }}</span>{{ t("; max output") }} {{ model.max_output_tokens ?? t('unspecified') }};
@@ -543,7 +543,8 @@ const providerSettingsTurkish: Record<string, string> = {
                 @for (provider of providers(); track provider.id) { <option [value]="provider.id" lang="">{{ provider.name }}</option> }
               </select>
               <label for="model-identifier">{{ t("Provider model identifier") }}</label>
-              <input id="model-identifier" name="identifier" required maxlength="128" autocomplete="off" />
+              <input id="model-identifier" name="identifier" required maxlength="128" autocomplete="off" aria-describedby="model-identifier-help" />
+              <p class="field-help" id="model-identifier-help">{{ modelAdvice('catalog') }}</p>
               <label for="model-name">{{ t("Display name") }}</label>
               <input id="model-name" name="name" required maxlength="120" />
               <label for="model-capabilities">{{ t("Documented capabilities (select all that apply)") }}</label>
@@ -579,7 +580,7 @@ const providerSettingsTurkish: Record<string, string> = {
       <section aria-labelledby="default-route-title">
         <h2 id="default-route-title">{{ t("System AI text default") }}</h2>
         <p>{{ t("Applies only when a project has no override and a job has no explicit model choice. Fallbacks are considered before the first provider request, never after a failed or uncertain attempt. Free/unverified models are not automatic.") }}</p>
-        @if (routeState() === 'loading') { <p role="status">{{ t("Loading system routing.") }}</p> }
+        @if (routeState() === 'loading') { <p role="status" class="is-loading">{{ t("Loading system routing.") }}</p> }
         @else if (routeState() === 'denied') { <p>{{ t("System routing is unavailable for this staff session.") }}</p> }
         @else {
           @if (systemRoute(); as policy) {
@@ -636,6 +637,7 @@ export class ProviderSettings implements OnInit {
   textLanguage(text: string) {
     return Object.hasOwn(providerSettingsTurkish, text) || this.messageDraft()?.message === text ? this.uiLanguage() : 'en';
   }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
   t(text: string) {
     if (this.textLanguage(text) !== 'tr') return text;
     const draft = this.messageDraft();
@@ -1151,7 +1153,7 @@ function isProvider(value: unknown): value is Provider {
   if (!value || typeof value !== 'object') return false;
   const row = value as Record<string, unknown>;
   return Number.isSafeInteger(row['id']) && Number(row['id']) > 0 && typeof row['key'] === 'string'
-    && typeof row['name'] === 'string' && typeof row['kind'] === 'string' && ['openai', 'openai_compatible'].includes(row['kind'])
+    && typeof row['name'] === 'string' && typeof row['kind'] === 'string' && ['openai', 'openai_compatible', 'anthropic'].includes(row['kind'])
     && typeof row['enabled'] === 'boolean';
 }
 

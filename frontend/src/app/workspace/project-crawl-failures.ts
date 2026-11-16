@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -15,19 +16,19 @@ type History = { method_version: string; scope: string; project_id: number; asse
       <p>{{ t("Inspect this project's recorded failed crawl jobs only. Historical failures are not confirmed current incidents, SEO regressions or clean-site evidence. Successful, partial, cancelled and other job types are outside this view.") }}</p>
       <p>{{ t("Creation and status-update times are separate; an update is not a proven first-failure or completion time. Inspection does not send an alert, save alert consent, retry work or start paid analysis.") }}</p>
       <button type="button" [disabled]="busy()" (click)="inspect()">{{ t("Inspect / refresh retained crawl failures") }}</button>
-      @if (busy()) { <p role="status">{{ t("Checking retained failed crawl jobs.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking retained failed crawl jobs.") }}</p> }
       @if (error()) { <p role="alert">{{ t("Retained crawl failures are unavailable for this project. No send or retry was requested.") }}</p> }
       @if (history(); as result) {
         <p>{{ t("Server assessment") }} {{ result.assessed_at }} (UTC). {{ t("Supported stored methods:") }} <span lang="en">crawl-http-v1</span> {{ t("and") }} <span lang="en">crawl-http-v2</span>.</p>
         @if (!result.rows.length) { <p role="status">{{ t("No matching retained failures. This does not establish a clean site or absence of current issues.") }}</p> }
-        <ul>@for (row of result.rows; track row.job_id) {
+        <ul class="record-list">@for (row of result.rows; track row.job_id) {
           <li>{{ t("Job") }} {{ row.job_id }} · {{ categoryLabel(row.failure_category) }} · <span lang="en">{{ row.source_method }}</span>.
             {{ t("Created") }} {{ row.created_at }} (UTC); {{ t("status updated") }} {{ row.status_updated_at }} (UTC).</li>
         }</ul>
         @if (result.has_more) { <p>{{ t("Only the newest 20 matching retained failures are shown; older matching records exist.") }}</p> }
       }
     </section>`,
-  styles: `section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     li { margin-block: 0.6rem; overflow-wrap: anywhere; }`,
 })
 export class ProjectCrawlFailures implements OnChanges, OnDestroy {
@@ -35,7 +36,7 @@ export class ProjectCrawlFailures implements OnChanges, OnDestroy {
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? crawlFailuresTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(crawlFailuresTurkish, text) : text; }
   readonly history = signal<History | null>(null);
   readonly busy = signal(false);
   readonly error = signal(false);

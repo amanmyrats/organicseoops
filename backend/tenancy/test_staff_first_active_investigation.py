@@ -10,7 +10,7 @@ from django.contrib.auth.models import Permission
 from django.contrib.sessions.models import Session
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -21,7 +21,7 @@ from .test_trial_corrections import staff_trial_request
 
 
 @override_settings(**fixtures.SignedPaymentEvidenceTests._overridden_settings)
-class StaffFirstActiveInvestigationTests(TestCase):
+class StaffFirstActiveInvestigationTests(TransactionTestCase):  # reuses erasure flows that need artifact admission
     provider_response = fixtures.SignedPaymentEvidenceTests.provider_response
     subscription_receipt = fixtures.SignedPaymentEvidenceTests.subscription_receipt
     subscription_response = fixtures.SignedPaymentEvidenceTests.subscription_response

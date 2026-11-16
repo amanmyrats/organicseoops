@@ -28,6 +28,8 @@ CUSTOMER = {
     "jobs.ContentBriefSnapshot": "project__organization_id",
     "jobs.ContentItem": "project__organization_id", "jobs.ContentRevision": "project__organization_id",
     "jobs.ContentLifecycleReview": "project__organization_id",
+    "publishing.WordPressPublication": "organization_id", "publishing.SiteApiPublication": "organization_id",
+    "publishing.SocialSchedule": "organization_id", "publishing.SocialInsightSnapshot": "organization_id",
     "jobs.CrawlPageSnapshot": "project__organization_id", "jobs.RenderAttempt": "project__organization_id",
     "jobs.RenderedPageSnapshot": "project__organization_id",
     "jobs.TechnicalDiagnosticsSnapshot": "project__organization_id",
@@ -67,6 +69,7 @@ CUSTOMER = {
     "integrations.SearchAnalyticsPageSnapshot": "project__organization_id",
     "integrations.SearchAnalyticsQueryPageSnapshot": "project__organization_id",
     "integrations.GA4LandingPageSnapshot": "project__organization_id",
+    "integrations.GA4StreamOriginMapping": "organization_id",
     "integrations.GA4MeasurementReview": "project__organization_id",
     "integrations.SearchConsoleCoverageObservation": "project__organization_id",
     "integrations.QueryBrandReview": "observation__import_run__project__organization_id",
@@ -91,11 +94,20 @@ RESTRICTED = {
     "tenancy.OrganizationCustomerExportPart": "export__organization_id",
     "tenancy.AuditEvent": "organization_id", "jobs.UsageReservation": "organization_id",
     "jobs.AIUsageRecord": "organization_id",
+    # D463 staff entitlement record: revoked at closure, retained with the anonymized organization shell.
+    "publishing.SiteApiAssignment": "organization_id",
 }
 
 SECRETS = {
     "integrations.RepositoryConsent": "organization_id", "integrations.RepositoryGrant": "organization_id",
     "integrations.YandexOAuthIntent": "organization_id", "integrations.YandexOAuthGrant": "organization_id",
+    "integrations.BingWebmasterIntent": "organization_id", "integrations.BingWebmasterGrant": "organization_id",
+    "publishing.WordPressConnection": "organization_id",
+    "publishing.MetaIntent": "organization_id", "publishing.MetaConnection": "organization_id",
+    # Staff-internal support operations: deleted with the organization, never in customer exports.
+    "tenancy.SupportAssignment": "request__project__organization_id",
+    "tenancy.SupportInternalNote": "request__project__organization_id",
+    "tenancy.SupportNotification": "request__project__organization_id",
     "integrations.GoogleOAuthIntent": "organization_id", "integrations.GoogleOAuthGrant": "organization_id",
     "integrations.GA4OAuthIntent": "organization_id", "integrations.GA4OAuthGrant": "organization_id",
     "integrations.BusinessProfileOAuthIntent": "organization_id", "integrations.BusinessProfileOAuthGrant": "organization_id",
@@ -109,7 +121,14 @@ GLOBAL = {
     "integrations.RepositoryApplication",
     "integrations.SerpConfiguration",
     "integrations.YandexOAuthApplication",
+    "integrations.BingWebmasterApplication",
+    "publishing.MetaApplication",
+    "publishing.SiteApiConnector",
     "tenancy.PublicContactRequest",
+    "tenancy.LegalPolicyVersion",
+    "tenancy.ConsentPolicyVersion", "tenancy.ConsentRecord", "tenancy.AcquisitionAttribution",
+    "tenancy.SupportOperationSettings",
+    "tenancy.TranslationEntry",
     "tenancy.PublicAnalyticsConsentEpoch", "tenancy.PublicAnalyticsObservation",
     "accounts.User", "accounts.AccountEmailDelivery", "accounts.RetainedTrialIdentity", "tenancy.EmailFeedbackReceipt",
     "tenancy.EmailSuppression", "tenancy.PaddleSellerConfiguration", "tenancy.PaddleWebhookReceipt",
@@ -121,7 +140,7 @@ GLOBAL = {
 
 def require_complete_ownership_map():
     available = {model._meta.label for model in apps.get_models()
-                 if model._meta.app_label in {"accounts", "tenancy", "jobs", "integrations", "providers"}}
+                 if model._meta.app_label in {"accounts", "tenancy", "jobs", "integrations", "providers", "publishing"}}
     registered = set(CUSTOMER) | set(RESTRICTED) | set(SECRETS) | GLOBAL
     if available != registered or sum(len(group) for group in (CUSTOMER, RESTRICTED, SECRETS, GLOBAL)) != len(available):
         raise RuntimeError("Customer data inventory needs a reviewed ownership assignment.")

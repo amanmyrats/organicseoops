@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -13,7 +14,20 @@ type Outcome = { id: number; action_revision: number; source_current: boolean; r
   report: { page: string; implementation_date: string; coverage: string; reporting_lag_days: number;
     gap_days: number; before: { import_id: number; start: string; end: string };
     after: { import_id: number; start: string; end: string }; search_metrics: Record<string, Metric>;
-    conversion: { state: string }; interpretation: string } };
+    conversion: { before: Conversion; after: Conversion; interpretation: string }; interpretation: string } };
+// P06-05c: landing-page sessions/key events/revenue only from complete days of an owner-confirmed GA4 stream mapping.
+type Conversion = { state: string; days_expected?: number; days_available?: number; sessions?: number;
+  key_events?: string; total_revenue?: string };
+const CONVERSION_STATES = ['available', 'incomplete_mapped_ga4_days', 'unavailable_no_owner_confirmed_stream_mapping',
+  'unavailable_multiple_mapped_properties', 'unavailable_window_outside_bounds'];
+const decimalText = (value: unknown) => typeof value === 'string' && /^[0-9]{1,15}(\.[0-9]{1,6})?$/.test(value);
+function isConversion(value: unknown): value is Conversion {
+  if (!value || typeof value !== 'object') return false;
+  const side = value as Record<string, unknown>;
+  if (typeof side['state'] !== 'string' || !CONVERSION_STATES.includes(side['state'])) return false;
+  return side['state'] !== 'available' || (Number.isSafeInteger(side['sessions']) && (side['sessions'] as number) >= 0
+    && decimalText(side['key_events']) && decimalText(side['total_revenue']));
+}
 type CrawlChoice = { id: number; completed_at: string };
 type Technical = { id: number; action_revision: number; report: { interpretation: string;
   previous: { crawl_run_id: number; completed_at: string };
@@ -36,7 +50,9 @@ function isOutcome(value: unknown, actionId: string): value is Outcome {
     && Number.isSafeInteger(report['gap_days']) && !!report['before'] && !!report['after']
     && !!report['search_metrics'] && typeof report['search_metrics'] === 'object'
     && !!report['conversion'] && typeof report['conversion'] === 'object'
-    && (report['conversion'] as Record<string, unknown>)['state'] === 'unavailable_no_exact_origin_ga4_source';
+    && (report['conversion'] as Record<string, unknown>)['interpretation'] === 'mapped_ga4_landing_rows_not_causal_or_search_only_conversions'
+    && isConversion((report['conversion'] as Record<string, unknown>)['before'])
+    && isConversion((report['conversion'] as Record<string, unknown>)['after']);
 }
 
 function isTechnical(value: unknown, actionId: string): value is Technical {
@@ -60,11 +76,10 @@ function isTechnical(value: unknown, actionId: string): value is Technical {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="outcome-title">
       <h1 id="outcome-title">{{ t("Source-limited action comparison") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish outcome-comparison interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Return to manual action history") }}</a></p>
-      <p>{{ t("Only complete, same-property page-only Search Console CSV rows in equal windows bracketing the logged implementation can be compared. Export omissions are unknown, not zero; raw before/after changes do not prove this action caused improvement. GA4 conversion and revenue remain unavailable without an exact-origin source.") }}</p>
+      <p class="back-link"><a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Return to manual action history") }}</a></p>
+      <p>{{ t("Only complete, same-property page-only Search Console CSV rows in equal windows bracketing the logged implementation can be compared. Export omissions are unknown, not zero; raw before/after changes do not prove this action caused improvement. GA4 conversions and revenue appear only for complete days of an owner-confirmed GA4 stream mapping.") }}</p>
       <p>{{ t("CTR values and their absolute changes are fractions (0.016 means 1.6%); a zero baseline has no relative percentage. Search Console average position is not an observed universal rank.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading project action and source status.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading project action and source status.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         @if (!outcomes().length) { <p>{{ t("No comparable before/after source snapshot has been recorded for this action.") }}</p> }
@@ -91,7 +106,14 @@ function isTechnical(value: unknown, actionId: string): value is Technical {
                 }
               </tbody>
             </table>
-            <p>{{ t("Conversions and revenue: unavailable. Interpretation: observed change only; no causal uplift.") }}</p>
+            @if (outcome.report.conversion.before.state === 'available' && outcome.report.conversion.after.state === 'available') {
+              <p>{{ t("Mapped GA4 landing-page conversions (complete days only):") }}
+                {{ t("before") }} {{ outcome.report.conversion.before.sessions }} {{ t("sessions") }}, {{ outcome.report.conversion.before.key_events }} {{ t("key events") }}, {{ outcome.report.conversion.before.total_revenue }} {{ t("revenue") }};
+                {{ t("after") }} {{ outcome.report.conversion.after.sessions }} {{ t("sessions") }}, {{ outcome.report.conversion.after.key_events }} {{ t("key events") }}, {{ outcome.report.conversion.after.total_revenue }} {{ t("revenue") }}.
+                {{ t("Interpretation: observed change only; no causal uplift.") }}</p>
+            } @else {
+              <p>{{ t("Conversions and revenue: unavailable") }} (<span lang="en">{{ outcome.report.conversion.before.state }}</span> / <span lang="en">{{ outcome.report.conversion.after.state }}</span>). {{ t("Interpretation: observed change only; no causal uplift.") }}</p>
+            }
           </section>
         }
         @if (truncated()) { <p>{{ t("Only the first 20 outcome revisions are shown.") }}</p> }
@@ -132,7 +154,7 @@ function isTechnical(value: unknown, actionId: string): value is Technical {
                 <option value="">{{ t("Select a source") }}</option>
                 @for (source of sources(); track source.id) { <option lang="" [value]="source.id">{{ source.label }}</option> }
               </select>
-              @if (sourceLoading()) { <p role="status">{{ t("Loading recorded page-only exports.") }}</p> }
+              @if (sourceLoading()) { <p role="status" class="is-loading">{{ t("Loading recorded page-only exports.") }}</p> }
               @if (sourceError()) { <p role="alert">{{ t("Page exports unavailable; refresh current source permissions.") }}</p> }
               @if (imports().length) {
                 <form (submit)="record($event)">
@@ -156,15 +178,13 @@ function isTechnical(value: unknown, actionId: string): value is Technical {
   `,
   styles: `
     section { margin-block: 1.2rem; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 0.5rem; text-align: left; border-bottom: 1px solid #b9cfd5; }
     form { display: grid; gap: 0.6rem; max-width: 50rem; }
   `,
 })
 export class ActionOutcomes implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? outcomeTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(outcomeTurkish, text) : text; }
   readonly metricNames = ['clicks', 'impressions', 'ctr', 'average_position'];
   readonly loading = signal(true);
   readonly error = signal('');
@@ -363,11 +383,14 @@ export class ActionOutcomes implements OnInit {
 }
 
 const outcomeTurkish: Readonly<Record<string, string>> = {
+  "Mapped GA4 landing-page conversions (complete days only):": "Eşlenmiş GA4 açılış sayfası dönüşümleri (yalnızca tam günler):",
+  "before": "önce", "after": "sonra", "sessions": "oturum", "key events": "temel etkinlik", "revenue": "gelir",
+  "Interpretation: observed change only; no causal uplift.": "Yorum: yalnızca gözlenen değişim; nedensel artış değildir.",
+  "Conversions and revenue: unavailable": "Dönüşümler ve gelir: kullanılamıyor",
   "Source-limited action outcomes": "Kaynakla sınırlı eylem sonuçları",
   "Source-limited action comparison": "Kaynakla sınırlı eylem karşılaştırması",
-  "Unreviewed Turkish outcome-comparison interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe sonuç karşılaştırma arayüzü taslağı. Kayıtlı kaynak/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to manual action history": "Elle yapılan eylem geçmişine dön",
-  "Only complete, same-property page-only Search Console CSV rows in equal windows bracketing the logged implementation can be compared. Export omissions are unknown, not zero; raw before/after changes do not prove this action caused improvement. GA4 conversion and revenue remain unavailable without an exact-origin source.": "Yalnızca kaydedilmiş uygulamanın öncesini ve sonrasını kapsayan eşit dönemlerdeki tam, aynı mülke ait, yalnızca sayfa boyutlu Search Console CSV satırları karşılaştırılabilir. Dışa aktarım eksikleri bilinmez; sıfır değildir. Ham önce/sonra değişimleri bu eylemin iyileşmeye neden olduğunu kanıtlamaz. Tam köken kaynağı olmadan GA4 dönüşüm ve gelir verileri kullanılamaz.",
+  "Only complete, same-property page-only Search Console CSV rows in equal windows bracketing the logged implementation can be compared. Export omissions are unknown, not zero; raw before/after changes do not prove this action caused improvement. GA4 conversions and revenue appear only for complete days of an owner-confirmed GA4 stream mapping.": "Yalnızca kaydedilmiş uygulamanın öncesini ve sonrasını kapsayan eşit dönemlerdeki tam, aynı mülke ait, yalnızca sayfa boyutlu Search Console CSV satırları karşılaştırılabilir. Dışa aktarım eksikleri bilinmez; sıfır değildir. Ham önce/sonra değişimleri bu eylemin iyileşmeye neden olduğunu kanıtlamaz. GA4 dönüşüm ve gelir verileri yalnızca sahip tarafından onaylanmış GA4 akış eşlemesinin tam günleri için gösterilir.",
   "CTR values and their absolute changes are fractions (0.016 means 1.6%); a zero baseline has no relative percentage. Search Console average position is not an observed universal rank.": "CTR değerleri ve mutlak değişimleri kesirdir (0,016 %1,6 demektir); sıfır başlangıç değerinin göreli yüzdesi yoktur. Search Console ortalama konumu gözlenmiş evrensel sıralama değildir.",
   "Loading project action and source status.": "Proje eylemi ve kaynak durumu yükleniyor.",
   "No comparable before/after source snapshot has been recorded for this action.": "Bu eylem için karşılaştırılabilir önce/sonra kaynak anlık görüntüsü kaydedilmemiş.",
@@ -393,7 +416,6 @@ const outcomeTurkish: Readonly<Record<string, string>> = {
   "ctr": "CTR",
   "unknown": "bilinmiyor",
   "undefined from zero": "sıfırdan tanımsız",
-  "Conversions and revenue: unavailable. Interpretation: observed change only; no causal uplift.": "Dönüşümler ve gelir: kullanılamıyor. Yorum: yalnızca gözlenen değişim; nedensel iyileşme yok.",
   "Only the first 20 outcome revisions are shown.": "Yalnızca ilk 20 sonuç revizyonu gösterilir.",
   "Crawl-observed technical follow-up": "Taramada gözlenen teknik takip",
   "Compare two completed project crawls bracketing the logged change. A missing or failed page is unknown, not a fix. Title, HTTP/canonical and robots differences are observations, not approval or causal proof.": "Kaydedilmiş değişikliğin öncesini ve sonrasını kapsayan iki tamamlanmış proje taramasını karşılaştırın. Eksik veya başarısız sayfa bilinmez; düzeltme değildir. Başlık, HTTP/kanonik ve robots farkları gözlemdir; onay veya nedensellik kanıtı değildir.",

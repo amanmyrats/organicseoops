@@ -48,6 +48,12 @@ class OrganizationClosureTests(TestCase):
         for user in (self.owner, self.other):
             EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         self.org = create_organization(user=self.owner, name="Closure source")
+        # P02-06c: self-service closure also needs a published legal policy that enables it.
+        from .legal_policy import publish
+        from .legal_policy_models import LegalPolicyVersion
+        publish(policy_id=LegalPolicyVersion.objects.create(version=1, created_by=self.owner, legal_entity_name="Example Ltd",
+            legal_contact_email="legal@example.com", confirmation_reference="counsel-2026-10",
+            effective_at=timezone.now() - timedelta(minutes=1), organization_closure_enabled=True).pk, actor=self.owner)
         self.project = create_project(organization=self.org, user=self.owner,
                                       name="Closure project", canonical_origin="https://closure.example.invalid")
         self.other_org = create_organization(user=self.other, name="Independent source")
@@ -160,7 +166,7 @@ class OrganizationClosureTests(TestCase):
         self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(response.json()["state"], "closed")
         self.assertEqual(response.json()["remote_revocation_pending"], {
-            "search_console": 0, "analytics": 0, "business_profile": 0})
+            "repository": 0, "yandex": 0, "search_console": 0, "analytics": 0, "business_profile": 0})
 
     @override_settings(SELF_SERVICE_CLOSURE_ENABLED=True)
     def test_owner_close_api_requires_csrf_recent_password_and_explicit_irreversible_ack(self):

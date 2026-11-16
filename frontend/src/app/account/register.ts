@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, ViewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -7,7 +8,6 @@ import { AccountApi } from './account-api';
 const registrationTurkish: Record<string, string> = {
   "Start with an account": "Bir hesapla başlayın",
   "Create your account": "Hesabınızı oluşturun",
-  "Unreviewed Turkish registration interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English. Linked local terms and privacy drafts are also unreviewed.": "Yerel geliştirmede incelenmemiş Türkçe kayıt arayüzü taslağı. İki dilli onay bekleniyor; tercih okunamıyorsa İngilizceye dönülür. Bağlantılı yerel koşullar ve gizlilik taslakları da incelenmemiştir.",
   "We will send a verification link before you can sign in.": "Oturum açabilmeniz için önce bir doğrulama bağlantısı göndereceğiz.",
   "Email address": "E-posta adresi",
   "Password": "Parola",
@@ -34,7 +34,6 @@ const registrationTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="register-title">
       <p class="eyebrow">{{ t("Start with an account") }}</p>
       <h1 id="register-title">{{ t("Create your account") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish registration interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English. Linked local terms and privacy drafts are also unreviewed.") }}</p> }
       <p>{{ t("We will send a verification link before you can sign in.") }}</p>
 
       @if (error()) {
@@ -74,7 +73,7 @@ export class Register implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? registrationTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(registrationTurkish, text) : text; }
   @ViewChild('confirmationInput') private confirmationInput?: ElementRef<HTMLInputElement>;
   @ViewChild('errorSummary') private errorSummary?: ElementRef<HTMLElement>;
   readonly error = signal('');

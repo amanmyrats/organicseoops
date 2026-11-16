@@ -11,10 +11,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
     <section [attr.lang]="uiLanguage()" class="account-card security-card" aria-labelledby="security-title">
       <p class="eyebrow">{{ t("Personal settings") }}</p>
       <h1 id="security-title">{{ t("Security and sessions") }}</h1>
-      <p><a routerLink="/app">{{ t("Return to the workspace") }}</a></p>
-      @if (uiLanguage() === 'tr') {
-        <p role="status">{{ t("Unreviewed Turkish Security draft in local development. Remaining application areas remain English; bilingual approval is pending.") }}</p>
-      }
+      <p class="back-link"><a routerLink="/app">{{ t("Return to the workspace") }}</a></p>
       @if (message()) { <p class="form-status" role="status">{{ t(message()) }}</p> }
       @if (error()) { <p #errorSummary class="form-status error" role="alert" tabindex="-1">{{ t(error()) }}</p> }
 
@@ -53,13 +50,13 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
       <section aria-labelledby="language-title">
         <h2 id="language-title">{{ t("Product language preference") }}</h2>
         <p>{{ t("Your project SEO target languages are separate. Application translations and bilingual review remain unfinished.") }}</p>
-        @if (languageLoading()) { <p role="status">{{ t("Loading language preference.") }}</p> }
+        @if (languageLoading()) { <p role="status" class="is-loading">{{ t("Loading language preference.") }}</p> }
         @else if (languageFailed()) {
           <p role="alert">{{ t("Language preference is unavailable.") }}</p>
           <button type="button" (click)="loadLanguage()">{{ t("Retry loading language preference") }}</button>
         } @else {
           <p>{{ emailLanguage() === 'tr'
-            ? t('Critical account, trial and billing emails use unreviewed Turkish drafts in this local development preview.')
+            ? t('Critical account, trial and billing emails are sent in Turkish.')
             : t('Critical account, trial and billing emails currently remain in English.') }}</p>
           <form (submit)="saveLanguage($event)">
             <label for="product-language">{{ t("Preferred product language") }}</label>
@@ -107,7 +104,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
             <div class="recovery-codes form-status" role="status">
               <strong>{{ t("Store these recovery codes now") }}</strong>
               <p>{{ t("Each code works once. They will not be shown again.") }}</p>
-              <ul>
+              <ul class="record-list">
                 @for (code of recoveryCodes(); track code) { <li><code>{{ code }}</code></li> }
               </ul>
             </div>
@@ -118,7 +115,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
       <section aria-labelledby="sessions-title">
         <h2 id="sessions-title">{{ t("Active sessions") }}</h2>
         @if (loadingSessions()) {
-          <p role="status">{{ t("Loading sessions.") }}</p>
+          <p role="status" class="is-loading">{{ t("Loading sessions.") }}</p>
         } @else if (!sessions().length) {
           <p>{{ t("No active sessions are available. Sign in again if your session expired.") }}</p>
         } @else {
@@ -287,7 +284,7 @@ export class Security implements OnInit {
       this.language.set(selected);
       this.emailLanguage.set(result.body['current_email_language']);
       this.message.set(this.emailLanguage() === 'tr'
-        ? 'Language preference saved. Critical emails use unreviewed Turkish drafts in local development.'
+        ? 'Language preference saved. Critical emails are sent in Turkish.'
         : 'Language preference saved. Account emails still display in English.');
     } catch {
       this.showError('Your language preference could not be saved. Try again.');
@@ -547,7 +544,7 @@ const securityTurkish = {
   "Loading language preference.": "Dil tercihi yükleniyor.",
   "Language preference is unavailable.": "Dil tercihi kullanılamıyor.",
   "Retry loading language preference": "Dil tercihini yüklemeyi yeniden dene",
-  "Critical account, trial and billing emails use unreviewed Turkish drafts in this local development preview.": "Bu yerel geliştirme önizlemesinde önemli hesap, deneme ve faturalandırma e-postaları incelenmemiş Türkçe taslaklar kullanır.",
+  "Critical account, trial and billing emails are sent in Turkish.": "Önemli hesap, deneme ve faturalandırma e-postaları Türkçe gönderilir.",
   "Critical account, trial and billing emails currently remain in English.": "Önemli hesap, deneme ve faturalandırma e-postaları şu anda İngilizcedir.",
   "Preferred product language": "Tercih edilen ürün dili",
   "English": "İngilizce",
@@ -597,7 +594,7 @@ const securityTurkish = {
   "Personal closure outcome unavailable. Do not retry until you verify whether your session is still active.": "Kişisel hesap kapatma sonucu alınamıyor. Oturumunuzun hâlâ etkin olup olmadığını doğrulamadan tekrar denemeyin.",
   "Personal account download requested. Your browser saves the JSON file; a refused request displays an error. Organization customer content requires an owner-scoped export.": "Kişisel hesap indirmesi istendi. Tarayıcınız JSON dosyasını kaydeder; reddedilen istek hata gösterir. Kuruluşun müşteri içeriği için sahip yetkisiyle dışa aktarım gerekir.",
   "Personal account export is unavailable. Recheck your password and session, then retry.": "Kişisel hesap dışa aktarımı kullanılamıyor. Parolanızı ve oturumunuzu kontrol edip tekrar deneyin.",
-  "Language preference saved. Critical emails use unreviewed Turkish drafts in local development.": "Dil tercihi kaydedildi. Önemli e-postalar yerel geliştirmede incelenmemiş Türkçe taslaklar kullanır.",
+  "Language preference saved. Critical emails are sent in Turkish.": "Dil tercihi kaydedildi. Önemli e-postalar Türkçe gönderilir.",
   "Language preference saved. Account emails still display in English.": "Dil tercihi kaydedildi. Hesap e-postaları hâlâ İngilizcedir.",
   "Your language preference could not be saved. Try again.": "Dil tercihiniz kaydedilemedi. Tekrar deneyin.",
   "Two-factor authentication status is temporarily unavailable. Refresh and try again.": "İki faktörlü kimlik doğrulama durumu geçici olarak kullanılamıyor. Sayfayı yenileyip tekrar deneyin.",
@@ -619,6 +616,5 @@ const securityTurkish = {
   "Sessions may still be active. Refresh and try again.": "Oturumlar hâlâ etkin olabilir. Sayfayı yenileyip tekrar deneyin.",
   "Your session expired. Sign in again to manage account security.": "Oturumunuzun süresi doldu. Hesap güvenliğini yönetmek için tekrar giriş yapın.",
   "Sessions are temporarily unavailable. Refresh and try again.": "Oturumlar geçici olarak kullanılamıyor. Sayfayı yenileyip tekrar deneyin.",
-  "Unreviewed Turkish Security draft in local development. Remaining application areas remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe Güvenlik taslağı. Uygulamanın kalan bölümleri İngilizcedir; iki dilde onay bekleniyor."
 } as const;
 type SecurityText = keyof typeof securityTurkish;

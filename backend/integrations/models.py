@@ -44,6 +44,10 @@ PROVIDER_CONTRACTS = {
         "capabilities": frozenset({"api_sync"}),
         "dimensions": frozenset({"date"}),
     },
+    "bing_webmaster": {
+        "capabilities": frozenset({"api_sync", "query_metrics", "indexing_status", "sitemaps"}),
+        "dimensions": frozenset({"date", "query"}),
+    },
     "google_search_console": {
         "capabilities": frozenset({"csv_import", "api_sync", "query_metrics", "page_metrics", "indexing_status", "sitemaps"}),
         "dimensions": frozenset({"date", "query", "page", "country", "device", "search_type", "search_appearance"}),
@@ -118,7 +122,7 @@ def _normalize_google_search_console_property(value):
 
 
 def normalize_external_property(provider, value):
-    if provider == "yandex_webmaster":
+    if provider in {"yandex_webmaster", "bing_webmaster"}:
         return normalize_origin(value)
     if provider == "google_search_console":
         return _normalize_google_search_console_property(value)
@@ -226,6 +230,12 @@ class IntegrationConnection(models.Model):
                 or self.source_semantics_version != "yandex-site-history-v1" or self.capabilities != ["api_sync"]
                 or self.available_dimensions != ["date"] or self.state == self.State.ACTIVE and not self.credential_reference):
                 raise ValidationError("Yandex site history preserves provider timestamp offsets and aggregate-date scope.")
+        elif self.provider == "bing_webmaster":
+            if (self.timezone != "source_timestamp_offset" or self.source_semantics != "bing_webmaster_stats"
+                or self.source_semantics_version != "bing-webmaster-stats-v1"
+                or self.capabilities != ["api_sync", "indexing_status", "query_metrics", "sitemaps"]
+                or self.available_dimensions != ["date", "query"] or self.state == self.State.ACTIVE and not self.credential_reference):
+                raise ValidationError("Bing statistics preserve provider timestamp offsets and Bing reporting periods.")
         else:
             try:
                 ZoneInfo(self.timezone)
@@ -1521,5 +1531,7 @@ class SearchConsoleBackfill(models.Model):
 
 
 from .yandex_models import YandexOAuthApplication, YandexOAuthGrant, YandexOAuthIntent
+from .bing_models import BingWebmasterApplication, BingWebmasterGrant, BingWebmasterIntent
 from .serp_models import SerpConfiguration
 from .repository_models import RepositoryApplication, RepositoryConsent, RepositoryGrant
+from .ga4_mapping_models import GA4StreamOriginMapping

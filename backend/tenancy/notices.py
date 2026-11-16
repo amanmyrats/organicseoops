@@ -291,20 +291,20 @@ def deliver_organization_notice(notice_id):
                         "New paid work can stop after the grace period. Do not reply with payment details.")
             if product_email_language(notice.recipient) == "tr":
                 if notice.kind == NoticeKind.TRIAL_ENDING:
-                    subject = "[OrganicSEOOps] Deneme süreniz sona eriyor (Türkçe taslak)"
+                    subject = "[OrganicSEOOps] Deneme süreniz sona eriyor"
                     body = (f"Kuruluşunuzun deneme süresi {notice.trial_ends_at:%Y-%m-%d %H:%M} UTC tarihinde sona erer. "
                             f"Kuruluş sahibi erişimi ve faturalandırmayı {link} adresinde inceleyebilir. Ödeme otomatik olarak başlamaz.")
                 elif notice.kind == NoticeKind.TRIAL_UNITS_EXHAUSTED:
-                    subject = "[OrganicSEOOps] Deneme çalışma kotasına ulaşıldı (Türkçe taslak)"
+                    subject = "[OrganicSEOOps] Deneme çalışma kotasına ulaşıldı"
                     body = ("Kuruluşunuz denemeye dahil çalışma birimlerini kullandı. Ücretli birim tüketen yeni işler duraklatıldı. "
                             f"Kuruluş sahibi kullanımı ve faturalandırmayı {link} adresinde inceleyebilir. Ödeme otomatik olarak başlamaz.")
                 elif notice.kind == NoticeKind.PAID_UNITS_EXHAUSTED:
-                    subject = "[OrganicSEOOps] Aylık çalışma birimleri kullanıldı (Türkçe taslak)"
+                    subject = "[OrganicSEOOps] Aylık çalışma birimleri kullanıldı"
                     body = ("Kuruluşunuzun doğrulanmış ücretli dönemine dahil çalışma birimleri kullanıldı. "
                             f"Ücretli birim tüketen yeni işler duraklatıldı. Kuruluş sahibi faturalandırmayı ve kullanımı {link} adresinde inceleyebilir. "
                             "Bu ek bir ücret değildir.")
                 else:
-                    subject = "[OrganicSEOOps] Ödeme için işlem gerekiyor (Türkçe taslak)"
+                    subject = "[OrganicSEOOps] Ödeme için işlem gerekiyor"
                     body = ("Doğrulanmış bir yenileme ödemesi başarısız oldu; faturalandırma için işlem gerekiyor. "
                             f"Kuruluş sahibi ödeme işlemlerini ve mevcut erişimi {link} adresinde inceleyebilir. "
                             "Ek süreden sonra yeni ücretli işler durabilir. Yanıtınıza ödeme bilgisi eklemeyin.")

@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Location } from '@angular/common';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, ViewChild } from '@angular/core';
@@ -10,7 +11,6 @@ type InvitationState = 'ready' | 'submitting' | 'accepted' | 'signed_out' | 'wro
 
 const invitationTurkish: Record<string, string> = {
   "Organization invitation": "Kuruluş daveti",
-  "Unreviewed Turkish invitation interface draft in local development. Bilingual approval is pending; signed-out or unavailable preference falls back to English.": "Yerel geliştirmede incelenmemiş Türkçe davet arayüzü taslağı. İki dilli onay bekleniyor; oturum kapalıysa veya tercih kullanılamıyorsa İngilizceye dönülür.",
   "Accept invitation": "Daveti kabul et",
   "Accepting your invitation.": "Davetiniz kabul ediliyor.",
   "Open the workspace": "Çalışma alanını aç",
@@ -44,7 +44,6 @@ const invitationTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="invitation-title" [attr.aria-busy]="state() === 'submitting'">
       <p class="eyebrow">{{ t("Organization invitation") }}</p>
       <h1 #heading id="invitation-title" tabindex="-1">{{ t(title()) }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish invitation interface draft in local development. Bilingual approval is pending; signed-out or unavailable preference falls back to English.") }}</p> }
       <p [attr.role]="state() === 'accepted' || state() === 'ready' ? 'status' : 'alert'">{{ t(message()) }}</p>
 
       @if (state() === 'ready') {
@@ -66,7 +65,7 @@ const invitationTurkish: Record<string, string> = {
 export class Invitation implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? invitationTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(invitationTurkish, text) : text; }
   private readonly route = inject(ActivatedRoute);
   private readonly location = inject(Location);
   private readonly destroyRef = inject(DestroyRef);

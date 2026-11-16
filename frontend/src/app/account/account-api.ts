@@ -508,6 +508,22 @@ export class AccountApi {
       'POST', { day, report_kind: reportKind, idempotency_key: key });
   }
 
+  ga4ConversionCandidates(organizationId: number, projectId: number, connectionId: number, dateStart: string, dateEnd: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/analytics/sources/${connectionId}/conversion-candidates/`, 'POST', { date_start: dateStart, date_end: dateEnd });
+  }
+
+  ga4StreamMappings(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/analytics/stream-mappings/`);
+  }
+
+  confirmGa4StreamMapping(organizationId: number, projectId: number, selection: { connection_id: number; stream_id: string; origin: string; attestation: string }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/analytics/stream-mappings/`, 'POST', selection);
+  }
+
+  revokeGa4StreamMapping(organizationId: number, projectId: number, mappingId: number, revision: number, reason: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/analytics/stream-mappings/${mappingId}/revoke/`, 'POST', { revision, reason });
+  }
+
   ga4SyncStatus(organizationId: number, projectId: number, connectionId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/analytics/sources/${connectionId}/sync/status/`);
   }
@@ -600,6 +616,7 @@ export class AccountApi {
   readonly serpPendingRequests = new Map<string, string>();
   readonly keywordPendingRequests = new Map<string, string>();
   readonly backlinkPendingRequests = new Map<string, string>();
+  readonly trafficPendingRequests = new Map<string, string>();
   readonly repositoryPendingRequests = new Map<string, string>();
   readonly repositoryPatchPendingRequests = new Map<string, string>();
 
@@ -639,6 +656,11 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
   }
 
+  trafficEstimates(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
+    const params = new URLSearchParams(query).toString();
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/traffic-estimates/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
+  }
+
   keywords(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
     const params = new URLSearchParams(query).toString();
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/keywords/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
@@ -654,6 +676,110 @@ export class AccountApi {
 
   reportYandexRefreshRevoked(organizationId: number, projectId: number, grantId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/yandex/grants/${grantId}/refresh-report-revoked/`, 'POST', { remote_revocation_completed: true });
+  }
+
+  wordpressOverview(organizationId: number, projectId: number, before: number | null = null) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/${before === null ? '' : `?before=${before}`}`, 'GET');
+  }
+
+  connectWordpress(organizationId: number, projectId: number, selection: { site_url: string; username: string; application_password: string; mode: string }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/connect/`, 'POST', selection);
+  }
+
+  disconnectWordpress(organizationId: number, projectId: number, connectionId: number, revision: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/connections/${connectionId}/disconnect/`, 'POST', { revision });
+  }
+
+  setWordpressMode(organizationId: number, projectId: number, connectionId: number, revision: number, mode: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/connections/${connectionId}/mode/`, 'POST', { revision, mode });
+  }
+
+  wordpressPreview(organizationId: number, projectId: number, revisionId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/preview/${revisionId}/`, 'GET');
+  }
+
+  publishWordpress(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/publications/`, 'POST', selection);
+  }
+
+  reconcileWordpress(organizationId: number, projectId: number, publicationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/wordpress/publications/${publicationId}/reconcile/`, 'POST', {});
+  }
+
+  siteApiOverview(organizationId: number, projectId: number, before: number | null = null) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-api/${before === null ? '' : `?before=${before}`}`, 'GET');
+  }
+
+  siteApiPreview(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-api/preview/`, 'POST', selection);
+  }
+
+  siteApiValidate(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-api/validate/`, 'POST', selection);
+  }
+
+  publishSiteApi(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-api/publications/`, 'POST', selection);
+  }
+
+  reconcileSiteApi(organizationId: number, projectId: number, publicationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-api/publications/${publicationId}/reconcile/`, 'POST', {});
+  }
+
+  metaOverview(organizationId: number, projectId: number, before: number | null = null) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/${before === null ? '' : `?before=${before}`}`, 'GET');
+  }
+
+  startMetaConsent(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/oauth/start/`, 'POST', {});
+  }
+
+  selectMetaPage(organizationId: number, projectId: number, connectionId: number, revision: number, pageId: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/connections/${connectionId}/select/`, 'POST', { revision, page_id: pageId });
+  }
+
+  disconnectMeta(organizationId: number, projectId: number, connectionId: number, revision: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/connections/${connectionId}/disconnect/`, 'POST', { revision });
+  }
+
+  scheduleMeta(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/schedules/`, 'POST', selection);
+  }
+
+  metaScheduleAction(organizationId: number, projectId: number, scheduleId: number, action: 'cancel' | 'refresh' | 'reconcile') {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/schedules/${scheduleId}/${action}/`, 'POST', {});
+  }
+
+  collectMetaInsights(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/meta/insights/`, 'POST', selection);
+  }
+
+  bingGrants(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/grants/`, 'GET');
+  }
+
+  connectBingApiKey(organizationId: number, projectId: number, origin: string, apiKey: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/api-key/`, 'POST', { origin, api_key: apiKey });
+  }
+
+  startBingConsent(organizationId: number, projectId: number, origin: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/oauth/start/`, 'POST', { origin });
+  }
+
+  disconnectBingGrant(organizationId: number, projectId: number, grantId: number, revision: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/grants/${grantId}/disconnect/`, 'POST', { revision });
+  }
+
+  reportBingExchangeRevoked(organizationId: number, projectId: number, intentId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/exchanges/${intentId}/report-revoked/`, 'POST', { remote_revocation_completed: true });
+  }
+
+  bingSyncs(organizationId: number, projectId: number, jobId = 0, before: number | null = null, cancel = false) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/sync/${jobId ? `${jobId}/` : before === null ? '' : `?before=${before}`}`, cancel ? 'POST' : 'GET', cancel ? {} : undefined);
+  }
+
+  startBingSync(organizationId: number, projectId: number, selection: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/bing/sync/`, 'POST', selection);
   }
 
   yandexGrants(organizationId: number, projectId: number) {
@@ -929,6 +1055,10 @@ export class AccountApi {
 
   projectSources(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/sources/`);
+  }
+
+  searchPerformance(organizationId: number, projectId: number, connectionId: number, days: 7 | 28 | 90) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/sources/${connectionId}/performance/?days=${days}`);
   }
 
   indexationEvidence(organizationId: number, projectId: number, crawlRunId?: number) {

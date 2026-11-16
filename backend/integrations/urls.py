@@ -2,12 +2,15 @@ from django.urls import path
 from .repository_views import repository_callback, repository_command, repository_connections, repository_webhook
 from .yandex_sync_views import yandex_syncs, yandex_refresh_reported_revoked
 from .yandex_views import project_yandex
+from .bing_views import (bing_api_key_connect, bing_disconnect, bing_grants, bing_oauth_callback, bing_oauth_start,
+                         bing_syncs, bing_unknown_revoked)
 from .yandex_oauth_views import yandex_grants, yandex_oauth_start, yandex_oauth_callback, yandex_oauth_revoke, yandex_unknown_revoked
 from .business_profile_views import business_profile_callback, project_business_profile
 
 from .ga4_views import (ga4_oauth_callback, ga4_oauth_grants, ga4_oauth_link, ga4_oauth_revoke,
                         ga4_oauth_select, ga4_oauth_start, ga4_quality_history, ga4_quality_review,
-                        ga4_sync_cancel, ga4_sync_start, ga4_sync_status)
+                        ga4_conversion_candidates, ga4_stream_mapping_revoke, ga4_stream_mappings, ga4_sync_cancel, ga4_sync_start,
+                        ga4_sync_status)
 
 from .api import (csv_source_create, csv_source_upload, csv_source_state, project_sources, query_reviews, source_import_history,
                   source_opportunity_preview, source_queries)
@@ -17,6 +20,7 @@ from .oauth_views import (google_backfill_cancel, google_backfill_start, google_
                            google_oauth_start, google_sync_cancel, google_sync_start, google_sync_status)
 from .oauth_views import google_source_schedule_start, google_source_schedule_status, google_source_schedule_toggle
 from .search_console_query_page_api import project_query_page
+from .search_console_performance import project_search_performance
 from .health_source_api import project_integration_health
 
 
@@ -36,6 +40,14 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/yandex/grants/<int:grant_id>/refresh-report-revoked/", yandex_refresh_reported_revoked, name="yandex-refresh-reported-revoked"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/yandex/exchanges/<int:intent_id>/report-revoked/", yandex_unknown_revoked, name="yandex-unknown-revoked"),
     path("integrations/yandex/oauth/callback/", yandex_oauth_callback, name="yandex-oauth-callback"),
+    path("integrations/bing/oauth/callback/", bing_oauth_callback, name="bing-oauth-callback"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/grants/", bing_grants, name="bing-grants"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/api-key/", bing_api_key_connect, name="bing-api-key-connect"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/oauth/start/", bing_oauth_start, name="bing-oauth-start"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/grants/<int:grant_id>/disconnect/", bing_disconnect, name="bing-disconnect"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/exchanges/<int:intent_id>/report-revoked/", bing_unknown_revoked, name="bing-unknown-revoked"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/sync/", bing_syncs, name="bing-syncs"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bing/sync/<int:job_id>/", bing_syncs, name="bing-sync-detail"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/yandex/oauth/start/", yandex_oauth_start, name="yandex-oauth-start"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/yandex/grants/", yandex_grants, name="yandex-grants"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/yandex/grants/<int:grant_id>/revoke/", yandex_oauth_revoke, name="yandex-oauth-revoke"),
@@ -69,6 +81,12 @@ urlpatterns = [
          ga4_quality_history, name="ga4-quality-history"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/analytics/sources/<int:connection_id>/quality/reviews/",
          ga4_quality_review, name="ga4-quality-review"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/analytics/sources/<int:connection_id>/conversion-candidates/",
+         ga4_conversion_candidates, name="ga4-conversion-candidates"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/analytics/stream-mappings/",
+         ga4_stream_mappings, name="ga4-stream-mappings"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/analytics/stream-mappings/<int:mapping_id>/revoke/",
+         ga4_stream_mapping_revoke, name="ga4-stream-mapping-revoke"),
     path("integrations/google-search-console/oauth/callback/", google_oauth_callback, name="google-oauth-callback"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/start/", google_oauth_start, name="google-oauth-start"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/", google_oauth_grants, name="google-oauth-grants"),
@@ -76,6 +94,7 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/<int:grant_id>/revoke/", google_oauth_revoke, name="google-oauth-revoke"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/sync/", google_sync_start, name="google-sync-start"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/query-page/", project_query_page, name="google-query-page"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/performance/", project_search_performance, name="google-search-performance"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/sync/status/", google_sync_status, name="google-sync-status"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/sync/<int:job_id>/cancel/", google_sync_cancel, name="google-sync-cancel"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/backfill/", google_backfill_start, name="google-backfill-start"),

@@ -1,0 +1,56 @@
+# P15-02 (prepared, not deployed): additional worker-only EC2 host for measured ai/crawl/audit queue load.
+# Use with compose.yaml + this file + compose.release.yaml. Requires managed data services. Never run the API,
+# proxy, Beat (one scheduler per project, on the app host only), the default/feedback worker or local data here.
+# Scale a measured bottleneck with: docker compose ... up -d --no-deps --no-build --scale worker-crawl=N worker-crawl renderer
+x-worker-host-environment: &worker-host-environment
+  PRODUCTION_WORKER_HOST: "1"
+  MANAGED_DATA_SERVICES: "1"
+  DJANGO_DEBUG: "0"
+  POSTGRES_HOST: ${MANAGED_POSTGRES_HOST:?Set the RDS endpoint (private VPC DNS name)}
+  POSTGRES_PORT: ${MANAGED_POSTGRES_PORT:-5432}
+  POSTGRES_SSLMODE: verify-full
+  POSTGRES_SSLROOTCERT: /run/organicseoops/postgres-ca.pem
+  REDIS_TLS_CA_FILE: /run/organicseoops/redis-ca.pem
+  CELERY_BROKER_URL: ${PRIVATE_APP_BROKER_URL:?Set authenticated rediss broker URL}
+  DJANGO_CACHE_URL: ${PRIVATE_APP_CACHE_URL:?Set authenticated rediss cache URL}
+  ARTIFACT_STORAGE_BACKEND: s3
+  ARTIFACT_S3_BUCKET: ${ARTIFACT_S3_BUCKET:?Set private artifact bucket}
+
+x-worker-host-cas: &worker-host-cas
+  - ${PRIVATE_POSTGRES_CA_FILE:?Set the RDS CA bundle}:/run/organicseoops/postgres-ca.pem:ro
+  - ${PRIVATE_REDIS_CA_FILE:?Set the ElastiCache CA bundle}:/run/organicseoops/redis-ca.pem:ro
+
+x-worker-host-backend: &worker-host-backend
+  environment: *worker-host-environment
+  depends_on: !reset {}
+  networks: !override [outbound]
+
+services:
+  worker-ai:
+    <<: *worker-host-backend
+    volumes: *worker-host-cas
+  worker-audit:
+    <<: *worker-host-backend
+    volumes: *worker-host-cas
+  worker-crawl:
+    <<: *worker-host-backend
+    volumes: !override
+      - ${PRIVATE_POSTGRES_CA_FILE:?Set the RDS CA bundle}:/run/organicseoops/postgres-ca.pem:ro
+      - ${PRIVATE_REDIS_CA_FILE:?Set the ElastiCache CA bundle}:/run/organicseoops/redis-ca.pem:ro
+      - render-requests:/var/lib/organicseoops/render-requests
+      - render-results:/var/lib/organicseoops/render-results
+  renderer:
+    image: ${RENDERER_IMAGE:?Set reviewed renderer ECR digest}
+    build: !reset null
+  api:
+    profiles: [app-host-only]
+  proxy:
+    profiles: [app-host-only]
+  beat:
+    profiles: [app-host-only]
+  worker-default:
+    profiles: [feedback-host-only]
+  postgres:
+    profiles: [local-data-not-used-with-managed-services]
+  redis:
+    profiles: [local-data-not-used-with-managed-services]

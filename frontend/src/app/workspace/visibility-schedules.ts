@@ -1,9 +1,11 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 
 type Sample = { prompt_set_id: number; prompt_key: string; model_id: number; account_id: number;
   max_output_tokens: number; max_cost_usd: string; acknowledge_api_limits: boolean };
@@ -19,6 +21,7 @@ type Model = { id: number; provider_id: number; name: string; identifier: string
 type Account = { id: number; provider_id: number; label: string; source: string };
 
 const visibilitySchedulesTurkish: Record<string, string> = {
+  "Scheduled AI answer samples": "Zamanlanmış yapay zekâ yanıt örnekleri",
   "Private opt-in API-text repeats": "İsteğe bağlı özel API metni tekrarları",
   "Project evidence": "Proje kanıtları",
   "Manual samples and exact answers": "Manuel örnekler ve tam yanıtlar",
@@ -86,23 +89,21 @@ const visibilitySchedulesTurkish: Record<string, string> = {
   "Repeat decision denied. Refresh current role/source/model/key/allowance/lifetime before a new decision.": "Tekrar kararı reddedildi. Yeni bir karardan önce güncel rolü/kaynağı/modeli/anahtarı/hakkı/ömrü yenileyin.",
   "Exact decision still unconfirmed or state changed. No command was replayed.": "Tam karar hâlâ doğrulanmadı veya durum değişti. Komut yeniden oynatılmadı.",
   "Older repeat history unavailable.": "Daha eski tekrar geçmişi kullanılamıyor.",
-  "Unreviewed Turkish bounded-repeat interface draft in local development. Human prompts and frozen selection retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe sınırlı tekrar arayüzü taslağı. İnsan istemleri ve dondurulmuş seçim özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-visibility-schedules', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="repeat-title">
-      <h1 id="repeat-title">{{ t("Private opt-in API-text repeats") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish bounded-repeat interface draft in local development. Human prompts and frozen selection retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
+      <h1 id="repeat-title">{{ t("Scheduled AI answer samples") }}</h1>
+      <p class="page-context-links"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
         <a [routerLink]="['/app/visibility-samples', organizationId, projectId]">{{ t("Manual samples and exact answers") }}</a> ·
         <a [routerLink]="['/app/visibility', organizationId, projectId]">{{ t("Human prompt methodology") }}</a></p>
       <p>{{ t("Native OpenAI Responses API text only, not consumer ChatGPT, global visibility or visits. Exact human prompt is unchanged; no tools, measured citations, device/geolocation controls or guaranteed language. Additional observation surfaces remain unavailable.") }}</p>
       <p>{{ t("Each schedule starts paused. Separate explicit owner/admin enable authorizes one request/unit per occurrence, daily-to-weekly. At most30 queued occurrences and30 days from creation; canceled slots consume allowance, pause/resume never renews it. Missed slots collapse; manual and scheduled attempts share a24-hour cooldown. Source/model/key/role/entitlement loss, expiry, failure, partial or unknown outcomes pause repeats. No automatic retry, fallback or uncertain replay.") }}</p>
       <p>{{ t("Per-request and total USD ceilings are estimates, not guaranteed invoice charges. Private prompts/answers follow organization export/retention/deletion and up to35-day backup expiry after active deletion. store:false is not Zero Data Retention: provider abuse monitoring can retain content up to30 days with exceptions, and prompt caches up to24 hours. Avoid secrets/personal data/customer exports.") }}
         <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener noreferrer">{{ t("Provider data controls") }}</a>{{ t(". Real provider/terms/hosted readiness remains unverified.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current repeat authorizations and choices.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current repeat authorizations and choices.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (uncertain()) { <p role="alert">{{ t("Decision outcome uncertain. Commands are frozen; check the exact request key/current state without replay.") }}</p>
@@ -118,9 +119,10 @@ const visibilitySchedulesTurkish: Record<string, string> = {
               <label for="repeat-prompt">{{ t("One exact prompt") }}</label><select id="repeat-prompt" name="prompt_key" required>
                 <option value="">{{ t("Choose prompt") }}</option>@for (prompt of selectedSet()?.prompts || []; track prompt.key) { <option lang="" [value]="prompt.key">{{ prompt.key }} · {{ prompt.kind }}: {{ prompt.text }}</option> }
               </select>
-              <label for="repeat-model">{{ t("Explicit native standard model (no default)") }}</label><select id="repeat-model" name="model_id" required (change)="modelId.set(+$any($event.target).value)">
+              <label for="repeat-model">{{ t("Explicit native standard model (no default)") }}</label><select id="repeat-model" name="model_id" required aria-describedby="repeat-model-help" (change)="modelId.set(+$any($event.target).value)">
                 <option value="">{{ t("Choose model") }}</option>@for (row of models(); track row.id) { <option lang="" [value]="row.id">{{ row.name }} · {{ row.identifier }}</option> }
               </select>
+              <p class="field-help" id="repeat-model-help">{{ modelAdvice('visibility') }}</p>
               <label for="repeat-account">{{ t("Matching account") }}</label><select id="repeat-account" name="account_id" required>
                 <option value="">{{ t("Choose account") }}</option>@for (row of matchingAccounts(); track row.id) { <option lang="" [value]="row.id">{{ row.label }} ({{ row.source }})</option> }
               </select>
@@ -138,7 +140,7 @@ const visibilitySchedulesTurkish: Record<string, string> = {
           </form>
         } @else { <p>{{ t("New authorizations require current owner/admin role, current methodology and configured native model/account. Retained history remains readable.") }}</p> }
         <h2>{{ t("Repeat authorizations") }}</h2>
-        <ul>@for (row of schedules(); track row.id) {
+        <ul class="record-list">@for (row of schedules(); track row.id) {
           <li><h3>{{ t("Repeat") }} <span lang="en">{{ row.id }}</span> — {{ row.enabled ? t("enabled") : t("paused") }}</h3>
             <p><span lang="en">{{ row.policy.method }}</span> {{ t("· prompt") }} <span lang="en">{{ row.sample.prompt_key }}</span>{{ t(", revision") }} <span lang="en">{{ row.selection.visibility.revision }}</span> · <span lang="en">{{ row.selection.model_identifier }}</span> {{ t("· account") }} <span lang="en">{{ row.sample.account_id }}</span>.</p>
             <pre><span lang="">{{ row.selection.visibility.prompt.text }}</span></pre>
@@ -157,12 +159,13 @@ const visibilitySchedulesTurkish: Record<string, string> = {
       }
       <button type="button" [disabled]="busy()" (click)="load()">{{ t("Refresh current role/choices/history (read only)") }}</button>
     </section>`,
-  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]),select { width:min(100%,42rem); max-width:100% } fieldset { min-width:0 } pre { white-space:pre-wrap } section,li { overflow-wrap:anywhere } button { margin-block:.6rem }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]),select { width:min(100%,42rem); max-width:100% } fieldset { min-width:0 } pre { white-space:pre-wrap } section,li { overflow-wrap:anywhere } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class VisibilitySchedules implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? visibilitySchedulesTurkish[text] ?? text : text; }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(visibilitySchedulesTurkish, text) : text; }
   organizationId = 0; projectId = 0; private generation = 0; private cursor: number | null = null;
   readonly loading = signal(true); readonly ready = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
   readonly canManage = signal(false); readonly name = signal(''); readonly sets = signal<Set[]>([]);

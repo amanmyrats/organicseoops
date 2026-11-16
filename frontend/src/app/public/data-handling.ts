@@ -2,6 +2,7 @@ import { DOCUMENT } from '@angular/common';
 import { Component, inject, OnDestroy } from '@angular/core';
 import { Meta } from '@angular/platform-browser';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { LegalPolicySummary } from './legal-policy-summary';
 
 const dataHandlingTurkish: Record<string, string> = {
   "Data handling and current limits": "Veri işleme ve güncel sınırlar",
@@ -23,9 +24,9 @@ const dataHandlingTurkish: Record<string, string> = {
 
 @Component({
   selector: 'app-data-handling',
-  imports: [RouterLink],
+  imports: [RouterLink, LegalPolicySummary],
   template: `
-    <article class="data-handling-draft" [attr.lang]="language">
+    <article class="data-handling-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/data-handling" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/data-handling" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -37,15 +38,11 @@ const dataHandlingTurkish: Record<string, string> = {
       <section aria-labelledby="data-handling-2"><h2 id="data-handling-2">{{ t("Sources, rights and AI processing") }}</h2><p>{{ t("Keep source identity, observation dates, selected scope and coverage limits with evidence. Missing or stale data is not zero or a current measurement. Customer-supplied material needs appropriate use and storage rights; a public URL or connected account does not establish those rights for every downstream use. Deterministic code calculates SEO and analytics results; AI supports selected classification, synthesis and drafting with reviewable evidence. Provider/model access, terms, retention and costs need their own validation before real processing or public availability claims. No universal no-training or zero-retention promise is established here.") }}</p></section>
       <section aria-labelledby="data-handling-3"><h2 id="data-handling-3">{{ t("Private artifacts and bounded exports") }}</h2><p>{{ t("Existing artifact paths bind organization and project ownership; private readback and export routes check authorization. Local exports use reviewed schemas and bounded selections, not a promise that every record is included or that an export grants new usage rights. Complete legal inclusion/exclusion and stored-export lifetime review remain unfinished. Downloaded copies remain with their recipients and cannot be erased by deleting server data. Private account, report and export surfaces stay outside public page discovery. Actual hosted storage access, version deletion and restore behavior still require release evidence.") }}</p></section>
       <section aria-labelledby="data-handling-4"><h2 id="data-handling-4">{{ t("Planned retention and closure gates") }}</h2><p>{{ t("The selected policy plans 90 days of read-only retained results and authorized export/recovery after trial expiry or effective subscription lapse, then active customer-content deletion within 30 days. Deliberate owner organization closure plans immediate access/work suspension and active deletion within 30 days; customer-bearing backups then expire through a maximum 35-day rotation after active deletion. Cancellation, personal account closure and organization closure are separate. Billing, fraud, security, audit and legal records require separately restricted, counsel-reviewed retention. Self-service organization closure remains disabled; complete export policy, hosted deletion/deadline/backup proof and legal review are pending. This draft does not promise immediate backup erasure or verified end-to-end deletion.") }}</p></section>
+      <app-legal-policy-summary [language]="language" />
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/data-sources' : '/preview/data-sources'">{{ t("Read source scope and readiness") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/contact' : '/preview/contact'">{{ t("Read contact and support limits") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .data-handling-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class DataHandling implements OnDestroy {

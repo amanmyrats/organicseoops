@@ -615,6 +615,42 @@ server-side AES256 encryption. P13-01 must still verify a distinct private bucke
 Block Public Access, encryption, least-privilege prefix IAM, lifecycle/retention
 and anonymous denial. Configuration and mocks are not deployed-S3 readiness.
 
+### Managed data services and separate scaling (P15-02, prepared — not deployed)
+
+Use only after measured load or reliability constraints justify it and the user explicitly authorizes the migration.
+Nothing here has been run against AWS; sizes and engine versions in the template are drafts pending confirmation.
+
+| File | Purpose |
+| --- | --- |
+| `managed-data-stack.json` | RDS PostgreSQL 18 (encrypted, TLS-only, deletion protection, Secrets Manager master password, snapshot on delete) and ElastiCache Valkey (TLS, AUTH token from a pre-created secret, `noeviction`) in private subnets, reachable only from the app, optional worker and optional feedback host security groups |
+| `compose.managed-data.yaml` | App-host overlay: `MANAGED_DATA_SERVICES=1`, `MANAGED_POSTGRES_HOST`, no local `postgres`/`redis` started, no dependency on them |
+| `compose.worker-host.yaml` | Worker-only host: `PRODUCTION_WORKER_HOST=1`, ai/crawl/audit workers + renderer only; never API, proxy, Beat, default/feedback worker or local data |
+| `backend-release.sh` | `MANAGED_DATA_SERVICES=1 … backend-release.sh app` (managed app host) and `… backend-release.sh worker` with `WORKER_{AI,CRAWL,AUDIT}_REPLICAS` 1–8 |
+| `api-origin-alb-stack.json` | Optional `SecondApiInstanceId` target for a second stateless API host (managed data required) |
+
+Settings enforce the roles: managed mode accepts only private addresses or AWS `*.rds.amazonaws.com` / `*.cache.amazonaws.com`
+endpoints with verified TLS (`POSTGRES_SSLMODE=verify-full`, `rediss://` with CA file); a worker host must use managed
+data and cannot also be the app, feedback or repository-controller host. Broker/cache URLs use the ElastiCache `default`
+user with the AUTH token: `rediss://default:TOKEN@HOST:6379/0?ssl_cert_reqs=required&ssl_ca_certs=/run/organicseoops/redis-ca.pem`.
+
+**Beat singleton.** Exactly one Beat runs, on the app host. A second API host is started with `api proxy` only; worker
+hosts never start Beat. Migrations run only from the app host release.
+
+**Cutover outline (requires explicit authorization; rehearse on a restored copy first).**
+1. Deploy `managed-data-stack.json`; record endpoints and secret ARNs; place the RDS and ElastiCache CA bundles on hosts.
+2. Rehearse: restore the latest verified backup into a scratch RDS instance, run `migrate --plan`, compare row counts per
+   table with the source, and time the restore to size the maintenance window.
+3. Window: drain the ALB origin, stop Beat and all workers, wait until no job is `running`/`waiting_provider`, stop the API.
+4. Take a final `postgres-backup.sh` dump, restore it into RDS (`pg_restore --no-owner --exit-on-error`), verify counts.
+5. Queued Celery messages are not migrated: queued jobs are re-dispatched by the existing stale-job recovery once workers
+   run against the new broker; nothing in `sending` state is resent (WordPress/Meta attempts become `outcome_unknown`).
+6. Release with `MANAGED_DATA_SERVICES=1 BACKUP_VERIFIED=1 ORIGIN_DRAINED=1 … backend-release.sh app`, check health,
+   then re-enable the origin. Add worker hosts afterwards, one measured bottleneck at a time.
+
+**Rollback.** Until writes resume on RDS, release again without `MANAGED_DATA_SERVICES` against the untouched local
+EBS PostgreSQL volume. After writes resume, rollback means restoring an RDS snapshot or dump into the local volume in a
+new window; do not run both databases as writable.
+
 ## Isolated local development
 
 `backend-dev.sh` always uses the explicit `compose.yaml` plus

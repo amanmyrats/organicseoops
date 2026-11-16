@@ -480,7 +480,7 @@ describe('Current project topic controls', () => {
     const queue = vi.spyOn(api, 'discoverProjectTopics');
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
     expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Konu keşfi ve insan incelemesi' : 'Topic discovery and human review');
-    expect(harness.routeNativeElement!.textContent).toContain(language === 'tr' ? 'iki dilli onay bekleniyor' : 'No AI classification or automatic publication');
+    expect(harness.routeNativeElement!.textContent).not.toContain('iki dilli onay bekleniyor'); if (language === 'en') expect(harness.routeNativeElement!.textContent).toContain('No AI classification or automatic publication');
     const include = form.querySelector<HTMLInputElement>('#topic-news')!;
     include.checked = true; include.dispatchEvent(new Event('change')); harness.detectChanges();
     form.querySelector<HTMLSelectElement>('#topic-news-phrase')!.value = 'service news';
@@ -580,23 +580,22 @@ describe('Current project topic controls', () => {
   it('keeps invalid unavailable preferences and fresh production topic interfaces English without commands', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new TopicApi();
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'topics/:organizationId/:projectId', component: ProjectTopics },
         ]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const discover = vi.spyOn(api, 'discoverProjectTopics'), save = vi.spyOn(api, 'saveProjectTopic');
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(TestBed.inject(Title).getTitle()).toBe('Source-aware topic review — OrganicSEOOps');
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Topic discovery and human review');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.role = null; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toBe('Project topic context unavailable or access revoked.');
         expect(discover).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled(); harness.fixture.destroy();

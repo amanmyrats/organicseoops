@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, computed, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AccountApi } from './account-api';
@@ -8,7 +9,6 @@ type Inspection = { method_version: string; user_id: number; email_address_id: n
 
 const staffFeedbackTurkish: Record<string, string> = {
   "Inspect exact retained suppression and first feedback": "Saklanan engelleme ve ilk geri bildirimin tam kaydını inceleyin",
-  "Unreviewed Turkish staff feedback-inspection interface draft in local development. Stored reason/kind and local UTC timestamps remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe personel geri bildirim inceleme arayüzü taslağı. Kayıtlı neden/tür ve yerel UTC zaman damgaları İngilizce kalır; iki dilli onay bekleniyor.",
   "Use IDs already obtained through authorized support. User, suppression and feedback view permissions and current session MFA are required. Each inspection is audited; no addresses, event IDs, payloads or raw digests are shown.": "Yetkili destek yoluyla önceden alınmış kimlikleri kullanın. Kullanıcı, engelleme ve geri bildirim görüntüleme izinleri ve güncel oturum MFA doğrulaması gerekir. Her inceleme denetim kaydına alınır; adresler, olay kimlikleri, veri içerikleri veya ham özetler gösterilmez.",
   "Current user ID": "Güncel kullanıcı kimliği",
   "Address record ID": "Adres kaydı kimliği",
@@ -36,7 +36,6 @@ const staffFeedbackTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="staff-feedback-title">
       <h3 id="staff-feedback-title">{{ t("Inspect exact retained suppression and first feedback") }}</h3>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish staff feedback-inspection interface draft in local development. Stored reason/kind and local UTC timestamps remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Use IDs already obtained through authorized support. User, suppression and feedback view permissions and current session MFA are required. Each inspection is audited; no addresses, event IDs, payloads or raw digests are shown.") }}</p>
       <form (submit)="inspect($event)">
         <label for="feedback-inspect-user">{{ t("Current user ID") }}</label>
@@ -54,7 +53,7 @@ const staffFeedbackTurkish: Record<string, string> = {
         </select>
         <button type="submit" [disabled]="busy()">{{ t("Inspect / refresh retained feedback") }}</button>
       </form>
-      @if (busy()) { <p role="status">{{ t("Checking this exact retained record.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking this exact retained record.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (inspection(); as retained) {
         <p>{{ t("Suppression") }} {{ retained.suppression.id }} · {{ t("current user") }} {{ retained.user_id }} · {{ t("address record") }} {{ retained.email_address_id }} · {{ t("first feedback") }} {{ retained.feedback.id }}.</p>
@@ -72,7 +71,7 @@ export class StaffFeedbackInspector implements OnInit, OnDestroy {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? staffFeedbackTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(staffFeedbackTurkish, text) : text; }
   readonly userId = signal('');
   readonly addressId = signal('');
   readonly suppressionId = signal('');

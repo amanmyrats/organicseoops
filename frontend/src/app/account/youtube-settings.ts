@@ -1,10 +1,10 @@
+import { reviewedText } from '../translation-review';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AccountApi } from './account-api';
 
 const youtubeKeyTurkish: Record<string, string> = {
   "Dedicated YouTube public-search key": "Özel YouTube herkese açık arama anahtarı",
-  "Unreviewed Turkish staff YouTube-key interface draft in local development. Stored key states and API-project IDs remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe personel YouTube anahtarı arayüzü taslağı. Kayıtlı anahtar durumları ve API projesi kimlikleri İngilizce kalır; iki dilli onay bekleniyor.",
   "Current staff MFA is required, including in development. Use this API Client's one Google API project; project identity cannot change after the first save. No customer BYOK or AI/performance/OAuth fallback.": "Geliştirme dahil güncel personel MFA doğrulaması gerekir. Bu API istemcisinin tek Google API projesini kullanın; proje kimliği ilk kayıttan sonra değiştirilemez. Müşteriye ait anahtar veya yapay zekâ/performans/OAuth yedek seçeneği yoktur.",
   "The daily ceiling is shared by all tenants and resets at Pacific midnight. Rotation/revocation never resets request usage. At most one request runs at a time; failures consume the conservative request allowance. Actual quota, provider access and policy/legal review remain unverified.": "Günlük üst sınır tüm kiracılar tarafından paylaşılır ve Pasifik saatine göre gece yarısında sıfırlanır. Anahtar yenileme/iptal istek kullanımını asla sıfırlamaz. Aynı anda en fazla bir istek çalışır; başarısızlıklar ihtiyatlı istek hakkını tüketir. Gerçek kota, sağlayıcı erişimi ve politika/hukuk incelemesi doğrulanmamıştır.",
   "Loading dedicated YouTube configuration.": "Özel YouTube yapılandırması yükleniyor.",
@@ -33,12 +33,11 @@ const youtubeKeyTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="youtube-settings-title">
       <h2 id="youtube-settings-title">{{ t("Dedicated YouTube public-search key") }}</h2>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish staff YouTube-key interface draft in local development. Stored key states and API-project IDs remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Current staff MFA is required, including in development. Use this API Client's one Google API project; project identity cannot change after the first save. No customer BYOK or AI/performance/OAuth fallback.") }}</p>
       <p>{{ t("The daily ceiling is shared by all tenants and resets at Pacific midnight. Rotation/revocation never resets request usage. At most one request runs at a time; failures consume the conservative request allowance. Actual quota, provider access and policy/legal review remain unverified.") }}</p>
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
-      @if (state() === 'loading') { <p role="status">{{ t("Loading dedicated YouTube configuration.") }}</p> }
+      @if (state() === 'loading') { <p role="status" class="is-loading">{{ t("Loading dedicated YouTube configuration.") }}</p> }
       @else if (state() === 'denied') { <p>{{ t("YouTube settings unavailable. Check staff permissions and current MFA.") }}</p> }
       @else {
         <p role="status">{{ t("YouTube key:") }} <span lang="en">{{ state() }}</span> · {{ t("ceiling") }} {{ limit() ?? t('not configured') }} {{ t("requests/day.") }}</p>
@@ -66,7 +65,7 @@ export class YouTubeSettings implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? youtubeKeyTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(youtubeKeyTurkish, text) : text; }
   private loadRequest = 0;
   readonly state = signal('loading'); readonly project = signal(''); readonly limit = signal<number | null>(null);
   readonly busy = signal(false); readonly error = signal(''); readonly message = signal(''); readonly confirmRevoke = signal(false);

@@ -585,22 +585,21 @@ describe('Private selected static-link source journey', () => {
   it('keeps invalid unavailable preferences and fresh production static-source interfaces English without commands', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new SourceApi();
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'sources/:organizationId/:projectId', component: AuthorityLinkSources },
         ]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(TestBed.inject(Title).getTitle()).toBe('Private selected static-link verification — OrganicSEOOps');
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Selected static-link source verification');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.foreign = true; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toBe('Private source history or current authority is unavailable.');
         expect(api.commands).toEqual([]); expect(api.queries).toEqual([]); harness.fixture.destroy();

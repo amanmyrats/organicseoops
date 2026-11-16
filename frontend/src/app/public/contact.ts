@@ -28,7 +28,7 @@ const contactTurkish: Record<string, string> = {
   selector: 'app-contact',
   imports: [RouterLink, ContactSubmission],
   template: `
-    <article class="contact-draft" [attr.lang]="language">
+    <article class="contact-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/contact" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/contact" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -48,11 +48,6 @@ const contactTurkish: Record<string, string> = {
       <p><a [routerLink]="language === 'tr' ? '/preview/tr' : '/preview'">{{ t("Read development status") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .contact-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class Contact implements OnDestroy {

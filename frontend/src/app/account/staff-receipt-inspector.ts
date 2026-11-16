@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, computed, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AccountApi } from './account-api';
@@ -9,7 +10,6 @@ type Inspection = { method_version: string; scope: string; source_digest: string
 
 const staffReceiptTurkish: Record<string, string> = {
   "Inspect exact retained billing receipt": "Saklanan faturalama alındısının tam kaydını inceleyin",
-  "Unreviewed Turkish staff billing-receipt inspection interface draft in local development. Stored environment/state/error category and UTC timestamps remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe personel faturalama alındısı inceleme arayüzü taslağı. Kayıtlı ortam/durum/hata kategorisi ve UTC zaman damgaları İngilizce kalır; iki dilli onay bekleniyor.",
   "Use an exact receipt ID obtained through authorized support. Separate receipt view permission and current session MFA are required. Each inspection is audited; no event IDs, entity IDs, customer identities, payloads or raw digests are shown.": "Yetkili destek yoluyla alınmış tam alındı kimliğini kullanın. Ayrı alındı görüntüleme izni ve güncel oturum MFA doğrulaması gerekir. Her inceleme denetim kaydına alınır; olay kimlikleri, varlık kimlikleri, müşteri kimlikleri, veri içerikleri veya ham özetler gösterilmez.",
   "Retained billing receipt ID": "Saklanan faturalama alındısı kimliği",
   "Categorical investigation reason": "Kategorik inceleme nedeni",
@@ -38,7 +38,6 @@ const staffReceiptTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="staff-receipt-title">
       <h3 id="staff-receipt-title">{{ t("Inspect exact retained billing receipt") }}</h3>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish staff billing-receipt inspection interface draft in local development. Stored environment/state/error category and UTC timestamps remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Use an exact receipt ID obtained through authorized support. Separate receipt view permission and current session MFA are required. Each inspection is audited; no event IDs, entity IDs, customer identities, payloads or raw digests are shown.") }}</p>
       <form (submit)="inspect($event)">
         <label for="receipt-inspect-id">{{ t("Retained billing receipt ID") }}</label>
@@ -50,7 +49,7 @@ const staffReceiptTurkish: Record<string, string> = {
         </select>
         <button type="submit" [disabled]="busy()">{{ t("Inspect / refresh retained receipt") }}</button>
       </form>
-      @if (busy()) { <p role="status">{{ t("Checking this exact retained receipt.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking this exact retained receipt.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (inspection(); as retained) {
         <p>{{ t("Recorded receipt") }} {{ retained.receipt.id }}.</p>
@@ -72,7 +71,7 @@ export class StaffReceiptInspector implements OnInit, OnDestroy {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? staffReceiptTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(staffReceiptTurkish, text) : text; }
   readonly receiptId = signal('');
   readonly reason = signal('investigation');
   readonly inspection = signal<Inspection | null>(null);

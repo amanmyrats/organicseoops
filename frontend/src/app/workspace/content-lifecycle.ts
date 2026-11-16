@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -167,7 +168,6 @@ async function textMatches(value: unknown, source: Source, project: number): Pro
 const contentLifecycleTurkish: Record<string, string> = {
   "Private human content-quality review": "Özel insan içerik kalitesi incelemesi",
   "Existing-content human quality and lifecycle review": "Mevcut içerik için insan kalite ve yaşam döngüsü incelemesi",
-  "Unreviewed Turkish content-lifecycle interface draft in local development. Human judgments and source texts retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe içerik yaşam döngüsü arayüzü taslağı. İnsan değerlendirmeleri ve kaynak metinleri özgün dillerini korur; iki dilli onay bekleniyor.",
   "Organization": "Kuruluş",
   "· project": "· proje",
   "Content studio": "İçerik stüdyosu",
@@ -343,14 +343,13 @@ const contentLifecycleTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="quality-title">
       <h1 id="quality-title">{{ t("Existing-content human quality and lifecycle review") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish content-lifecycle interface draft in local development. Human judgments and source texts retain their original language; bilingual approval is pending.") }}</p> }
-      <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> ·
+      <p class="page-context-links"><span class="page-context-ids">{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> ·</span>
         <a [routerLink]="['/app/content', organizationId, projectId]">{{ t("Content studio") }}</a> ·
         <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
         <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Separate site action approval, implementation and dated outcomes") }}</a></p>
       <p>{{ t("Saved native text and dated research are not verified live-page quality, publication age, business expertise or service facts. Local business assessments are user-attested. Conversion context is unavailable. Missing facts, age, low traffic or word count alone never justify deletion.") }}</p>
       <p>{{ t("Supply independent first-hand business evidence, no personal identities, secrets or restricted provider copies. Private records follow 90-day retained access after lapse, active deletion within 30 days of closure/expiry and up to 35-day backup rotation after deletion. Approval covers only this exact human judgment and proposal. Manual handoff, live site work and subsequent outcomes are separate. Archiving a record does not remove a live page.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current content sources and private human history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current content sources and private human history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
       @if (pending()) {
@@ -544,7 +543,7 @@ const contentLifecycleTurkish: Record<string, string> = {
 export class ContentLifecycle implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? contentLifecycleTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(contentLifecycleTurkish, text) : text; }
   readonly context = signal<Context | null>(null); readonly selected = signal<Review | null>(null);
   readonly editing = signal<Review | null>(null); readonly history = signal<Review[]>([]); readonly historyMore = signal(false);
   readonly sourceSelection = signal(0); readonly text = signal<Text | null>(null); readonly inspectedSource = signal<Source | null>(null);

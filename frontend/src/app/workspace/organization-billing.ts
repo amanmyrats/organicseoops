@@ -273,7 +273,6 @@ const organizationBillingTurkish: Record<string, string> = {
   "The payment page link is not on the approved account host. Refresh billing status.": "Ödeme sayfası bağlantısı onaylı hesap sunucusunda değil. Faturalandırma durumunu yenileyin.",
   "This temporary Paddle portal link is available for this session only.": "Bu geçici Paddle portalı bağlantısı yalnızca bu oturum için kullanılabilir.",
   "The billing portal is unavailable. Refresh and try again later.": "Faturalandırma portalı kullanılamıyor. Yenileyin ve daha sonra tekrar deneyin.",
-  "Unreviewed Turkish organization-billing interface draft in local development. Stored status/currency/source values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe kuruluş faturalandırma arayüzü taslağı. Saklanan durum/para birimi/kaynak değerleri ve diğer ekranlar İngilizce kalır; iki dilde onay bekleniyor.",
   "Source SHA-256:": "Kaynak SHA-256:",
   "The provider outcome needs billing review. Do not submit another payment request.": "Sağlayıcı sonucunun faturalandırma incelemesi gerekiyor. Başka bir ödeme isteği göndermeyin.",
   "The provider reports payment captured. Paid access awaits current subscription reconciliation.": "Sağlayıcı ödemenin tahsil edildiğini bildiriyor. Ücretli erişim mevcut aboneliğin mutabakatını bekler.",
@@ -287,12 +286,11 @@ const organizationBillingTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="billing-title">
       <p><a routerLink="/app">{{ t("Back to organization context") }}</a></p>
       <h1 id="billing-title">{{ t("Organization billing") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish organization-billing interface draft in local development. Stored status/currency/source values and other screens remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Agency: USD 149 per month before Paddle-calculated tax. Paddle shows your actual currency, tax and total before you confirm payment. Your trial requires no card. If you pay early, the trial ends and your paid monthly period starts immediately; unused trial time and units do not carry over. Renewal is monthly until canceled. Cancellation takes effect at the end of the paid period.") }}</p>
       <p>{{ t("Only the organization owner can begin checkout. A checkout link or return to this app does not prove payment; paid access waits for verified billing reconciliation.") }}</p>
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading billing status.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading billing status.") }}</p> }
       @else if (denied()) { <p>{{ t("Billing status is unavailable for this organization or role.") }}</p> }
       @else {
         <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh billing status") }}</button>
@@ -310,7 +308,7 @@ const organizationBillingTurkish: Record<string, string> = {
             <h2 id="paid-timing-title">{{ t("Retained paid server observation timing") }}</h2>
             <p>{{ t("Inspect original organization age at its first tracked active paid server observation. This is not time from registration or trial, provider activation time, checkout runtime, current paid access, business value or a conversion cohort.") }}</p>
             <button type="button" (click)="inspectPaidTiming()" [disabled]="busy()">{{ t("Inspect saved paid server timing") }}</button>
-            @if (timingLoading()) { <p role="status">{{ t("Checking original timing and current owner history access.") }}</p> }
+            @if (timingLoading()) { <p role="status" class="is-loading">{{ t("Checking original timing and current owner history access.") }}</p> }
             @if (paidTiming(); as timing) {
               @if (timing.state === 'recorded') {
                 <p>{{ t("Original organization tracking began") }} <time lang="en" [attr.datetime]="timing.tracking_started_at">{{ timing.tracking_started_at }}</time>;
@@ -325,7 +323,7 @@ const organizationBillingTurkish: Record<string, string> = {
             <p>{{ t("Inspect the original audited trial start and first tracked paid server observation. Extension, renewal and recovery do not reset them. This is historical timing, not provider activation time, current access or a conversion cohort.") }}</p>
             <button type="button" (click)="inspectTrialPaidTiming()" [disabled]="busy()">{{ t("Inspect saved trial-to-paid server timing") }}</button>
             <button type="button" (click)="inspectTrialPaidTiming('window')" [disabled]="busy()">{{ t("Inspect saved trial paid-observation window") }}</button>
-            @if (trialTimingLoading()) { <p role="status">{{ t("Checking both original sources and current owner history access.") }}</p> }
+            @if (trialTimingLoading()) { <p role="status" class="is-loading">{{ t("Checking both original sources and current owner history access.") }}</p> }
             @if (trialActivation()?.activation; as activation) {
               <p>{{ t("Original") }} <span lang="en">{{ activation.activation_method }}</span> {{ t("trial started") }} <time lang="en" [attr.datetime]="activation.started_at">{{ activation.started_at }}</time>;
                 {{ t("separate original audit") }} <time lang="en" [attr.datetime]="activation.audited_at">{{ activation.audited_at }}</time>.
@@ -371,7 +369,7 @@ const organizationBillingTurkish: Record<string, string> = {
         @if (!sellerConfigured()) { <p role="status">{{ t("Hosted checkout is not configured for this organization.") }}</p> }
         @if (attempts().length) {
           <h2>{{ t("Checkout attempts") }}</h2>
-          <ul>@for (attempt of attempts(); track attempt.id) {
+          <ul class="record-list">@for (attempt of attempts(); track attempt.id) {
             <li>{{ t("Attempt") }} {{ attempt.id }}: <span lang="en">{{ attempt.state }}</span>.
               @if (attempt.state === 'unknown' || attempt.state === 'sending') {
                 {{ t("The provider outcome needs billing review. Do not submit another payment request.") }}

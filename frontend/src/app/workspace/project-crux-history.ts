@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -45,7 +46,7 @@ function keys(value: unknown, fields: string): value is Record<string, unknown> 
       <p>{{ t("Explicit inspection checks this selected stored source. It does not collect new data, send alerts or save alert consent.") }}</p>
       <button type="button" [disabled]="busy()" (click)="inspect()">{{ t("Inspect / refresh original CrUX history") }}</button>
       <button type="button" [disabled]="busy()" (click)="inspect(true)">{{ t("Inspect / refresh CrUX material policy") }}</button>
-      @if (busy()) { <p role="status">{{ t("Checking selected original field evidence for this observation.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking selected original field evidence for this observation.") }}</p> }
       @if (error()) { <p role="alert">{{ t("Selected CrUX evidence is unavailable for this selection. Refresh the audit before inspecting again.") }}</p> }
       @if (history(); as result) {
         <p>{{ t("Collected") }} {{ result.collected_at }} {{ t("(UTC); server assessment") }} {{ result.assessed_at }} (UTC).</p>
@@ -55,7 +56,7 @@ function keys(value: unknown, fields: string): value is Record<string, unknown> 
           <p>{{ t("Original stored-response integrity checked;") }} <span lang="en">{{ result.form_factor }}</span> · {{ t("requested") }} <span lang="en">{{ result.requested_grain }}</span>, {{ t("observed") }} <span lang="en">{{ result.observed_grain }}</span> · {{ t(result.origin_fallback ? 'origin fallback (not page data)' : 'no origin fallback') }} · {{ t("normalization") }} <span lang="en">{{ result.url_normalization }}</span>.</p>
           <p>{{ result.source_period_count }} {{ t("original source periods; only the last one or two are shown. Collection dates are PST (fixed UTC−8), not the project timezone.") }}</p>
           <p>{{ t("Eligible days and sample counts are unknown. Field p75 grades are not lab scores. Overlapping windows do not prove a causal change, statistical significance or a confirmed SEO regression.") }}</p>
-          <ul>@for (row of result.comparisons; track row.metric) {
+          <ul class="record-list">@for (row of result.comparisons; track row.metric) {
             <li><strong><span lang="en">{{ row.metric }}</span></strong>: {{ stateLabel(row.state) }}.
               @for (value of row.observations; track $index) {
                 <p>{{ value.period.start }} {{ t("to") }} {{ value.period.end }} (PST), {{ value.period.calendar_days }} {{ t("inclusive calendar days: p75") }} {{ value.p75 ?? t('unavailable') }} <span lang="en">{{ row.unit }}</span> · <span lang="en">{{ value.grade }}</span> · <span lang="en">{{ value.state }}</span>. {{ t("Eligible days unknown.") }}</p>
@@ -71,7 +72,7 @@ function keys(value: unknown, fields: string): value is Record<string, unknown> 
         <p>{{ t("Sample sufficiency and statistical significance are unknown. This inspection establishes neither confirmed SEO regression, causality, alert consent nor delivery.") }}</p>
         <p>{{ t("Server source-policy reference") }} {{ result.source_fingerprint }}{{ t(". Its shape is checked; the browser cannot independently authenticate the server's full original metadata.") }}</p>
         @if (!result.rows.length) { <p>{{ t("Legacy original integrity unknown; no material comparison reconstructed.") }}</p> }
-        <ul>@for (row of result.rows; track row.metric) {
+        <ul class="record-list">@for (row of result.rows; track row.metric) {
           <li><strong><span lang="en">{{ row.metric }}</span></strong>: {{ policyLabel(row.state) }}.
             <p>{{ t("Absolute floor") }} {{ row.minimum_absolute_increase }} <span lang="en">{{ row.unit }}</span>{{ t("; relative floor 20%.") }}
               {{ t("Exact absolute increase") }} {{ row.absolute_increase ?? t('unknown / not evaluated') }} <span lang="en">{{ row.unit }}</span>.
@@ -90,7 +91,7 @@ export class ProjectCruxHistory implements OnChanges, OnDestroy {
   @Input() revision = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? cruxTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(cruxTurkish, text) : text; }
   readonly history = signal<History | null>(null);
   readonly policy = signal<Policy | null>(null);
   readonly busy = signal(false);

@@ -14,10 +14,12 @@ from jobs.models import JobStep
 from jobs.services import create_job, dispatch_pending, retry_job
 from jobs.recovery import reconcile_stuck_ga4_jobs
 from jobs.usage import reserve_usage
-from tenancy.models import Project
+from tenancy.models import Project, ProjectOriginVerification
 from tenancy.models import AuditEvent, AuditEventType
 from tenancy.services import create_organization, create_project, update_project
 
+from .ga4_mapping import mapping_reference
+from .ga4_mapping_models import ATTESTATION, GA4StreamOriginMapping
 from .ga4_oauth import SCOPE, encrypt_ga4_refresh_token
 from .ga4_sync import METHOD, GA4OriginAttributionUnavailable, record_ga4_landing_page, queue_ga4_landing_sync
 from .ga4_sync import execute_ga4_landing_sync
@@ -47,21 +49,24 @@ class GA4EvidenceTests(TestCase):
             source_semantics_version="ga4-data-v1", timezone="Europe/Istanbul", currency="USD")
         self.day = timezone.now().date() - timedelta(days=5)
         hostname = urlsplit(self.project.canonical_origin).hostname
+        # P06-05c: an owner-confirmed stream→verified-origin mapping replaces the former hypothetical exact-origin hook.
+        ProjectOriginVerification.objects.create(organization=organization, project=self.project, origin=self.project.canonical_origin,
+            challenge_digest="e" * 64, state=ProjectOriginVerification.State.VERIFIED, verified_at=timezone.now())
+        self.mapping = GA4StreamOriginMapping.objects.create(organization=organization, project=self.project,
+            connection=self.connection, property_id="12345", stream_id="10", origin=self.project.canonical_origin,
+            attestation=ATTESTATION, confirmed_by=self.owner, confirmed_at=timezone.now())
         self.job = create_job(project=self.project, actor=self.owner, handler="sync_ga4_landing",
             input_snapshot={"connection_id": self.connection.pk, "grant_id": self.grant.pk,
                             "day": self.day.isoformat(), "hostname": hostname, "report_kind": "all_channels"},
             config_snapshot={"grant_revision": self.grant.revision, "property_id": "12345",
-                             "origin": self.project.canonical_origin, "currency": "USD", "timezone": "Europe/Istanbul"})
+                             "origin": self.project.canonical_origin, "currency": "USD", "timezone": "Europe/Istanbul",
+                             "stream_mapping": mapping_reference(self.mapping)})
         reserve_usage(job=self.job, provider="google_analytics_4", units=5)
         self.job.status = JobStatus.RUNNING
         self.job.save(update_fields=["status", "updated_at"])
-        # Exercise the worker contract with hypothetical exact-origin proof; production has no such proof yet.
-        attribution = patch("integrations.ga4_sync._require_exact_origin_reporting")
-        attribution.start()
-        self.addCleanup(attribution.stop)
 
     def test_hostname_only_same_host_scheme_or_port_never_queues_or_records(self):
-        with patch("integrations.ga4_sync._require_exact_origin_reporting", side_effect=GA4OriginAttributionUnavailable(
+        with patch("integrations.ga4_sync._require_stream_mapping", side_effect=GA4OriginAttributionUnavailable(
             "Exact-origin attribution unavailable.")), patch("integrations.ga4_sync.google_analytics_oauth_client",
             return_value=GoogleOAuthClient("fixture-id", "fixture-secret", "")):
             with self.assertRaises(GA4OriginAttributionUnavailable):
@@ -78,6 +83,9 @@ class GA4EvidenceTests(TestCase):
     def test_historical_hostname_only_pages_are_never_returned_to_browser(self):
         from django.test import Client
         row = self.record()
+        # Without a current owner-confirmed mapping, earlier hostname-level pages stay hidden.
+        GA4StreamOriginMapping.objects.filter(pk=self.mapping.pk).update(state="revoked", revoked_by=self.owner,
+            revoked_at=timezone.now(), revocation_reason="stream_serves_other_hosts", revision=2)
         browser = Client()
         browser.force_login(self.owner)
         response = browser.get(f"/api/organizations/{self.project.organization_id}/projects/{self.project.pk}"

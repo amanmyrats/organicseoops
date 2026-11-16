@@ -11,7 +11,7 @@ from .celery import app
 
 class CeleryConfigurationTests(SimpleTestCase):
     def test_queue_routing_and_json_acceptance_with_memory_transport(self):
-        self.assertEqual(set(app.amqp.queues), {"default", "ai", "crawl", "audit"})
+        self.assertEqual(set(app.amqp.queues), {"default", "ai", "crawl", "audit", "repository"})  # P16 isolated repository worker
         self.assertIsNone(app.conf.result_backend)
         self.assertTrue(app.conf.task_ignore_result)
         self.assertEqual({item["task"] for item in app.conf.beat_schedule.values()},
@@ -19,7 +19,8 @@ class CeleryConfigurationTests(SimpleTestCase):
                            "tenancy.schedule_organization_notices", "tenancy.purge_public_analytics",
                            "tenancy.purge_public_contact", "tenancy.purge_expired_customer_copies",
                            "accounts.purge_retained_trial_identities",
-                           "jobs.scan_weekly_summaries", "jobs.scan_daily_alert_digests", "jobs.scan_daily_crux_digests"})
+                           "jobs.scan_weekly_summaries", "jobs.scan_daily_alert_digests", "jobs.scan_daily_crux_digests",
+                           "tenancy.scan_support_targets", "tenancy.purge_consent_records"})  # P03-03aj, P3A-11aa
         self.assertTrue(all(item["options"]["queue"] == "default" for item in app.conf.beat_schedule.values()))
         self.assertEqual(app.amqp.router.route({}, "checks.probe")["queue"].name, "default")
         for task in ("accounts.purge_retained_trial_identities", "tenancy.purge_public_contact", "tenancy.purge_expired_customer_copies",

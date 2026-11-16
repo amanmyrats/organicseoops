@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -23,11 +24,10 @@ type Consent = { project_id: number; can_manage: boolean; application_configured
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="yandex-title">
       <h1 id="yandex-title">{{ t("Yandex Webmaster exports and API history") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
       <p>{{ t("Import an authorized advanced query-by-URL CSV export. Yandex data stays separate from Google data. Connect a verified origin with read-only Yandex consent for bounded aggregate history. Indexing and sitemap operations are unavailable here.") }}</p>
       <p><a href="https://yandex.ru/support/webmaster/en/service/queries-export" target="_blank" rel="noopener noreferrer">{{ t("Official export instructions (opens a new tab)") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Loading current project access and import history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project access and import history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message(), noticeValue()) }}</p> }
       @if (page(); as data) {
@@ -94,7 +94,7 @@ type Consent = { project_id: number; can_manage: boolean; application_configured
           </form>
         } @else { <p>{{ t("Importing requires current project management and job-launch access. Existing evidence remains available to project readers.") }}</p> }
         <h2>{{ t("Import history") }}</h2>
-        <ul>@for (job of data.jobs; track job.id) {
+        <ul class="record-list">@for (job of data.jobs; track job.id) {
           <li>{{ t("Import") }} {{ job.id }} · {{ job.status }} · {{ job.created_at }}
             @if (job.error_category) { <p>{{ t("Import unavailable:") }} {{ job.error_category }}{{ t(". Check access and allowance before a new upload.") }}</p> }
             @if (!job.source_current) { <p>{{ t("Original uploader authority or project origin is no longer current. Evidence is withheld.") }}</p> }
@@ -130,7 +130,7 @@ type Consent = { project_id: number; can_manage: boolean; application_configured
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh access and history") }}</button>
     </section>`,
-  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:46rem } li { margin-block:1rem } button { margin:.5rem } .table-scroll { overflow:auto } table { border-collapse:collapse } th,td { padding:.5rem; border:1px solid currentColor; text-align:start; vertical-align:top }`,
+  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:46rem } li { margin-block:1rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } `,
 })
 export class ProjectYandex implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
@@ -138,7 +138,7 @@ export class ProjectYandex implements OnInit {
   readonly noticeValue = signal<string | number | undefined>(undefined);
   textLanguage(text: string) { return Object.hasOwn(yandexTurkish, text) ? this.uiLanguage() : 'en'; }
   t(text: string, value?: string | number) {
-    const copy = this.uiLanguage() === 'tr' ? yandexTurkish[text] ?? text : text;
+    const copy = this.uiLanguage() === 'tr' ? reviewedText(yandexTurkish, text) : text;
     return value === undefined ? copy : copy.replace('{value}', String(value));
   }
   @ViewChild('uploadForm') uploadForm?: ElementRef<HTMLFormElement>;
@@ -342,7 +342,6 @@ export class ProjectYandex implements OnInit {
 }
 
 const yandexTurkish: Readonly<Record<string, string>> = {
-  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
   "Yandex Webmaster exports and API history": "Yandex Webmaster dışa aktarımları ve API geçmişi",
   "Return to project dashboard": "Proje panosuna dön",
   "Import an authorized advanced query-by-URL CSV export. Yandex data stays separate from Google data. Connect a verified origin with read-only Yandex consent for bounded aggregate history. Indexing and sitemap operations are unavailable here.": "Yetkili olduğunuz gelişmiş sorgu–URL CSV dışa aktarımını içe aktarın. Yandex verileri Google verilerinden ayrı tutulur. Sınırlı toplu geçmiş için doğrulanmış bir kaynak adresini salt okunur Yandex izniyle bağlayın. Burada dizine ekleme ve site haritası işlemleri kullanılamaz.",

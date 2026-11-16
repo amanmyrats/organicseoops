@@ -75,6 +75,10 @@ def _opportunity_source(project, actor, source_id, action_kind, destination_page
     elif finding.source_performance_id:
         if not performance_finding_current(project=project, finding=finding):
             raise ValidationError("Performance finding evidence is no longer current.")
+    elif finding.source_ga4_landing_id:
+        from .ga4_findings import ga4_finding_current
+        if not ga4_finding_current(project=project, finding=finding):
+            raise ValidationError("Mapped GA4 evidence is no longer current.")
     else:
         raise ValidationError("This finding has no project-safe page evidence.")
 

@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { JsonPipe } from '@angular/common';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
@@ -145,7 +146,6 @@ const projectTopicsTurkish: Record<string, string> = {
   "existing_coverage": "Mevcut kapsam",
   "trending": "Trend",
   "evergreen": "Kalıcı",
-  "Unreviewed Turkish topic interface draft in local development. Human labels and source text retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe konu arayüzü taslağı. İnsan etiketleri ve kaynak metni özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
@@ -153,11 +153,10 @@ const projectTopicsTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="topics-title">
       <h1 id="topics-title">{{ t("Topic discovery and human review") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish topic interface draft in local development. Human labels and source text retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
         <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review existing intent/page coverage") }}</a> ·
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Configure feeds and source access") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Checking current project topic sources.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking current project topic sources.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p><button type="button" (click)="load()">{{ t("Reload project topics") }}</button> }
       @if (!loading() && !error()) {
         <p>{{ t("Active project:") }} <span lang="">{{ projectName() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t("). First-party comparable query growth is measured; feed items are public observations. Relevance, value, coverage and trending/evergreen classification are human judgments. Competition, volume, ranking potential and duplication/cannibalization proof are unavailable, not zero. No AI classification or automatic publication.") }}</p>
@@ -211,7 +210,7 @@ const projectTopicsTurkish: Record<string, string> = {
         } @else { <p>{{ t("Read-only topic history; your role cannot collect sources or correct reviews.") }}</p> }
         <section aria-labelledby="topic-jobs-title"><h2 id="topic-jobs-title">{{ t("Recent discovery jobs") }}</h2>
           <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh sources and jobs") }}</button>
-          <ul>@for (row of jobs(); track row.id) {
+          <ul class="record-list">@for (row of jobs(); track row.id) {
             <li>{{ t("Job") }} <span lang="en">{{ row.id }}</span> · <span lang="en">{{ row.status }}</span> <button type="button" [disabled]="busy()" (click)="openJob(row.id)">{{ t("Inspect discovery") }} <span lang="en">{{ row.id }}</span></button></li>
           } @empty { <li>{{ t("No discovery job recorded.") }}</li> }</ul><p>{{ t("At most ten recent jobs are shown.") }}</p>
           @if (job(); as current) {
@@ -227,7 +226,7 @@ const projectTopicsTurkish: Record<string, string> = {
           }
         </section>
         <section aria-labelledby="topic-history-title"><h2 id="topic-history-title">{{ t("Immutable source collections") }}</h2>
-          <ul>@for (row of snapshots(); track row.id) {
+          <ul class="record-list">@for (row of snapshots(); track row.id) {
             <li><span lang="en">{{ row.created_at }}</span> · <span lang="en">{{ row.candidate_count }}</span> {{ t("candidates") }} <button type="button" [disabled]="busy()" (click)="openSnapshot(row.id)">{{ t("Inspect collection") }} <span lang="en">{{ row.id }}</span></button></li>
           } @empty { <li>{{ t("No source collection; this does not establish no opportunities.") }}</li> }</ul>
           @if (hasMore()) { <p>{{ t("Only the twenty most recent collections are shown.") }}</p> }
@@ -235,7 +234,7 @@ const projectTopicsTurkish: Record<string, string> = {
             <details><summary>{{ t("Collection coverage / failures / truncation") }}</summary><pre><span lang="en">{{ coverage() | json }}</span></pre></details>
             <label for="topic-filter">{{ t("Human topic classification filter") }}</label>
             <select id="topic-filter" (change)="filter.set($any($event.target).value)"><option value="all">{{ t("All") }}</option><option value="trending">{{ t("Trending") }}</option><option value="evergreen">{{ t("Evergreen") }}</option><option value="unknown">{{ t("Unknown / not reviewed") }}</option></select>
-            <ul>@for (row of filtered(); track row.index) {
+            <ul class="record-list">@for (row of filtered(); track row.index) {
               <li><span lang="">{{ row.review?.label || row.evidence.title || row.evidence.query }}</span> · <span lang="en">{{ row.review?.classification || t("unknown") }}</span> · <span lang="en">{{ row.evidence.kind }}</span>
                 <button type="button" [disabled]="busy()" (click)="openCandidate(row.index)">{{ t("Review candidate") }} <span lang="en">{{ row.index + 1 }}</span></button></li>
             } @empty { <li>{{ t("No candidates in this filter; not a demand measurement.") }}</li> }</ul>
@@ -303,12 +302,12 @@ const projectTopicsTurkish: Record<string, string> = {
       @if (saveError()) { <p role="alert" id="topic-save-error" tabindex="-1" [attr.lang]="t(saveError()) === saveError() ? 'en' : uiLanguage()">{{ t(saveError()) }}</p> }
     </section>
   `,
-  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]), textarea, select { width:min(100%,42rem); max-width:100% } section, li { overflow-wrap:anywhere } pre { white-space:pre-wrap } button { margin:.6rem .6rem .6rem 0 } fieldset { min-width:0 }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]), textarea, select { width:min(100%,42rem); max-width:100% } section, li { overflow-wrap:anywhere } pre { white-space:pre-wrap } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } fieldset { min-width:0 }`,
 })
 export class ProjectTopics implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? projectTopicsTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(projectTopicsTurkish, text) : text; }
   organizationId = 0; projectId = 0; private generation = 0;
   readonly loading = signal(true); readonly busy = signal(false); readonly error = signal(''); readonly saveError = signal(''); readonly message = signal('');
   readonly projectName = signal(''); readonly canEdit = signal(false); readonly feeds = signal<string[]>([]); readonly languages = signal<string[]>([]);

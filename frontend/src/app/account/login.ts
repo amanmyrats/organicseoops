@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { DOCUMENT } from '@angular/common';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, Inject, OnInit, signal, ViewChild } from '@angular/core';
@@ -8,7 +9,6 @@ import { AccountApi } from './account-api';
 const loginTurkish: Record<string, string> = {
   "Account access": "Hesap erişimi",
   "Sign in": "Oturum aç",
-  "Unreviewed Turkish sign-in interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.": "Yerel geliştirmede incelenmemiş Türkçe oturum açma arayüzü taslağı. İki dilli onay bekleniyor; tercih okunamıyorsa İngilizceye dönülür.",
   "Use your verified email address to continue to the workspace.": "Çalışma alanına devam etmek için doğrulanmış e-posta adresinizi kullanın.",
   "Your password was changed and all sessions were signed out. Sign in again.": "Parolanız değiştirildi ve tüm oturumlar kapatıldı. Yeniden oturum açın.",
   "Your staff account requires a code from your authenticator app or an unused recovery code.": "Personel hesabınız için kimlik doğrulama uygulamanızdan bir kod veya kullanılmamış kurtarma kodu gerekir.",
@@ -26,7 +26,8 @@ const loginTurkish: Record<string, string> = {
   "Sign-in failed. Check your details and try again.": "Oturum açılamadı. Bilgilerinizi kontrol edip tekrar deneyin.",
   "Sign-in is temporarily unavailable. Try again.": "Oturum açma geçici olarak kullanılamıyor. Tekrar deneyin.",
   "The authentication code was not accepted. Check it and try again.": "Kimlik doğrulama kodu kabul edilmedi. Kontrol edip tekrar deneyin.",
-  "Code verification is temporarily unavailable. Try again.": "Kod doğrulama geçici olarak kullanılamıyor. Tekrar deneyin."
+  "Code verification is temporarily unavailable. Try again.": "Kod doğrulama geçici olarak kullanılamıyor. Tekrar deneyin.",
+  "This browser is already signed in with another account. Sign out first to use a different one.": "Bu tarayıcıda zaten başka bir hesapla oturum açılmış. Farklı bir hesap kullanmak için önce oturumu kapatın."
 };
 
 @Component({
@@ -36,7 +37,6 @@ const loginTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="login-title">
       <p class="eyebrow">{{ t("Account access") }}</p>
       <h1 id="login-title">{{ t("Sign in") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish sign-in interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.") }}</p> }
       <p>{{ t("Use your verified email address to continue to the workspace.") }}</p>
 
       @if (passwordChanged) {
@@ -81,7 +81,7 @@ export class Login implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? loginTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(loginTurkish, text) : text; }
   @ViewChild('errorSummary') private errorSummary?: ElementRef<HTMLElement>;
   readonly error = signal('');
   readonly showPassword = signal(false);
@@ -129,6 +129,8 @@ export class Login implements OnInit {
         this.mfaPending.set(true);
       } else if (this.api.hasPendingVerification(result)) {
         await this.router.navigate(['/account/verify']);
+      } else if (result.status === 409) {
+        await this.resumeExistingSession(String(fields.get('email')));
       } else {
         this.showError('Sign-in failed. Check your details and try again.');
       }
@@ -162,6 +164,23 @@ export class Login implements OnInit {
   private showError(message: string) {
     this.error.set(message);
     setTimeout(() => this.errorSummary?.nativeElement.focus());
+  }
+
+  // The auth API answers 409 when this browser already holds a signed-in session.
+  private async resumeExistingSession(email: string) {
+    const session = await this.api.session();
+    const data = session.body['data'], meta = session.body['meta'];
+    const user = data && typeof data === 'object' ? (data as Record<string, unknown>)['user'] : undefined;
+    const current = user && typeof user === 'object' ? (user as Record<string, unknown>)['email'] : undefined;
+    const signedIn = session.status === 200 && !!meta && typeof meta === 'object'
+      && (meta as Record<string, unknown>)['is_authenticated'] === true;
+    if (signedIn && typeof current === 'string' && current.toLowerCase() === email.trim().toLowerCase()) {
+      await this.completeLogin();
+    } else if (signedIn) {
+      this.showError('This browser is already signed in with another account. Sign out first to use a different one.');
+    } else {
+      this.showError('Sign-in failed. Check your details and try again.');
+    }
   }
 
   private async completeLogin() {

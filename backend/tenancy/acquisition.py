@@ -28,5 +28,15 @@ def acquisition_milestones():
     milestones = {event: {"grain": grain, "count": count, "state": "derivable"}
                   for event, (grain, count) in counts.items()}
     milestones.update({event: {"count": None, "state": "unavailable"} for event in unavailable})
+    from .consent import attribution_breakdown
+    registered = user.objects.filter(registration_origin=user.RegistrationOrigin.SELF_SERVICE)
+    owners = user.objects.filter(organization_memberships__role="owner").distinct()
+    attribution = [  # P3A-11aa: consented first touch only; everything else stays explicitly unknown.
+        attribution_breakdown(registered, "registration_succeeded"),
+        attribution_breakdown(registered.filter(first_email_verified_at__isnull=False), "email_verified"),
+        attribution_breakdown(registered.filter(pk__in=owners.filter(
+            organization_memberships__organization__paddle_checkout_attempts__isnull=False).values("pk")), "checkout_initiated"),
+    ]
     return {"dictionary_version": "acquisition-v1", "basis": "current_retained_operational_records",
-            "funnel_rates_available": False, "milestones": milestones}
+            "funnel_rates_available": False, "milestones": milestones, "attribution": attribution,
+            "attribution_basis": "consented_first_party_first_touch_self_payment_and_identity_referrals_excluded"}

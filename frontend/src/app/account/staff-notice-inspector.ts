@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, computed, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AccountApi } from './account-api';
@@ -9,7 +10,6 @@ type Inspection = { method_version: string; organization_id: number; scope: stri
 
 const staffNoticeTurkish: Record<string, string> = {
   "Inspect exact organization notice transport": "Kuruluş bildiriminin tam aktarım kaydını inceleyin",
-  "Unreviewed Turkish staff notice-inspection interface draft in local development. Stored kind/state and UTC timestamps remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe personel bildirim inceleme arayüzü taslağı. Kayıtlı tür/durum ve UTC zaman damgaları İngilizce kalır; iki dilli onay bekleniyor.",
   "Use IDs already obtained through authorized support. Both organization and notice view permissions and current session MFA are required. Each inspection is audited; no address, body, raw error, account mail or billing source is shown.": "Yetkili destek yoluyla önceden alınmış kimlikleri kullanın. Kuruluş ve bildirim görüntüleme izinlerinin ikisi de ve güncel oturum MFA doğrulaması gerekir. Her inceleme denetim kaydına alınır; adres, içerik, ham hata, hesap e-postası veya faturalama kaynağı gösterilmez.",
   "Organization ID": "Kuruluş kimliği",
   "Notice ID": "Bildirim kimliği",
@@ -38,7 +38,6 @@ const staffNoticeTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="staff-notice-title">
       <h3 id="staff-notice-title">{{ t("Inspect exact organization notice transport") }}</h3>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish staff notice-inspection interface draft in local development. Stored kind/state and UTC timestamps remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Use IDs already obtained through authorized support. Both organization and notice view permissions and current session MFA are required. Each inspection is audited; no address, body, raw error, account mail or billing source is shown.") }}</p>
       <form (submit)="inspect($event)">
         <label for="notice-inspect-organization">{{ t("Organization ID") }}</label>
@@ -53,7 +52,7 @@ const staffNoticeTurkish: Record<string, string> = {
         </select>
         <button type="submit" [disabled]="busy()">{{ t("Inspect / refresh recorded notice") }}</button>
       </form>
-      @if (busy()) { <p role="status">{{ t("Checking this exact retained notice.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking this exact retained notice.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (inspection(); as retained) {
         <p>{{ t("Notice") }} {{ retained.notice.id }} · {{ t("organization") }} {{ retained.organization_id }} · {{ t("recorded kind") }} <span lang="en">{{ retained.notice.kind }}</span> · {{ t("recorded transport state") }} <span lang="en">{{ retained.notice.state }}</span>.</p>
@@ -71,7 +70,7 @@ export class StaffNoticeInspector implements OnInit, OnDestroy {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? staffNoticeTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(staffNoticeTurkish, text) : text; }
   readonly organization = signal('');
   readonly noticeId = signal('');
   readonly reason = signal('investigation');

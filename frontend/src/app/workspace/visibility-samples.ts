@@ -1,9 +1,11 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 
 type Prompt = { key: string; kind: string; text: string; intent_review_id: number };
 type PromptSet = { id: number; project_id: number; set_id: string; revision: number; label: string; source_current: boolean;
@@ -36,6 +38,7 @@ type EntityPreview = { project_id: number; job_id: number; method: string; conte
   rates: { scope: string; has_more: boolean; groups: RateGroup[] } };
 
 const visibilitySamplesTurkish: Record<string, string> = {
+  "AI answer samples": "Yapay zekâ yanıt örnekleri",
   "Private API-only sample evidence": "Özel yalnızca API örnek kanıtları",
   "Private API-only answer samples": "Yalnızca API'ye ait özel yanıt örnekleri",
   "Return to project evidence": "Proje kanıtlarına dönün",
@@ -180,16 +183,14 @@ const visibilitySamplesTurkish: Record<string, string> = {
   "Factual uncertainty notes must be a bounded JSON array of start/end/note; no verified-fact claims.": "Olgusal belirsizlik notları sınırlı bir start/end/note JSON dizisi olmalıdır; doğrulanmış olgu iddiası yok.",
   "Immutable human correction saved. Rates count each eligible answer once; unresolved/partial/unsupported observations remain excluded.": "Değiştirilemez insan düzeltmesi kaydedildi. Oranlar her uygun yanıtı bir kez sayar; çözümlenmemiş/kısmi/desteklenmeyen gözlemler dışlanır.",
   "Review not confirmed. Inspect current revision/entity configuration, exact Unicode spans and complete collection. Retry unchanged review with the same request key.": "İnceleme doğrulanmadı. Güncel revizyonu/varlık yapılandırmasını, tam Unicode aralıklarını ve eksiksiz toplamayı inceleyin. Değiştirilmemiş incelemeyi aynı istek anahtarıyla yeniden deneyin.",
-  "Unreviewed Turkish API sample interface draft in local development. Human prompts, answers and provider evidence retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe API örneği arayüzü taslağı. İnsan istemleri, yanıtlar ve sağlayıcı kanıtları özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-visibility-samples', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="sample-title">
-      <h1 id="sample-title">{{ t("Private API-only answer samples") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish API sample interface draft in local development. Human prompts, answers and provider evidence retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
+      <h1 id="sample-title">{{ t("AI answer samples") }}</h1>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
         <a [routerLink]="['/app/visibility', organizationId, projectId]">{{ t("Review prompt methodology") }}</a> ·
         <a [routerLink]="['/app/visibility-history', organizationId, projectId]">{{ t("Comparable observation history") }}</a> ·
         <a [routerLink]="['/app/visibility-schedules', organizationId, projectId]">{{ t("Separate opt-in bounded repeats") }}</a></p>
@@ -197,7 +198,7 @@ const visibilitySamplesTurkish: Record<string, string> = {
       <p>{{ t("One explicit standard-access model/account and up to one attempted request/internal unit. Repeat manually at least24hours per set/prompt, including failed/uncertain attempts and corrections. This manual command never enables a repeat schedule, fallback, retry or background research. Token and estimated USD ceilings do not guarantee actual provider charges. Provider terms/live readiness remain unverified.") }}</p>
       <p>{{ t("Prompts/answers are private customer data under organization export/retention/deletion and up to35-day backup expiry after active deletion. store:false does not establish provider Zero Data Retention; abuse monitoring may retain content up to30days with legal/safety exceptions, and prompt caches may retain application state up to24hours. Do not submit secrets, personal data or customer exports.") }}
         <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener noreferrer">{{ t("Provider data controls") }}</a>.</p>
-      @if (loading()) { <p role="status">{{ t("Loading current project samples and choices.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project samples and choices.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (ready()) {
@@ -216,9 +217,10 @@ const visibilitySamplesTurkish: Record<string, string> = {
             </select>
             @if (selectedPrompt(); as prompt) { <p>{{ t("Intent review") }} <span lang="en">{{ prompt.intent_review_id }}</span> · <span lang="en">{{ prompt.kind }}</span>:</p><pre><span lang="">{{ prompt.text }}</span></pre>
               <p>{{ t("Repeat available at") }} <span [attr.lang]="selectedSet()?.repeat_available_at?.[prompt.key] ? 'en' : uiLanguage()">{{ selectedSet()?.repeat_available_at?.[prompt.key] || t("no previous attempt recorded") }}</span>{{ t(". The server also enforces in-flight exclusion.") }}</p> }
-            <label for="sample-model">{{ t("Explicit native standard-access text model (no default)") }}</label><select id="sample-model" name="model_id" required (change)="modelId.set(+$any($event.target).value)">
+            <label for="sample-model">{{ t("Explicit native standard-access text model (no default)") }}</label><select id="sample-model" name="model_id" required aria-describedby="sample-model-help" (change)="modelId.set(+$any($event.target).value)">
               <option value="">{{ t("Choose a model") }}</option>@for (row of models(); track row.id) { <option lang="" [value]="row.id">{{ row.name }} · {{ row.identifier }}</option> }
             </select>
+            <p class="field-help" id="sample-model-help">{{ modelAdvice('visibility') }}</p>
             <label for="sample-account">{{ t("Matching credential account") }}</label><select id="sample-account" name="account_id" required>
               <option value="">{{ t("Choose an account") }}</option>@for (row of matchingAccounts(); track row.id) { <option lang="" [value]="row.id">{{ row.label }} ({{ row.source }})</option> }
             </select>
@@ -230,7 +232,7 @@ const visibilitySamplesTurkish: Record<string, string> = {
         } @else { <p>{{ t("New samples require launch permission, a current reviewed methodology and configured native standard-access model/account. Historical evidence remains viewable with current project-read access.") }}</p> }
         <h2>{{ t("Recent sample attempts") }}</h2>
           <p>{{ t("Collection leaves answers unevaluated; only a separate human review supplies eligible mention-rate observations. Failed, incomplete, cancelled and unknown attempts are separate from completed evidence.") }}</p>
-        <ul>@for (row of jobs(); track row.id) {
+        <ul class="record-list">@for (row of jobs(); track row.id) {
           <li>{{ t("Sample") }} <span lang="en">{{ row.id }}</span> · <span lang="en">{{ row.status }}</span> · <span lang="en">{{ row.prompt_key }}</span> (<span lang="en">{{ row.prompt_kind }}</span>{{ t(") · revision") }} <span lang="en">{{ row.revision }}</span> · <span lang="en">{{ row.model_identifier }}</span> · <span lang="en">{{ row.collection_state }}</span>
             <button type="button" [disabled]="busy()" (click)="inspect(row.id)">{{ t("Inspect sample") }} <span lang="en">{{ row.id }}</span></button></li>
         } @empty { <li>{{ t("No sample attempts recorded.") }}</li> }</ul>
@@ -286,7 +288,7 @@ const visibilitySamplesTurkish: Record<string, string> = {
               </form>
             } @else { <p>{{ t("Owner/admin role is required to correct/evaluate answer evidence.") }}</p> }
             <h4>{{ t("Human correction history") }}</h4>
-            <ul>@for (review of preview.history; track review.id) { <li>{{ t("Revision") }} <span lang="en">{{ review.revision }}</span> · <span lang="en">{{ review.created_at }}</span> · {{ review.evaluated ? t("human evaluated; uncertainty still excluded") : t("unevaluated") }} · <span lang="">{{ review.review_note }}</span></li> }
+            <ul class="record-list">@for (review of preview.history; track review.id) { <li>{{ t("Revision") }} <span lang="en">{{ review.revision }}</span> · <span lang="en">{{ review.created_at }}</span> · {{ review.evaluated ? t("human evaluated; uncertainty still excluded") : t("unevaluated") }} · <span lang="">{{ review.review_note }}</span></li> }
               @empty { <li>{{ t("No human evaluation exists; no valid negative can be inferred.") }}</li> }</ul>
             @if (preview.history_has_more) { <p>{{ t("Only20 latest correction revisions are shown.") }}</p> }
             <h4>{{ t("Rates for this exact methodology revision") }}</h4>
@@ -309,13 +311,14 @@ const visibilitySamplesTurkish: Record<string, string> = {
       }
       <button type="button" [disabled]="busy()" (click)="load()">{{ t("Refresh current choices/history") }}</button>
     </section>`,
-  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]),select,textarea { width:min(100%,42rem); max-width:100% } fieldset { min-width:0 } pre { white-space:pre-wrap } section,li { overflow-wrap:anywhere } button { margin:.6rem .6rem .6rem 0 }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]),select,textarea { width:min(100%,42rem); max-width:100% } fieldset { min-width:0 } pre { white-space:pre-wrap } section,li { overflow-wrap:anywhere } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class VisibilitySamples implements OnInit {
   readonly documentTitle = signal('Private API-only answer samples');
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? visibilitySamplesTurkish[text] ?? text : text; }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(visibilitySamplesTurkish, text) : text; }
   organizationId = 0; projectId = 0; private generation = 0; private selectedJobId = 0; private pending = { input: '', key: '' };
   readonly loading = signal(true); readonly ready = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
   readonly name = signal(''); readonly canLaunch = signal(false); readonly sets = signal<PromptSet[]>([]);

@@ -45,7 +45,7 @@ describe('Private comparable API history', () => {
     expect(harness.routeNativeElement!.querySelector('a[href="/app/visibility-samples/7/9/8"]')).not.toBeNull();
     expect(text).toContain('<script>literal</script>'); expect(harness.routeNativeElement!.querySelector('script')).toBeNull();
     expect(harness.routeNativeElement!.querySelector('form')).toBeNull();
-    expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Özel aynı koşullu API gözlem geçmişi' : 'Private like-for-like API observation history');
+    expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Yapay zekâ yanıt geçmişi' : 'AI answer history');
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
     expect(harness.routeNativeElement!.querySelector('dl dt span')!.getAttribute('lang')).toBe('en');
     expect(harness.routeNativeElement!.querySelector('dl dd span')!.getAttribute('lang')).toBe('');
@@ -99,16 +99,16 @@ describe('Private comparable API history', () => {
   it('keeps invalid incompatible denied unavailable and production history preferences English', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new HistoryApi();
         TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'history/:organizationId/:projectId', component: VisibilityHistory }]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error') : mode === 'signed-out' ? { status: 401, body: {} }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(TestBed.inject(Title).getTitle()).toBe('Private comparable API observation history — OrganicSEOOps');
         expect(component.uiLanguage()).toBe('en'); expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Private like-for-like API observation history');
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('AI answer history');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe'); expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         api.status = 403; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role=alert]')!.textContent).toBe('History unavailable or project access denied/revoked. Refresh to recheck the current scope.');

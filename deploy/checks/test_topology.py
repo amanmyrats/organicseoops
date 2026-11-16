@@ -323,9 +323,10 @@ class TopologyTests(unittest.TestCase):
         for key in ("PADDLE_ENCRYPTION_KEYS", "PADDLE_ENVIRONMENT"):
             self.assertEqual(self.services["worker-default"]["environment"][key], "${" + key + ":-}")
         self.assertNotIn("PADDLE_CHECKOUT_URL", self.services["worker-default"]["environment"])
-        for service in ("worker-default", "worker-crawl", "worker-audit", "beat"):
+        for service in ("worker-crawl", "worker-audit", "beat"):
             self.assertNotIn("PROVIDER_ENCRYPTION_KEYS", self.services[service]["environment"])
-        for service in ("api", "worker-ai"):
+        # DataForSEO SERP/keyword/backlink/traffic jobs run on the default queue.
+        for service in ("api", "worker-ai", "worker-default"):
             self.assertEqual(self.services[service]["environment"]["PROVIDER_ENCRYPTION_KEYS"],
                              "${PROVIDER_ENCRYPTION_KEYS:-}")
         self.assertEqual(example["PERFORMANCE_ENCRYPTION_KEYS"], "")
@@ -443,6 +444,7 @@ class TopologyTests(unittest.TestCase):
             "./backend/jobs:/app/jobs:ro",
             "./backend/providers:/app/providers:ro",
             "./backend/integrations:/app/integrations:ro",
+            "./backend/publishing:/app/publishing:ro",
         }
         for name in backend:
             self.assertEqual(services[name]["image"], "organicseoops-backend:development")

@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -28,13 +29,12 @@ function isAssessment(value: unknown): value is Assessment {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="local-title">
       <h1 id="local-title">{{ t('Manual local business assessment') }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t('Unreviewed Turkish manual local-assessment interface draft in local development. Stored eligibility states and other screens remain English; bilingual approval is pending.') }}</p> }
-      <p><a routerLink="/app">{{ t('Return to workspace') }}</a></p>
+      <p class="back-link"><a routerLink="/app">{{ t('Return to workspace') }}</a></p>
       <p><a [routerLink]="['/app/business-profile', organizationId, projectId]">{{ t('Separate authorized Google profile/review reader') }}</a> {{ t('(response-only; live access unverified)') }}</p>
       <p><a [routerLink]="['/app/local-feedback', organizationId, projectId]">{{ t('Independent customer-owned website feedback and human reply review') }}</a></p>
       <p><a [routerLink]="['/app/local-visibility', organizationId, projectId]">{{ t('Manual location/context-specific organic-link observations') }}</a></p>
       <p>{{ t('Only details explicitly entered for this project are reviewed. No Google Business Profile account, listing, review, local ranking or location eligibility has been verified. Missing information is') }} <strong>{{ t('unknown') }}</strong>{{ t(', not an inconsistency.') }}</p>
-      @if (loading()) { <p role="status">{{ t('Loading current project business facts.') }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t('Loading current project business facts.') }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <button type="button" (click)="load()" [disabled]="busy()">{{ t('Refresh manual assessments') }}</button>
@@ -124,7 +124,7 @@ function isAssessment(value: unknown): value is Assessment {
 export class LocalAssessment implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? localAssessmentTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(localAssessmentTurkish, text) : text; }
   readonly eligibilityStates = ['unknown', 'review_needed', 'user_attested'];
   readonly loading = signal(true);
   readonly error = signal('');
@@ -284,7 +284,6 @@ export class LocalAssessment implements OnInit {
 const localAssessmentTurkish: Record<string, string> = {
   "Manual local business review": "Elle yerel işletme incelemesi",
   "Manual local business assessment": "İşletme için elle yerel değerlendirme",
-  "Unreviewed Turkish manual local-assessment interface draft in local development. Stored eligibility states and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe elle yerel değerlendirme arayüzü taslağı. Kaydedilen uygunluk durumları ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to workspace": "Çalışma alanına dön",
   "Separate authorized Google profile/review reader": "Ayrı, yetkilendirilmiş Google profil/yorum okuyucusu",
   "(response-only; live access unverified)": "(yalnızca yanıt; canlı erişim doğrulanmadı)",

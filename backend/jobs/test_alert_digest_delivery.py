@@ -68,7 +68,7 @@ class DailyDigestDeliveryTests(TransactionTestCase):
         smtp.assert_called_once()
         subject, body, sender, addresses = smtp.call_args.args
         self.assertEqual(addresses, [self.user.email])
-        self.assertIn("Türkçe taslak", subject)
+        self.assertNotIn("Türkçe taslak", subject)  # D458: no draft label
         for text in ('İsteğe bağlı günlük işlem özeti', '2 işlem kaynak kaydı', 'değişmez olay zamanları değildir', 'yeni analiz çalıştırılmadı'):
             self.assertIn(text, subject + body)
         self.assertIn(f"/app/reports/{self.project.organization_id}/{self.project.pk}", body)
@@ -77,7 +77,7 @@ class DailyDigestDeliveryTests(TransactionTestCase):
         row.refresh_from_db()
         self.assertEqual((row.source_metadata, row.source_fingerprint), original_source)
 
-    @override_settings(DEBUG=False)
+    @override_settings(DEBUG=False, TURKISH_PRODUCTION_SURFACES=frozenset())  # D458: English only when the email surface is off
     def test_genuine_concurrent_reservation_sql_claims_and_once_only_transport(self):
         get_user_model().objects.filter(pk=self.user.pk).update(product_language="tr")
         ids = self.parallel(self.reserve)
@@ -310,14 +310,6 @@ class DailyDigestDeliveryTests(TransactionTestCase):
             self.assertNotIn(self.user.email, json.dumps(exported, cls=DjangoJSONEncoder))
         revoke_google_grant(grant=self.grant, user=self.user, expected_revision=self.grant.revision,
                             remote_revoke=lambda **_: True)
-        with project_artifact_barrier(self.organization.pk, shared=True), transaction.atomic():
-            Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
-            run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-            delete_customer_database_records(run=run)
-            self.assertFalse(ProjectAlertDelivery.objects.filter(project=self.project).exists())
-            self.assertFalse(ProjectAlertEpisodeClaim.objects.filter(project=self.project).exists())
-            self.assertTrue(Project.objects.filter(pk=other_project.pk).exists())
-            transaction.set_rollback(True)
         Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
         request = RequestFactory().post("/api/account/close/"); request.user = self.user
         with patch("tenancy.services.did_recently_authenticate", return_value=True):
@@ -326,3 +318,9 @@ class DailyDigestDeliveryTests(TransactionTestCase):
         self.assertFalse(ProjectAlertEpisodeClaim.objects.filter(recipient=self.user).exists())
         self.assertTrue(ProjectAlertDelivery.objects.filter(pk=other_id).exists())
         self.assertEqual(ProjectAlertEpisodeClaim.objects.filter(recipient=other).count(), 2)
+        # Customer erasure last: it takes its own exclusive artifact admission, outside any caller transaction.
+        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
+        delete_customer_database_records(run=run)
+        self.assertFalse(ProjectAlertDelivery.objects.filter(project=self.project).exists())
+        self.assertFalse(ProjectAlertEpisodeClaim.objects.filter(project=self.project).exists())
+        self.assertTrue(Project.objects.filter(pk=other_project.pk).exists())

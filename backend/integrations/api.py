@@ -163,12 +163,30 @@ def project_sources(request, organization_id, project_id):
                 "credential_status": "reference_reserved", "sync": None, "latest_import": None,
                 "data_status": "separate_yandex_history_view", "timezone": "source_timestamp_offset"})
             continue
+        if connection.provider == "bing_webmaster":
+            from .bing_models import BingWebmasterGrant
+            grant = BingWebmasterGrant.objects.filter(project=project, organization_id=project.organization_id,
+                connection=connection, state="active", refresh_started_at__isnull=True).first()
+            ready = bool(grant and connection.state == "active" and property_matches_project(connection))
+            sources.append({"id": connection.pk, "provider": connection.provider, "property": connection.external_property_id,
+                "state": connection.state, "scope_current": ready, "scope_kind": "bing_exact_origin_site_statistics",
+                "approved_origins": [connection.external_property_id] if ready else [], "available_api_dimensions": ["date", "query"],
+                "csv_import_supported": False, "oauth_available": True, "api_sync_available": ready,
+                "coverage_available": False, "query_page_available": False,
+                "credential_status": "reference_reserved", "sync": None, "latest_import": None,
+                "data_status": "separate_bing_history_view", "timezone": "source_timestamp_offset"})
+            continue
         if connection.provider == "google_analytics_4":
             grant = GA4OAuthGrant.objects.filter(project=project, organization=project.organization,
                 credential_reference=connection.credential_reference, property_id=connection.external_property_id,
                 state=GA4OAuthGrant.State.ACTIVE).first() if connection.credential_reference else None
             scope_current = bool(grant and property_matches_project(connection))
-            ready = False  # GA4 hostName + landing path cannot establish the exact HTTPS origin.
+            # GA4 hostName + landing path cannot prove the exact HTTPS origin; only an owner/admin-confirmed
+            # stream mapping (P06-05c) for a selected verified origin enables landing sync.
+            from .ga4_mapping import active_mapping
+            mapped = sorted(origin for origin in (grant.selected_origins if scope_current else [])
+                            if active_mapping(connection, origin) is not None)
+            ready = bool(mapped) and connection.state == "active"
             sources.append({"id": connection.pk, "provider": connection.provider,
                 "property": connection.external_property_id, "state": connection.state,
                 "scope_current": scope_current, "scope_kind": "ga4_hostname_only",
@@ -177,7 +195,8 @@ def project_sources(request, organization_id, project_id):
                 "oauth_available": False, "api_sync_available": ready, "coverage_available": False,
                 "credential_status": "reference_reserved" if connection.credential_reference else "not_connected",
                 "sync": None, "latest_import": None,
-                "data_status": "exact_origin_attribution_unavailable"})
+                "mapped_origins": mapped,
+                "data_status": "attributed_via_owner_confirmed_stream_mapping" if ready else "exact_origin_attribution_unavailable"})
             continue
         latest = ImportRun.objects.filter(connection=connection).order_by("-created_at", "-id").first()
         cursor = cursors.get(connection.pk)

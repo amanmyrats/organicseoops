@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -63,7 +64,6 @@ function isReview(value: unknown, project: number): value is Review {
 const authorityProspectsTurkish: Record<string, string> = {
   "Private human authority prospects": "Özel insan otorite adayları",
   "Human authority prospects from stored research": "Kayıtlı araştırmadan insanın belirlediği otorite fırsatları",
-  "Unreviewed Turkish authority-prospect interface draft in local development. Human proposals and source excerpts retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe otorite fırsatı arayüzü taslağı. İnsan önerileri ve kaynak alıntıları özgün dillerini korur; iki dilli onay bekleniyor.",
   "Return to project evidence": "Proje kanıtlarına dönün",
   "Inspect original research": "Özgün araştırmayı inceleyin",
   "Organization": "Kuruluş",
@@ -174,12 +174,11 @@ const authorityProspectsTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="authority-title">
       <h1 id="authority-title">{{ t("Human authority prospects from stored research") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish authority-prospect interface draft in local development. Human proposals and source excerpts retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> · <a [routerLink]="['/app/research', organizationId, projectId]">{{ t("Inspect original research") }}</a></p>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> · <a [routerLink]="['/app/research', organizationId, projectId]">{{ t("Inspect original research") }}</a></p>
       <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span>{{ t(". Exact stored public-page quotes support human partnership, mention and digital-PR prospects. Relevance is your judgment. Text does not prove inbound, unlinked or lost links, publication age, complete coverage or permission to contact anyone.") }}</p>
       <p><a [routerLink]="['/app/authority-links', organizationId, projectId]">{{ t("Review separate independent human link reports and actual own-target recovery evidence") }}</a>{{ t(". Research text is never imported as link proof.") }}</p>
       <p>{{ t("No automatic fetch, AI draft, link creation or sending. Supply no contact identities, account details or secrets. Private customer records follow 90-day retained access after lapse, deletion within 30 days of closure/retention expiry, and up to 35-day backup rotation after active deletion. Declare independent rights to use and store evidence under that policy.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current sources and private prospect history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current sources and private prospect history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
       @if (!context() && !pending() && !loading()) { <button type="button" (click)="load()" [disabled]="busy()">{{ t("Reload current project") }}</button> }
@@ -290,7 +289,7 @@ const authorityProspectsTurkish: Record<string, string> = {
 export class AuthorityProspects implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? authorityProspectsTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(authorityProspectsTurkish, text) : text; }
   readonly context = signal<Context | null>(null); readonly selected = signal<Review | null>(null);
   readonly editing = signal<Review | null>(null); readonly historyRows = signal<Review[]>([]); readonly historyMore = signal(false);
   readonly sourceSelection = signal(''); readonly loading = signal(false); readonly busy = signal(false);

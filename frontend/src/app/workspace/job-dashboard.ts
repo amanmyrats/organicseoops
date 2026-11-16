@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, effect, DestroyRef, ElementRef, inject, OnDestroy, OnInit, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -12,7 +13,6 @@ const jobDashboardTurkish: Record<string, string> = {
   "Local development diagnostics": "Yerel geliştirme tanılamaları",
   "Project job progress": "Proje işi ilerlemesi",
   "Return to organization and project context": "Kuruluş ve proje bağlamına dönün",
-  "Unreviewed Turkish diagnostic-job interface draft in local development. Job states, UTC dates and technical evidence remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe tanılama işi arayüzü taslağı. İş durumları, UTC tarihleri ve teknik kanıtlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Diagnostic jobs are unavailable here.": "Burada tanılama işleri kullanılamıyor.",
   "Loading authorized project jobs.": "Yetkili proje işleri yükleniyor.",
   "Active project": "Etkin proje",
@@ -96,7 +96,6 @@ const jobDashboardTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="workspace-shell" aria-labelledby="jobs-title">
       <p class="eyebrow">{{ t("Local development diagnostics") }}</p>
       <h1 id="jobs-title">{{ t("Project job progress") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish diagnostic-job interface draft in local development. Job states, UTC dates and technical evidence remain English; bilingual approval is pending.") }}</p> }
       <a routerLink="/app">{{ t("Return to organization and project context") }}</a>
       @if (error()) { <p #errorSummary class="form-status error" role="alert" tabindex="-1">{{ t(error()) }}</p> }
       @if (message()) { <p class="form-status" role="status">{{ t(message()) }}</p> }
@@ -104,13 +103,13 @@ const jobDashboardTurkish: Record<string, string> = {
       @if (environment.production) {
         <p>{{ t("Diagnostic jobs are unavailable here.") }}</p>
       } @else if (loading()) {
-        <p role="status">{{ t("Loading authorized project jobs.") }}</p>
+        <p role="status" class="is-loading">{{ t("Loading authorized project jobs.") }}</p>
       } @else if (projectName()) {
         <div class="scope-summary"><strong>{{ t("Active project") }}</strong><span><span lang="">{{ projectName() }}</span></span></div>
         <section class="workspace-panel" aria-labelledby="recent-jobs-title">
           <h2 id="recent-jobs-title">{{ t("Recent diagnostic jobs") }}</h2>
           @if (!jobs().length) { <p>{{ t("No diagnostic jobs for this project yet.") }}</p> }
-          <ul>
+          <ul class="record-list">
             @for (job of jobs(); track job.id) {
               <li><a [routerLink]="['/app/jobs', organizationId, projectId, job.id]">{{ t("Job") }} {{ job.id }}: <span lang="en">{{ statusLabel(job.status) }}</span></a></li>
             }
@@ -124,7 +123,7 @@ const jobDashboardTurkish: Record<string, string> = {
           <p>{{ t("Schedules are local-only, cost-free and paused when first created. Missed runs do not accumulate.") }}</p>
           @if (schedulesFailed()) { <p role="alert">{{ t("Schedules are unavailable. Refresh to check their current state.") }}</p> }
           @else if (!schedules().length) { <p>{{ t("No diagnostic schedules for this project.") }}</p> }
-          <ul>
+          <ul class="record-list">
             @for (schedule of schedules(); track schedule.id) {
               <li>
                 <strong>{{ t("Schedule") }} {{ schedule.id }}:</strong> {{ t(schedule.enabled ? 'Enabled' : 'Paused') }}
@@ -222,7 +221,7 @@ export class JobDashboard implements OnInit, OnDestroy {
   readonly documentTitle = signal('Diagnostic jobs');
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? jobDashboardTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(jobDashboardTurkish, text) : text; }
   readonly environment = environment;
   readonly projectName = signal('');
   readonly role = signal('viewer');

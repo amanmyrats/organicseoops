@@ -58,8 +58,9 @@ class SupportRequestTests(TransactionTestCase):
         self.assertEqual(history["requests"], [{key: value for key, value in result["request"].items()
                                               if key not in {"question", "updates", "updates_has_more"}}])
         self.assertFalse(history["has_more"])
-        self.assertFalse(any(field in query["sql"] for query in queries for field in
-                             ('"input_snapshot"', '"config_snapshot"', '"output"', '"error_category"', '"dispatch_error"')))
+        # P03-03aj notification outbox rows carry their own delivery error_category; job fields must stay unread.
+        self.assertFalse(any(field in query["sql"] for query in queries if "tenancy_supportnotification" not in query["sql"]
+                             for field in ('"input_snapshot"', '"config_snapshot"', '"output"', '"error_category"', '"dispatch_error"')))
         for value in (private, self.owner.email, self.project.canonical_origin, "requester_id", "request_key", "no_sensitive_data"):
             self.assertNotIn(value, json.dumps(result))
         for changes in ({"question": "Different question"}, {"job_id": None}, {"category": "other"}):
@@ -219,20 +220,18 @@ class SupportRequestTests(TransactionTestCase):
         with ZipFile(BytesIO(read_private_artifact(part.storage_key))) as archive:
             self.assertEqual(json.loads(archive.read("data"))[0]["id"], request_id)
             self.assertNotIn(b"support-request-001", archive.read("data"))
-        with project_artifact_barrier(self.organization.pk, shared=True), transaction.atomic():
-            Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
-            run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-            delete_customer_database_records(run=run)
-            self.assertFalse(SupportRequest.objects.filter(pk=request_id).exists())
-            self.assertTrue(SupportRequest.objects.filter(pk=foreign).exists())
-            transaction.set_rollback(True)
         Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
         request = RequestFactory().post("/api/account/close/"); request.user = self.owner
         with patch("tenancy.services.did_recently_authenticate", return_value=True):
             close_personal_access(actor=self.owner, request=request)
         self.assertFalse(SupportRequest.objects.filter(pk=request_id).exists())
         self.assertTrue(SupportRequest.objects.filter(pk=foreign).exists())
-
+        # Customer erasure last: it takes its own exclusive artifact admission, outside any caller transaction.
+        Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
+        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
+        delete_customer_database_records(run=run)
+        self.assertFalse(SupportRequest.objects.filter(pk=request_id).exists())
+        self.assertTrue(SupportRequest.objects.filter(pk=foreign).exists())
 
 @override_settings(DEBUG=True, STORAGES=TEST_STORAGES)
 class ConcurrentSupportRequestTests(TransactionTestCase):
@@ -251,7 +250,8 @@ class ConcurrentSupportRequestTests(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             same = list(executor.map(submit, ["Original question"] * 2))
         self.assertEqual(same[0], same[1]); self.assertEqual(SupportRequest.objects.count(), 1)
-        SupportRequest.objects.all().delete()
+        from .support_ops_models import SupportNotification
+        SupportNotification.objects.all().delete(); SupportRequest.objects.all().delete()
         with ThreadPoolExecutor(max_workers=2) as executor:
             changed = list(executor.map(submit, ["Question one", "Question two"]))
         self.assertEqual(changed.count("conflict"), 1)

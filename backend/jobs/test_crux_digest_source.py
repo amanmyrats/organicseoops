@@ -152,25 +152,33 @@ class CruxDigestSourceTests(TransactionTestCase):
 
     def test_complete_collection_overflow_queries_actual_database_and_never_reads_partial_sources(self):
         self.enable(); original = self.collect()
-        with transaction.atomic(), patch("jobs.crux_digest_source.COLLECTION_LIMIT", 2):
+        # Collections take artifact admission outside any transaction, so these rows stay (no rollback).
+        with patch("jobs.crux_digest_source.COLLECTION_LIMIT", 2):
             self.collect("boundary-two")
             self.assertEqual(self.inspect()["state"], "eligible_current_material_digest_not_sent")
             self.collect("overflow-three")
             with patch("jobs.crux_digest_source.history._source", side_effect=AssertionError("incomplete")):
                 self.assertEqual(self.inspect()["state"], "unavailable_collection_overflow")
-            transaction.set_rollback(True)
         # Explicit synthetic occupancy: only SQL selection/overflow is asserted, not genuine raw-source validity.
         job_fields = {field.attname: getattr(original.job, field.attname) for field in JobRun._meta.concrete_fields if not field.primary_key}
         jobs = JobRun.objects.bulk_create([JobRun(**{**job_fields, "idempotency_key": f"overflow-{index}"}) for index in range(100)])
         fields = {field.attname: getattr(original, field.attname) for field in PerformanceObservationSnapshot._meta.concrete_fields if not field.primary_key}
         PerformanceObservationSnapshot.objects.bulk_create([PerformanceObservationSnapshot(**{**fields, "job_id": job.pk}) for job in jobs])
-        self.assertEqual(PerformanceObservationSnapshot.objects.count(), 101)
+        self.assertEqual(PerformanceObservationSnapshot.objects.count(), 103)
         with patch("jobs.crux_digest_source.history._source", side_effect=AssertionError("partial source")):
             result = self.inspect()
         self.assertEqual(result["collection_limit"], 100)
         self.assertEqual(result["state"], "unavailable_collection_overflow")
         self.assertIsNone(result["source_fingerprint"])
         self.assertEqual(result["sources"], []); self.assertEqual(result["episodes"], [])
+
+    def late_row(self, source):
+        """A later snapshot committed by another worker mid-read (direct insert; no artifact admission inside a transaction)."""
+        job_fields = {field.attname: getattr(source.job, field.attname) for field in JobRun._meta.concrete_fields if not field.primary_key}
+        job = JobRun.objects.bulk_create([JobRun(**{**job_fields, "idempotency_key": "late-row"})])[0]
+        fields = {field.attname: getattr(source, field.attname) for field in PerformanceObservationSnapshot._meta.concrete_fields if not field.primary_key}
+        PerformanceObservationSnapshot.objects.bulk_create([PerformanceObservationSnapshot(**{**fields, "job_id": job.pk,
+            "collected_at": source.collected_at + timedelta(hours=1)})])
 
     def test_full_unselected_original_metadata_pin_and_final_collection_raw_and_selection_drift(self):
         self.enable(); old = self.collect("old"); new = self.collect("new", at=self.start + timedelta(hours=1))
@@ -186,7 +194,7 @@ class CruxDigestSourceTests(TransactionTestCase):
         original = digest.exact.current_exact_crux_delivery_source
         mutations = [lambda: Artifact.objects.filter(pk=old.raw_artifact_id).update(size_bytes=old.raw_artifact.size_bytes + 1),
                      lambda: PerformanceObservationSnapshot.objects.filter(pk=old.pk).update(collected_at=old.collected_at + timedelta(microseconds=1)),
-                     lambda: self.collect("late-row", at=self.start + timedelta(hours=2)),
+                     lambda: self.late_row(new),
                      lambda: JobRun.objects.filter(pk=self.job.pk).update(retry_of_id=new.job_id)]
         for mutate in mutations:
             with self.subTest(mutate=mutate), transaction.atomic():

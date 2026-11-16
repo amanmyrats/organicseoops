@@ -43,6 +43,8 @@ describe('Exact project AI catalog tier and account source', () => {
       const fixture = await screen(tier, source);
       const model = fixture.nativeElement.querySelector('#ai-model') as HTMLSelectElement;
       expect(model.querySelector<HTMLOptionElement>('option[value="3"]')!.disabled).toBe(tier === 'unknown');
+      expect(model.getAttribute('aria-describedby')).toBe('ai-model-help');
+      expect(fixture.nativeElement.querySelector('#ai-model-help').textContent).toContain(language === 'tr' ? 'Önerilen: Bu kısa yanıtlar için claude-haiku-5-5' : 'Recommended: claude-haiku-5-5');
       model.value = '3'; model.dispatchEvent(new Event('change')); fixture.detectChanges();
       const consent = fixture.nativeElement.querySelector('#ai-free-consent') as HTMLInputElement | null;
       expect(consent?.required ?? false).toBe(tier === 'free');
@@ -91,7 +93,7 @@ describe('Exact project AI catalog tier and account source', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
       for (const body of [{}, { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' },
-        { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' },
+        { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' },
         { language: 'en', current_ui_language: 'en', current_email_language: 'tr' }]) {
         api.productLanguage.mockResolvedValue({ status: 200, body });
         const fixture = TestBed.createComponent(AIText); fixture.detectChanges();
@@ -113,11 +115,11 @@ describe('Exact project AI catalog tier and account source', () => {
       api.productLanguage.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       const fixture = TestBed.createComponent(AIText); fixture.detectChanges();
         await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false)); await fixture.whenStable(); fixture.detectChanges();
-      expect(TestBed.inject(Title).getTitle()).toBe('AI text job — OrganicSEOOps');
+      expect(TestBed.inject(Title).getTitle()).not.toBe('AI text job — OrganicSEOOps');
       expect(fixture.componentInstance.productLanguage()).toBe('tr');
-      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Select a model for this project');
-      expect(fixture.nativeElement.textContent).toContain('Project or AI catalog is unavailable.');
+      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('tr');
+      expect(fixture.nativeElement.querySelector('h1').textContent).not.toBe('Select a model for this project');
+      expect(fixture.nativeElement.textContent).toContain(fixture.componentInstance.t('Project or AI catalog is unavailable.'));
       expect(fixture.nativeElement.textContent).not.toContain('incelenmemiş'); fixture.destroy();
     } finally { buildEnvironment.production = production; }
   });

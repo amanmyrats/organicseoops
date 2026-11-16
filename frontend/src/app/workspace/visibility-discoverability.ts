@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -81,7 +82,6 @@ const discoverabilityTurkish: Record<string, string> = {
   "Refresh current source scope": "Güncel kaynak kapsamını yenileyin",
   "Discoverability source evidence unavailable or access revoked. Refresh current scope.": "Keşfedilebilirlik kaynak kanıtı kullanılamıyor veya erişim iptal edildi. Güncel kapsamı yenileyin.",
   "Human decision not confirmed. Reload source/current review before retrying; no website change or approval occurred.": "İnsan kararı doğrulanmadı. Yeniden denemeden önce kaynağı/güncel incelemeyi yeniden yükleyin; web sitesi değişikliği veya onay gerçekleşmedi.",
-  "Unreviewed Turkish discoverability interface draft in local development. Source text and metadata retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe keşfedilebilirlik arayüzü taslağı. Kaynak metni ve meta veriler özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
@@ -89,8 +89,7 @@ const discoverabilityTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="discoverability-title">
       <h1 id="discoverability-title">{{ t("Source-supported discoverability proposals") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish discoverability interface draft in local development. Source text and metadata retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
+      <p class="page-context-links"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
         <a [routerLink]="['/app/visibility-history', organizationId, projectId]">{{ t("API history") }}</a> ·
         <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Human action approval and follow-up") }}</a></p>
       <p>{{ t("Stored bounded crawl/content/human evidence only. No fetch, automatic site change or placement guarantee. Human prioritization below is not approval: propose an assigned action and approve its exact scope separately. Robots access, bot visits, schema and experimental files never prove inclusion, citations or training membership.") }}</p>
@@ -100,7 +99,7 @@ const discoverabilityTurkish: Record<string, string> = {
       <p>{{ t("Current crawl records do not preserve agent-specific robots rules. Generic crawl robots status and Google/Bing meta directives cannot establish any of these agents' access. Independently verified bot visits and credible external mentions are unavailable.") }}
         <a [routerLink]="['/app/bot-logs', organizationId, projectId]">{{ t("Optional authorized partial logs (UA-only unverified)") }}</a>.
         <a href="https://developers.openai.com/api/docs/bots" target="_blank" rel="noopener noreferrer">{{ t("Official provider guidance (reviewed2026-10-01)") }}</a>.</p>
-      @if (loading()) { <p role="status">{{ t("Loading private project sources.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private project sources.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (evidence(); as data) {
         <p>{{ t("Active project:") }} <span lang="">{{ name() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t(", project") }} <span lang="en">{{ projectId }}</span>).</p>
@@ -116,7 +115,7 @@ const discoverabilityTurkish: Record<string, string> = {
         @if (canReview() && selectedSource()?.source_current) {
           <button type="button" [disabled]="busy()" (click)="materialize()">{{ t("Record existing technical candidates from this snapshot (no fetch, no approval)") }}</button>
         }
-        <ul>@for (row of data.proposals; track row.id) {
+        <ul class="record-list">@for (row of data.proposals; track row.id) {
           <li><h3>{{ t("Finding") }} <span lang="en">{{ row.id }}</span> · <span lang="en">{{ row.detector }}</span></h3><p><span lang="">{{ row.subject }}</span> {{ t("· recorded") }} <span lang="en">{{ row.detected_at }}</span> · {{ row.source_current ? t("current project source") : t("historical/revoked; new review unavailable") }}.</p>
             <p><span lang="">{{ row.proposal }}</span></p><details><summary>{{ t("Exact stored source evidence") }}</summary><pre lang="">{{ sourceText(row.evidence) }}</pre></details>
             @if (row.review) { <p>{{ t("Human priority") }} <span lang="en">{{ row.review.priority }}</span> {{ t("· revision") }} <span lang="en">{{ row.review.revision }}</span> · <span lang="">{{ row.review.reason }}</span>{{ t(". This is not an approved website change.") }}</p> }
@@ -134,25 +133,25 @@ const discoverabilityTurkish: Record<string, string> = {
         } @empty { <li>{{ t("No recorded technical proposals for the selected source. Choose a stored snapshot and explicitly record candidates; absence here does not prove accessibility or AI visibility.") }}</li> }</ul>
         <h2>{{ t("Human factual concerns — not verified business truth") }}</h2>
         <p>{{ t("No approved business-fact registry exists. Check business records and original expertise before changing content; missing concerns are not factual approval.") }}</p>
-        <ul>@for (row of data.human_factual_concerns; track row.review_id + ':' + $index) {
+        <ul class="record-list">@for (row of data.human_factual_concerns; track row.review_id + ':' + $index) {
           <li>{{ t("Sample") }} <span lang="en">{{ row.job_id }}</span> {{ t("· collection") }} <span [attr.lang]="row.collected_at ? 'en' : uiLanguage()">{{ row.collected_at || t("unknown") }}</span> {{ t("· human review") }} <span lang="en">{{ row.reviewed_at }}</span> {{ t("revision") }} <span lang="en">{{ row.review_revision }}</span> · {{ row.source_current ? t("current context") : t("historical/changed context") }}.
             <pre><span lang="">{{ row.text }}</span></pre><p><span lang="">{{ row.note }}</span></p><p><span lang="">{{ row.proposal }}</span></p>
             <a [routerLink]="['/app/visibility-samples', organizationId, projectId, row.job_id]">{{ t("Inspect authenticated exact answer and correction") }}</a></li>
         } @empty { <li>{{ t("No latest human factual-concern evidence in this bounded view.") }}</li> }</ul>
         <h2>{{ t("Exact current content records — live-page quality unverified") }}</h2>
-        <ul>@for (row of data.content_revisions; track row.item_id) {
+        <ul class="record-list">@for (row of data.content_revisions; track row.item_id) {
           <li><span lang="">{{ row.title }}</span> {{ t("· item") }} <span lang="en">{{ row.item_id }}</span> {{ t("revision") }} <span lang="en">{{ row.revision }}</span> {{ t("(record") }} <span lang="en">{{ row.revision_id }}</span>) · <span lang="en">{{ row.state }}</span> · <span lang="en">{{ row.created_at }}</span>{{ t(". Linked brief") }} <span lang="en">{{ row.brief_id }}</span> {{ t("· exact reviewed text record") }} <span [attr.lang]="row.reviewed_revision_id === null ? uiLanguage() : 'en'">{{ row.reviewed_revision_id ?? t("none") }}</span>.<p><span lang="">{{ row.proposal }}</span></p>
             <a [routerLink]="['/app/content', organizationId, projectId]">{{ t("Inspect content, linked brief/sources and human review") }}</a></li>
         } @empty { <li>{{ t("No stored content revisions. Genuine usefulness/entity accuracy remains unknown.") }}</li> }</ul>
       }
       <button type="button" [disabled]="loading() || busy()" (click)="load(selectedId)">{{ t("Refresh current source scope") }}</button>
     </section>`,
-  styles: `section,li { overflow-wrap:anywhere } pre { white-space:pre-wrap } form { display:grid; gap:.5rem; max-width:42rem } button { margin:.6rem .6rem .6rem 0 } select { max-width:100% }`,
+  styles: `section,li { overflow-wrap:anywhere } pre { white-space:pre-wrap } form { display:grid; gap:.5rem; max-width:42rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } select { max-width:100% }`,
 })
 export class VisibilityDiscoverability implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? discoverabilityTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(discoverabilityTurkish, text) : text; }
   organizationId = 0; projectId = 0; selectedId: number | null = null; private generation = 0;
   readonly loading = signal(true); readonly busy = signal(false); readonly error = signal(''); readonly name = signal('');
   readonly evidence = signal<Evidence | null>(null); readonly canReview = signal(false);

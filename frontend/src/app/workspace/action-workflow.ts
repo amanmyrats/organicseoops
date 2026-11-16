@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -63,10 +64,9 @@ const nextStates: Record<string, string[]> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="actions-title">
       <h1 id="actions-title">{{ t("Assigned SEO actions and manual change history") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish action interface draft in local development. Stored source/status values, mixed source labels and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a routerLink="/app">{{ t("Return to workspace") }}</a> · <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review intent and page mapping") }}</a></p>
+      <p class="back-link"><a routerLink="/app">{{ t("Return to workspace") }}</a> · <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review intent and page mapping") }}</a></p>
       <p>{{ t("Proposals require an authorized human approval. Implementation, technical verification and observed outcome are separate records. None of these controls changes a website, publishes content or proves uplift.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current project actions.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project actions.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh action history") }}</button>
@@ -202,7 +202,7 @@ const nextStates: Record<string, string[]> = {
 export class ActionWorkflow implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? actionTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(actionTurkish, text) : text; }
   readonly actionKinds = ['keep', 'refresh', 'merge', 'redirect', 'retire', 'create'];
   readonly loading = signal(true);
   readonly error = signal('');
@@ -471,7 +471,8 @@ export class ActionWorkflow implements OnInit {
                  && (item['evidence'] as Record<string, unknown>)['dimension'] === 'page')
                 || Number.isSafeInteger(item['source_diagnostics_id'])
                 || Number.isSafeInteger(item['source_indexation_id'])
-                || Number.isSafeInteger(item['source_performance_id']))) {
+                || Number.isSafeInteger(item['source_performance_id'])
+                || Number.isSafeInteger(item['source_ga4_landing_id']))) {
           sourceOptions.push({ id: `opportunity:${(review as Record<string, unknown>)['id']}`,
             label: `Reviewed page finding: ${item['subject']}`, actionKind: '' });
         }
@@ -692,7 +693,6 @@ function validateUsefulnessHistory(body: Record<string, unknown>, organizationId
 const actionTurkish: Readonly<Record<string, string>> = {
   "Human SEO action history": "İnsan SEO eylem geçmişi",
   "Assigned SEO actions and manual change history": "Atanmış SEO eylemleri ve elle tutulan değişiklik geçmişi",
-  "Unreviewed Turkish action interface draft in local development. Stored source/status values, mixed source labels and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe eylem arayüzü taslağı. Kayıtlı kaynak/durum değerleri, karma kaynak etiketleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to workspace": "Çalışma alanına dön",
   "Review intent and page mapping": "Niyet ve sayfa eşlemesini incele",
   "Proposals require an authorized human approval. Implementation, technical verification and observed outcome are separate records. None of these controls changes a website, publishes content or proves uplift.": "Öneriler yetkili insan onayı gerektirir. Uygulama, teknik doğrulama ve gözlenen sonuç ayrı kayıtlardır. Bu kontrollerin hiçbiri web sitesini değiştirmez, içerik yayımlamaz veya iyileşmeyi kanıtlamaz.",

@@ -1,8 +1,10 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
+import { SearchPerformance } from './search-performance';
 import { environment } from '../../environments/environment';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
@@ -18,85 +20,84 @@ type Local = { location_label: string; eligibility: string; source_current: bool
 
 @Component({
   selector: 'app-project-dashboard',
-  imports: [RouterLink],
+  imports: [RouterLink, SearchPerformance],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="dashboard-title">
-      <h1 id="dashboard-title">{{ t("What matters, why, and the next human action") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish dashboard interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a routerLink="/app">{{ t("Return to organization and project selection") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Loading this project's evidence. Earlier project data is cleared.") }}</p> }
+      <h1 id="dashboard-title">{{ t("Dashboard") }}</h1>
+      <p class="back-link"><a routerLink="/app">{{ t("Return to organization and project selection") }}</a></p>
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading this project's evidence. Earlier project data is cleared.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
-        <p><strong lang="">{{ projectName() }}</strong>. {{ t("Current source observations, human priorities and actions appear separately. No composite SEO score, universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.") }}</p>
-        <p>{{ t("Organization access:") }} <span lang="en">{{ accessState() || 'unavailable' }}</span>. {{ t("Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.") }}</p>
-        @if (accessError()) { <p role="alert">{{ t("Entitlement state unavailable; do not assume this project can launch work.") }}</p> }
-        <nav [attr.aria-label]="t('Project review destinations')">
-          <a [routerLink]="['/app/yandex', organizationId, projectId]">{{ t('Import and inspect Yandex Webmaster exports') }}</a>
-          <a [routerLink]="['/app/backlinks', organizationId, projectId]">{{ t('Inspect external backlink index observations') }}</a>
-          <a [routerLink]="['/app/keywords', organizationId, projectId]">{{ t('Inspect external keyword discovery and estimates') }}</a>
-          <a [routerLink]="['/app/serp', organizationId, projectId]">{{ t('Track and inspect scheduled search-result observations') }}</a>
-          <a [routerLink]="['/app/repositories', organizationId, projectId]">{{ t('Manage explicit repository connections') }}</a>
-          <a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t('Collect read-only repository observations') }}</a>
-          <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Review source configuration and full findings") }}</a>
-          <a [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Review first-audit progress and bounded next actions") }}</a>
-          <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review intent/page mapping") }}</a>
-          <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Review assigned actions and outcomes") }}</a>
-          <a [routerLink]="['/app/local', organizationId, projectId]">{{ t("Review user-entered local business facts") }}</a>
-          <a [routerLink]="['/app/local-feedback', organizationId, projectId]">{{ t("Review independent website feedback and exact human replies") }}</a>
-          <a [routerLink]="['/app/local-visibility', organizationId, projectId]">{{ t("Review manual local organic-link observations") }}</a>
-          <a [routerLink]="['/app/business-profile', organizationId, projectId]">{{ t("Authorized response-only Google profile/reviews") }}</a>
-          <a [routerLink]="['/app/reports', organizationId, projectId]">{{ t("Export project evidence and manage report shares") }}</a>
-          <a [routerLink]="['/app/ai-text', organizationId, projectId]">{{ t("Inspect separately budgeted AI jobs and known/estimated costs") }}</a>
-          <a [routerLink]="['/app/research', organizationId, projectId]">{{ t("Research a selected topic from approved sources") }}</a>
-          <a [routerLink]="['/app/authority-prospects', organizationId, projectId]">{{ t("Review human authority prospects from exact stored research") }}</a>
-          <a [routerLink]="['/app/authority-links', organizationId, projectId]">{{ t("Review independent human link reports and separate own-target recovery evidence") }}</a>
-          <a [routerLink]="['/app/authority-link-sources', organizationId, projectId]">{{ t("Request separately permissioned selected static-link verification") }}</a>
-          <a [routerLink]="['/app/competitor-page-destinations', organizationId, projectId]">{{ t("Inspect separately selected competitor page same-origin references") }}</a>
-          <a [routerLink]="['/app/competitor-lighthouse', organizationId, projectId]">{{ t("Inspect a separately selected competitor Lighthouse lab sample") }}</a>
-          <a [routerLink]="['/app/competitor-page-formats', organizationId, projectId]">{{ t("Inspect separately selected competitor static content-element counts") }}</a>
-          <a [routerLink]="['/app/competitor-page-dates', organizationId, projectId]">{{ t("Inspect separately selected competitor page article date declarations") }}</a>
-          <a [routerLink]="['/app/competitor-page-headings', organizationId, projectId]">{{ t("Inspect separately selected competitor page literal headings") }}</a>
-          <a [routerLink]="['/app/competitor-heading-topics', organizationId, projectId]">{{ t("Review unverified topic hypotheses from one saved heading observation") }}</a>
-          <a [routerLink]="['/app/competitor-pages', organizationId, projectId]">{{ t("Inspect separately selected competitor page metadata") }}</a>
-          <a [routerLink]="['/app/competitor-roots', organizationId, projectId]">{{ t("Inspect separately selected competitor root metadata") }}</a>
-          <a [routerLink]="['/app/competitor-schema-roots', organizationId, projectId]">{{ t("Inspect separately selected competitor schema type labels") }}</a>
-          <a [routerLink]="['/app/competitor-links-roots', organizationId, projectId]">{{ t("Inspect separately selected competitor root link categories") }}</a>
-          <a [routerLink]="['/app/topics', organizationId, projectId]">{{ t("Discover and review source-backed topic candidates") }}</a>
-          <a [routerLink]="['/app/visibility', organizationId, projectId]">{{ t("Review API-only visibility prompt methodology") }}</a>
-          <a [routerLink]="['/app/visibility-samples', organizationId, projectId]">{{ t("Inspect private manual API-only answer samples") }}</a>
-          <a [routerLink]="['/app/visibility-schedules', organizationId, projectId]">{{ t("Manage separate opt-in bounded API repeats") }}</a>
-          <a [routerLink]="['/app/visibility-history', organizationId, projectId]">{{ t("Compare like-for-like API observation history") }}</a>
-          <a [routerLink]="['/app/visibility-manual', organizationId, projectId]">{{ t("Review separate independently permitted human answer reports") }}</a>
-          <a [routerLink]="['/app/visibility-discoverability', organizationId, projectId]">{{ t("Review source-supported discoverability proposals") }}</a>
-          <a [routerLink]="['/app/bot-logs', organizationId, projectId]">{{ t("Inspect authorized partial bot-log requests") }}</a>
-          <a [routerLink]="['/app/passive-headers', organizationId, projectId]">{{ t("Verify exact origin and explicitly inspect public response headers") }}</a>
-          <a [routerLink]="['/app/passive-tls', organizationId, projectId]">{{ t("Separately permit and inspect one exact TLS handshake") }}</a>
-          <a [routerLink]="['/app/passive-resources', organizationId, projectId]">{{ t("Separately permit and inspect static resource-reference candidates") }}</a>
-          <a [routerLink]="['/app/passive-redirects', organizationId, projectId]">{{ t("Separately permit and inspect first-response Location metadata") }}</a>
-          <a [routerLink]="['/app/passive-http-redirects', organizationId, projectId]">{{ t("Separately verify and inspect plaintext HTTP Location metadata") }}</a>
-          <a [routerLink]="['/app/passive-redirect-chain', organizationId, projectId]">{{ t("Separately permit exact redirect targets and inspect a bounded original chain") }}</a>
-          <a [routerLink]="['/app/briefs', organizationId, projectId]">{{ t("Review private sourced content briefs") }}</a>
-          <a [routerLink]="['/app/content', organizationId, projectId]">{{ t("Write and review private content revisions") }}</a>
-          <a [routerLink]="['/app/content-lifecycle', organizationId, projectId]">{{ t("Review substantive content quality and separate human lifecycle proposals") }}</a>
-          @if (!environment.production) { <a [routerLink]="['/app/jobs', organizationId, projectId]">{{ t("Diagnostic job progress (development)") }}</a> }
-        </nav>
-        <section aria-labelledby="sources-title">
+        <p class="dash-lead"><strong lang="">{{ projectName() }}</strong>. {{ t("Current source observations, human priorities and actions appear separately. No composite SEO score, universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.") }}</p>
+        <p class="dash-access">{{ t("Organization access:") }} <span class="status-pill" [class.is-success]="accessState() === 'active'" [class.is-warning]="accessState() && accessState() !== 'active'" lang="en">{{ accessState() || 'unavailable' }}</span></p>
+        <p class="dash-access-note">{{ t("Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.") }}</p>
+        @if (accessError()) { <p role="alert" class="alert alert-warning">{{ t("Entitlement state unavailable; do not assume this project can launch work.") }}</p> }
+        <ul class="metric-grid dash-metrics" [attr.aria-label]="t('Project at a glance')">
+          <li class="metric-tile"><span class="metric-label">{{ t("Current sources") }}</span>
+            <span class="metric-value">{{ sourceError() ? '—' : currentSourceCount() + ' / ' + sources().length }}</span>
+            <span class="metric-hint">{{ t(sourceError() ? 'Unavailable, not zero' : 'Active in current project scope') }}</span></li>
+          <li class="metric-tile"><span class="metric-label">{{ t("Finding candidates") }}</span>
+            <span class="metric-value">{{ findingError() ? '—' : findings().length + (findingTruncated() ? '+' : '') }}</span>
+            <span class="metric-hint">{{ findingError() ? t('Unavailable, not zero') : highPriorityCount() + ' ' + t('high human priority') }}</span></li>
+          <li class="metric-tile"><span class="metric-label">{{ t("Open actions") }}</span>
+            <span class="metric-value">{{ actionError() ? '—' : openActionCount() }}</span>
+            <span class="metric-hint">{{ actionError() ? t('Unavailable, not zero') : actions().length + ' ' + t('recorded in total') }}</span></li>
+          <li class="metric-tile"><span class="metric-label">{{ t("Local reviews") }}</span>
+            <span class="metric-value">{{ localError() ? '—' : locals().length }}</span>
+            <span class="metric-hint">{{ t(localError() ? 'Unavailable, not zero' : 'User-entered locations') }}</span></li>
+        </ul>
+        @if (!sourceError()) {
+          <section class="card dash-perf" [attr.aria-labelledby]="searchSource() ? 'sp-title-' + searchSource()!.id : 'dash-perf-title'">
+            @if (searchSource(); as source) {
+              <app-search-performance [organizationId]="organizationId" [projectId]="projectId" [connectionId]="source.id"
+                [language]="uiLanguage()" [compact]="true" />
+              <p class="dash-perf-link"><a [routerLink]="['/app/search-console', organizationId, projectId]">{{ t("Open Google Search Console for top queries, pages and syncs") }}</a></p>
+            } @else {
+              <h2 id="dash-perf-title">{{ t("Google search performance") }}</h2>
+              <div class="empty-state">
+                <strong>{{ t("See clicks and impressions over time") }}</strong>
+                <p>{{ t("Connect Google Search Console or import its CSV exports to chart this website’s search performance.") }}</p>
+                <a class="button-link" [routerLink]="['/app/search-console', organizationId, projectId]">{{ t("Connect Google Search Console") }}</a>
+              </div>
+            }
+          </section>
+        }
+        <div class="dash-next"><nav [attr.aria-label]="t('Project review destinations')">
+          <h2 class="dash-next-title">{{ t("Next steps") }}</h2>
+          <div class="link-grid">
+            <a [routerLink]="['/app/findings', organizationId, projectId]">{{ t("Review findings and set human priorities") }}</a>
+            <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Connect and manage data sources") }}</a>
+            <a [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Review first-audit progress and bounded next actions") }}</a>
+            <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Review assigned actions and outcomes") }}</a>
+            <a [routerLink]="['/app/reports', organizationId, projectId]">{{ t("Export project evidence and manage report shares") }}</a>
+            @if (!environment.production) { <a [routerLink]="['/app/jobs', organizationId, projectId]">{{ t("Diagnostic job progress (development)") }}</a> }
+          </div>
+          <p class="dash-more">{{ t("Every other area — search engines, market research, content, local, authority, AI visibility, technical checks, competitors and repository — is in the workspace menu.") }}</p>
+        </nav></div>
+        <div class="dash-grid">
+        <section class="card dash-card" aria-labelledby="sources-title">
           <h2 id="sources-title">{{ t("Sources and freshness") }}</h2>
-          <label for="source-filter">{{ t("Filter sources by availability") }}</label>
-          <select id="source-filter" [value]="sourceFilter()" (change)="sourceFilter.set($any($event.target).value)">
-            <option value="all">{{ t("All source states") }}</option><option value="current">{{ t("Current scope") }}</option>
-            <option value="unavailable">{{ t("Disconnected, stale or unavailable") }}</option>
-          </select>
-          <label for="provider-filter">{{ t("Filter by recorded provider") }}</label>
-          <select id="provider-filter" [value]="providerFilter()" (change)="providerFilter.set($any($event.target).value)">
-            <option value="all">{{ t("All providers") }}</option>
-            @for (provider of providerChoices(); track provider) { <option lang="en" [value]="provider">{{ provider }}</option> }
-          </select>
+          <div class="filter-bar">
+            <div class="field">
+              <label for="source-filter">{{ t("Filter sources by availability") }}</label>
+              <select id="source-filter" [value]="sourceFilter()" (change)="sourceFilter.set($any($event.target).value)">
+                <option value="all">{{ t("All source states") }}</option><option value="current">{{ t("Current scope") }}</option>
+                <option value="unavailable">{{ t("Disconnected, stale or unavailable") }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="provider-filter">{{ t("Filter by recorded provider") }}</label>
+              <select id="provider-filter" [value]="providerFilter()" (change)="providerFilter.set($any($event.target).value)">
+                <option value="all">{{ t("All providers") }}</option>
+                @for (provider of providerChoices(); track provider) { <option lang="en" [value]="provider">{{ provider }}</option> }
+              </select>
+            </div>
+          </div>
           @if (sourceError()) { <p role="alert">{{ t("Source status unavailable; no missing source is treated as zero activity.") }}</p> }
           @else if (!sources().length) { <p>{{ t("No source record is connected. Manual onboarding and labeled CSV evidence remain possible where configured.") }}</p> }
           @else {
             @if (!filteredSources().length) { <p>{{ t("No sources match this filter; other source states remain available above.") }}</p> }
-            <ul>@for (source of filteredSources(); track source.id) {
+            <ul class="record-list">@for (source of filteredSources(); track source.id) {
               <li><span lang="en">{{ source.provider }} · {{ source.state }}</span> · {{ t(source.scope_current ? 'current project scope' : 'stale/foreign scope unavailable') }}.
                 @if (source.latest_import) { <span> {{ t("Latest file") }} <span lang="en">{{ source.latest_import.status }} / {{ source.latest_import.coverage_state }}</span>, {{ t("through") }} {{ source.latest_import.date_end }}. {{ t("Provider completeness") }} <span lang="en">{{ source.latest_import.source_completeness }}</span>.</span> }
                 @if (source.sync) { <span> {{ t("API sync") }} <span lang="en">{{ source.sync.status }}</span>; {{ t("reported fresh through") }} {{ source.sync.fresh_through || t('unknown') }}; {{ t("quota") }} <span lang="en">{{ source.sync.quota_state || 'unknown' }}</span>; {{ t("error") }} <span lang="en">{{ source.sync.error_category }}</span>{{ source.sync.error_category ? '' : t('none recorded') }}.</span> }
@@ -105,21 +106,33 @@ type Local = { location_label: string; eligibility: string; source_current: bool
             }</ul>
           }
         </section>
-        <section aria-labelledby="priorities-title">
+        <section class="card dash-card" aria-labelledby="local-title">
+          <h2 id="local-title">{{ t("Local business context") }}</h2>
+          @if (localError()) { <p role="alert">{{ t("Manual business review unavailable.") }}</p> }
+          @else if (!locals().length) { <p>{{ t("No user-entered local assessment. Missing listing/profile facts are unknown, not an inconsistency.") }}</p> }
+          @else { <p>{{ locals().length }} {{ t("manual review location(s). Provider profile eligibility and reviews remain unverified; changed configuration makes an older review stale.") }}</p> }
+        </section>
+        <section class="card dash-card dash-wide" aria-labelledby="priorities-title">
           <h2 id="priorities-title">{{ t("Evidence candidates and human priority") }}</h2>
           <p>{{ t("Observed rising/declining rows are only recorded comparable source candidates, not complete traffic trends. No provider access or sufficiently complete history is inferred from an empty list.") }}</p>
-          <label for="priority-filter">{{ t("Filter human-reviewed priority") }}</label>
-          <select id="priority-filter" [value]="priorityFilter()" (change)="priorityFilter.set($any($event.target).value)">
-            <option value="all">{{ t("All priorities") }}</option><option value="high">{{ t("High") }}</option><option value="medium">{{ t("Medium") }}</option>
-            <option value="low">{{ t("Low") }}</option><option value="unprioritized">{{ t("Not reviewed") }}</option>
-          </select>
-          <label for="finding-date-filter">{{ t("Finding recorded on or after this UTC date") }}</label>
-          <input id="finding-date-filter" type="date" [value]="findingSince()" (change)="findingSince.set($any($event.target).value)" />
+          <div class="filter-bar">
+            <div class="field">
+              <label for="priority-filter">{{ t("Filter human-reviewed priority") }}</label>
+              <select id="priority-filter" [value]="priorityFilter()" (change)="priorityFilter.set($any($event.target).value)">
+                <option value="all">{{ t("All priorities") }}</option><option value="high">{{ t("High") }}</option><option value="medium">{{ t("Medium") }}</option>
+                <option value="low">{{ t("Low") }}</option><option value="unprioritized">{{ t("Not reviewed") }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="finding-date-filter">{{ t("Finding recorded on or after this UTC date") }}</label>
+              <input id="finding-date-filter" type="date" [value]="findingSince()" (change)="findingSince.set($any($event.target).value)" />
+            </div>
+          </div>
           @if (findingError()) { <p role="alert">{{ t("Finding evidence unavailable; this is not “no issues found”.") }}</p> }
           @else if (!findings().length) { <p>{{ t("No stored finding candidates for this project. No clean audit is implied.") }}</p> }
           @else {
             @if (!filteredFindings().length) { <p>{{ t("No finding candidate matches this filter; do not infer a clean audit.") }}</p> }
-            <ul>@for (finding of filteredFindings(); track finding.id) {
+            <ul class="record-list">@for (finding of filteredFindings(); track finding.id) {
               <li><strong lang="">{{ finding.subject }}</strong> · <span lang="en">{{ finding.detector }}</span>.
                 @if (finding.review) { {{ t("Human priority") }} <span lang="en">{{ finding.review.priority }}</span>, {{ t("effort") }} <span lang="en">{{ finding.review.estimated_effort }}</span>, {{ t("business relevance") }} <span lang="en">{{ finding.review.business_relevance }}</span>. }
                 @else { {{ t("Not prioritized by a human") }}. }
@@ -134,20 +147,24 @@ type Local = { location_label: string; eligibility: string; source_current: bool
           }
           @if (findingTruncated()) { <p>{{ t("Only the 50 most recent finding candidates are shown. Use the detailed evidence screen for context.") }}</p> }
         </section>
-        <section aria-labelledby="actions-title">
+        <section class="card dash-card dash-wide" aria-labelledby="actions-title">
           <h2 id="actions-title">{{ t("Manual actions and outcome limits") }}</h2>
-          <label for="action-filter">{{ t("Filter manual action state") }}</label>
-          <select id="action-filter" [value]="actionFilter()" (change)="actionFilter.set($any($event.target).value)">
-            <option value="all">{{ t("All states") }}</option><option value="proposed">{{ t("Proposed") }}</option>
-            <option value="accepted">{{ t("Accepted") }}</option><option value="in_progress">{{ t("In progress") }}</option>
-            <option value="implemented">{{ t("Implementation logged") }}</option><option value="verified">{{ t("Technical review recorded") }}</option>
-            <option value="outcome_reviewed">{{ t("Outcome reviewed") }}</option><option value="dismissed">{{ t("Dismissed") }}</option>
-          </select>
+          <div class="filter-bar">
+            <div class="field">
+              <label for="action-filter">{{ t("Filter manual action state") }}</label>
+              <select id="action-filter" [value]="actionFilter()" (change)="actionFilter.set($any($event.target).value)">
+                <option value="all">{{ t("All states") }}</option><option value="proposed">{{ t("Proposed") }}</option>
+                <option value="accepted">{{ t("Accepted") }}</option><option value="in_progress">{{ t("In progress") }}</option>
+                <option value="implemented">{{ t("Implementation logged") }}</option><option value="verified">{{ t("Technical review recorded") }}</option>
+                <option value="outcome_reviewed">{{ t("Outcome reviewed") }}</option><option value="dismissed">{{ t("Dismissed") }}</option>
+              </select>
+            </div>
+          </div>
           @if (actionError()) { <p role="alert">{{ t("Action history unavailable; no implementation or outcome can be assumed.") }}</p> }
           @else if (!actions().length) { <p>{{ t("No approved or recorded human action yet; a candidate is not an implementation.") }}</p> }
           @else {
             @if (!filteredActions().length) { <p>{{ t("No action has this recorded state.") }}</p> }
-            <ul>@for (action of filteredActions(); track action.action_id) {
+            <ul class="record-list">@for (action of filteredActions(); track action.action_id) {
               <li><span lang="en">{{ action.action_kind }} · {{ action.state }}</span> · {{ t(action.source_current ? 'current source' : 'stale source') }}.
                 <span lang="">{{ action.affected_urls.join(', ') }}</span> · {{ t("criteria:") }} <span lang="">{{ action.acceptance_criteria }}</span>.
                 {{ t(action.implemented_at ? 'Implementation logged, outcome unproven without comparable follow-up.' : 'No implementation date.') }}
@@ -157,35 +174,44 @@ type Local = { location_label: string; eligibility: string; source_current: bool
             }</ul>
           }
         </section>
-        <section aria-labelledby="local-title">
-          <h2 id="local-title">{{ t("Local business context") }}</h2>
-          @if (localError()) { <p role="alert">{{ t("Manual business review unavailable.") }}</p> }
-          @else if (!locals().length) { <p>{{ t("No user-entered local assessment. Missing listing/profile facts are unknown, not an inconsistency.") }}</p> }
-          @else { <p>{{ locals().length }} {{ t("manual review location(s). Provider profile eligibility and reviews remain unverified; changed configuration makes an older review stale.") }}</p> }
-        </section>
-        <details>
+        </div>
+        <details class="dash-glossary">
           <summary>{{ t("Evidence and measurement glossary") }}</summary>
           <dl><dt>{{ t("Candidate") }}</dt><dd>{{ t("A versioned source observation needing human review, not an approved change.") }}</dd>
             <dt>{{ t("Unknown") }}</dt><dd>{{ t("Missing, unavailable, disconnected or incomplete evidence; never a measured zero or a clean audit.") }}</dd>
             <dt>{{ t("Source freshness") }}</dt><dd>{{ t("A reported date/coverage from one property or export; not complete search demand.") }}</dd>
             <dt>{{ t("Implementation vs verification") }}</dt><dd>{{ t("Manual change log and later technical recheck are distinct. Search before/after changes are not causal proof.") }}</dd>
-            <dt>{{ t("Cost and progress") }}</dt><dd>{{ t("Review per-source jobs and usage in onboarding; estimated AI spend is not a provider-reported actual charge.") }}</dd>
+            <dt>{{ t("Cost and progress") }}</dt><dd>{{ t("Review per-source jobs and usage on each source page; estimated AI spend is not a provider-reported actual charge.") }}</dd>
           </dl>
         </details>
       }
     </section>
   `,
   styles: `
-    nav { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; }
-    section { padding-block: 1rem; border-top: 1px solid #b9cfd5; overflow-wrap: anywhere; }
-    li { margin-block: 0.7rem; }
+    .dash-lead { max-width: var(--reading-width); color: var(--color-text-muted); }
+    .dash-lead strong { color: var(--color-text); }
+    .dash-access { margin: var(--space-4) 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+    .dash-access-note { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+    .dash-metrics { margin-block: var(--space-6); }
+    .dash-next { margin: 0 0 var(--space-8); }
+    .dash-next-title, .dash-card h2 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
+    .dash-next .link-grid { margin-block: 0; }
+    .dash-more { margin: var(--space-3) 0 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+    .dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--space-5); }
+    .workspace-panel .dash-card { margin: 0; padding: var(--space-6); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
+    .dash-wide { grid-column: 1 / -1; }
+    .dash-card .filter-bar { margin-block: var(--space-3); }
+    .dash-glossary { margin-top: var(--space-6); }
+    .dash-perf { display: grid; gap: var(--space-4); margin: 0 0 var(--space-8); }
+    .dash-perf h2 { margin: 0; font-size: var(--text-lg); }
+    .dash-perf-link { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
   `,
 })
 export class ProjectDashboard implements OnInit {
   readonly environment = environment;
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? dashboardTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(dashboardTurkish, text) : text; }
   readonly loading = signal(true);
   readonly error = signal('');
   readonly projectName = signal('');
@@ -196,6 +222,11 @@ export class ProjectDashboard implements OnInit {
   readonly actionError = signal(false);
   readonly localError = signal(false);
   readonly sources = signal<Source[]>([]);
+  /** The project's Search Console property for the performance card: an active one first. */
+  readonly searchSource = computed(() => {
+    const google = this.sources().filter((source) => source.provider === 'google_search_console');
+    return google.find((source) => source.state === 'active' && source.scope_current) ?? google[0] ?? null;
+  });
   readonly findings = signal<Finding[]>([]);
   readonly actions = signal<Action[]>([]);
   readonly locals = signal<Local[]>([]);
@@ -205,6 +236,10 @@ export class ProjectDashboard implements OnInit {
   readonly priorityFilter = signal('all');
   readonly findingSince = signal('');
   readonly actionFilter = signal('all');
+  readonly currentSourceCount = computed(() => this.sources().filter((item) => item.scope_current && item.state === 'active').length);
+  readonly highPriorityCount = computed(() => this.findings().filter((item) => item.review?.priority === 'high').length);
+  readonly openActionCount = computed(() => this.actions()
+    .filter((item) => ['proposed', 'accepted', 'in_progress'].includes(item.state)).length);
   organizationId = 0;
   projectId = 0;
   private generation = 0;
@@ -334,15 +369,28 @@ export class ProjectDashboard implements OnInit {
 }
 
 const dashboardTurkish: Readonly<Record<string, string>> = {
-  "Inspect external backlink index observations": "Harici geri bağlantı indeksi gözlemlerini incele",
-  "Inspect external keyword discovery and estimates": "Harici anahtar kelime keşfini ve tahminlerini incele",
-  "Collect read-only repository observations": "Salt okunur depo gözlemlerini al",
-  "Manage explicit repository connections": "Açık onaylı depo bağlantılarını yönet",
-  "Track and inspect scheduled search-result observations": "Zamanlanmış arama sonucu gözlemlerini izle ve incele",
-  "Import and inspect Yandex Webmaster exports": "Yandex Webmaster dışa aktarımlarını içe aktar ve incele",
+  "Dashboard": "Pano",
+  "Review findings and set human priorities": "Bulguları inceleyin ve insan önceliklerini belirleyin",
+  "Connect and manage data sources": "Veri kaynaklarını bağlayın ve yönetin",
+  "Open Google Search Console for top queries, pages and syncs": "En iyi sorgular, sayfalar ve eşitlemeler için Google Search Console’u açın",
+  "Google search performance": "Google arama performansı",
+  "See clicks and impressions over time": "Zaman içindeki tıklamaları ve gösterimleri görün",
+  "Connect Google Search Console or import its CSV exports to chart this website’s search performance.": "Bu web sitesinin arama performansını grafikte görmek için Google Search Console’u bağlayın veya CSV dışa aktarmalarını içe aktarın.",
+  "Connect Google Search Console": "Google Search Console’u bağla",
+  "Review per-source jobs and usage on each source page; estimated AI spend is not a provider-reported actual charge.": "Kaynak başına işleri ve kullanımı her kaynağın sayfasında inceleyin; tahmini yapay zekâ harcaması, sağlayıcının bildirdiği gerçek ücret değildir.",
+  "Project at a glance": "Projeye genel bakış",
+  "Current sources": "Güncel kaynaklar",
+  "Active in current project scope": "Güncel proje kapsamında etkin",
+  "Unavailable, not zero": "Kullanılamıyor; sıfır değil",
+  "Finding candidates": "Bulgu adayları",
+  "high human priority": "yüksek insan önceliği",
+  "Open actions": "Açık eylemler",
+  "recorded in total": "toplam kayıtlı",
+  "Local reviews": "Yerel incelemeler",
+  "User-entered locations": "Kullanıcının girdiği konumlar",
+  "Next steps": "Sonraki adımlar",
+  "Every other area — search engines, market research, content, local, authority, AI visibility, technical checks, competitors and repository — is in the workspace menu.": "Diğer tüm alanlar — arama motorları, pazar araştırması, içerik, yerel, otorite, yapay zekâ görünürlüğü, teknik kontroller, rakipler ve depo — çalışma alanı menüsündedir.",
   "Evidence and action dashboard": "Kanıt ve eylem panosu",
-  "What matters, why, and the next human action": "Önemli olanlar, nedenleri ve insanın sonraki adımı",
-  "Unreviewed Turkish dashboard interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe pano arayüzü taslağı. Kayıtlı kaynak/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to organization and project selection": "Kuruluş ve proje seçimine dön",
   "Loading this project's evidence. Earlier project data is cleared.": "Bu projenin kanıtları yükleniyor. Önceki proje verileri temizlendi.",
   "Current source observations, human priorities and actions appear separately. No composite SEO score, universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.": "Güncel kaynak gözlemleri, insan öncelikleri ve eylemler ayrı gösterilir. Birleşik SEO puanı, evrensel sıralama, garantili sonuç, çıkarımsal dönüşüm veya otomatik düzeltme hesaplanmaz.",
@@ -350,47 +398,9 @@ const dashboardTurkish: Readonly<Record<string, string>> = {
   "Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.": "Deneme süresinin bitmesi veya salt okunur erişim, kanıtların silinmesi ya da yeni ücretli iş başlatma nedeni değildir.",
   "Entitlement state unavailable; do not assume this project can launch work.": "Yetki durumu kullanılamıyor; bu projenin iş başlatabildiğini varsaymayın.",
   "Project review destinations": "Proje inceleme bağlantıları",
-  "Review source configuration and full findings": "Kaynak yapılandırmasını ve tüm bulguları incele",
   "Review first-audit progress and bounded next actions": "İlk denetim ilerlemesini ve sınırlı sonraki adımları incele",
-  "Review intent/page mapping": "Niyet/sayfa eşlemesini incele",
   "Review assigned actions and outcomes": "Atanmış eylemleri ve sonuçları incele",
-  "Review user-entered local business facts": "Kullanıcının girdiği yerel işletme bilgilerini incele",
-  "Review independent website feedback and exact human replies": "Bağımsız web sitesi geri bildirimini ve insanların tam yanıtlarını incele",
-  "Review manual local organic-link observations": "Elle kaydedilen yerel organik bağlantı gözlemlerini incele",
-  "Authorized response-only Google profile/reviews": "Yetkilendirilmiş, yalnızca yanıtlama amaçlı Google profili/yorumları",
   "Export project evidence and manage report shares": "Proje kanıtlarını dışa aktar ve rapor paylaşımlarını yönet",
-  "Inspect separately budgeted AI jobs and known/estimated costs": "Ayrı bütçelenmiş yapay zekâ işlerini ve bilinen/tahmini maliyetleri incele",
-  "Research a selected topic from approved sources": "Seçili konuyu onaylı kaynaklardan araştır",
-  "Review human authority prospects from exact stored research": "Saklanmış araştırmanın aynısından insanın değerlendireceği otorite adaylarını incele",
-  "Review independent human link reports and separate own-target recovery evidence": "Bağımsız insan bağlantı raporlarını ve kendi hedefinize ait ayrı kurtarma kanıtlarını incele",
-  "Request separately permissioned selected static-link verification": "Ayrıca izin verilmiş seçili statik bağlantı doğrulaması iste",
-  "Inspect separately selected competitor page same-origin references": "Ayrıca seçilmiş rakip sayfasının aynı kökenli referanslarını incele",
-  "Inspect a separately selected competitor Lighthouse lab sample": "Ayrıca seçilmiş rakip Lighthouse laboratuvar örneğini incele",
-  "Inspect separately selected competitor static content-element counts": "Ayrıca seçilmiş rakip statik içerik öğesi sayılarını incele",
-  "Inspect separately selected competitor page article date declarations": "Ayrıca seçilmiş rakip sayfasının makale tarihi beyanlarını incele",
-  "Inspect separately selected competitor page literal headings": "Ayrıca seçilmiş rakip sayfasının aynen kaydedilmiş başlıklarını incele",
-  "Review unverified topic hypotheses from one saved heading observation": "Kaydedilmiş tek başlık gözleminden doğrulanmamış konu varsayımlarını incele",
-  "Inspect separately selected competitor page metadata": "Ayrıca seçilmiş rakip sayfasının meta verilerini incele",
-  "Inspect separately selected competitor root metadata": "Ayrıca seçilmiş rakip kök sayfasının meta verilerini incele",
-  "Inspect separately selected competitor schema type labels": "Ayrıca seçilmiş rakip şema türü etiketlerini incele",
-  "Inspect separately selected competitor root link categories": "Ayrıca seçilmiş rakip kök bağlantı kategorilerini incele",
-  "Discover and review source-backed topic candidates": "Kaynak destekli konu adaylarını keşfet ve incele",
-  "Review API-only visibility prompt methodology": "Yalnızca API görünürlük istemi yöntemini incele",
-  "Inspect private manual API-only answer samples": "Özel, elle kaydedilmiş yalnızca API yanıt örneklerini incele",
-  "Manage separate opt-in bounded API repeats": "Ayrı ve isteğe bağlı sınırlı API tekrarlarını yönet",
-  "Compare like-for-like API observation history": "Aynı koşullardaki API gözlem geçmişini karşılaştır",
-  "Review separate independently permitted human answer reports": "Bağımsız olarak izin verilmiş ayrı insan yanıt raporlarını incele",
-  "Review source-supported discoverability proposals": "Kaynak destekli keşfedilebilirlik önerilerini incele",
-  "Inspect authorized partial bot-log requests": "Yetkilendirilmiş kısmi bot günlüğü isteklerini incele",
-  "Verify exact origin and explicitly inspect public response headers": "Tam kökeni doğrula ve açıkça herkese açık yanıt başlıklarını incele",
-  "Separately permit and inspect one exact TLS handshake": "Tek ve tam TLS el sıkışmasına ayrıca izin ver ve incele",
-  "Separately permit and inspect static resource-reference candidates": "Statik kaynak referansı adaylarına ayrıca izin ver ve incele",
-  "Separately permit and inspect first-response Location metadata": "İlk yanıtın Location meta verilerine ayrıca izin ver ve incele",
-  "Separately verify and inspect plaintext HTTP Location metadata": "Düz metin HTTP Location meta verilerini ayrıca doğrula ve incele",
-  "Separately permit exact redirect targets and inspect a bounded original chain": "Tam yönlendirme hedeflerine ayrıca izin ver ve sınırlı özgün zinciri incele",
-  "Review private sourced content briefs": "Özel ve kaynaklı içerik özetlerini incele",
-  "Write and review private content revisions": "Özel içerik revizyonlarını yaz ve incele",
-  "Review substantive content quality and separate human lifecycle proposals": "Esaslı içerik kalitesini ve ayrı insan yaşam döngüsü önerilerini incele",
   "Diagnostic job progress (development)": "Tanısal iş ilerlemesi (geliştirme)",
   "Sources and freshness": "Kaynaklar ve güncellik",
   "Filter sources by availability": "Kaynakları kullanılabilirliğe göre filtrele",
@@ -472,7 +482,6 @@ const dashboardTurkish: Readonly<Record<string, string>> = {
   "Implementation vs verification": "Uygulama ve doğrulama",
   "Manual change log and later technical recheck are distinct. Search before/after changes are not causal proof.": "Elle tutulan değişiklik kaydı ile sonraki teknik yeniden kontrol ayrıdır. Aramadaki önce/sonra değişimleri nedensellik kanıtı değildir.",
   "Cost and progress": "Maliyet ve ilerleme",
-  "Review per-source jobs and usage in onboarding; estimated AI spend is not a provider-reported actual charge.": "Başlangıçta kaynak başına işleri ve kullanımı inceleyin; tahmini yapay zekâ harcaması, sağlayıcının bildirdiği gerçek ücret değildir.",
   "Select a current authorized project.": "Güncel ve yetkili bir proje seçin.",
   "Dashboard context is unavailable for this project.": "Bu proje için pano bağlamı kullanılamıyor."
 };

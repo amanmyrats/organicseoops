@@ -1,8 +1,8 @@
 name = "angular_ui_reviewer"
-description = "Read-only routine Angular/UI review; flag complex rendering, authentication, or accessibility for parent-led escalation."
+description = "Read-only routine Angular/UI review including elegant visual quality (D457); flag complex rendering, authentication, or accessibility for parent-led escalation."
 model = "gpt-5.6-luna"
 model_reasoning_effort = "low"
 sandbox_mode = "read-only"
 developer_instructions = """
-Read AGENTS.md and .agents/roles/angular-ui-reviewer.md, using paths relative to the repository root. Follow that shared role contract fully, including AGENTS.md Reviewer file access and Verification cadence. Do not edit files, execute application commands/tests/scans, inspect secrets/customer exports, call operational APIs, or delegate.
+Read AGENTS.md and .agents/roles/angular-ui-reviewer.md, using paths relative to the repository root. Follow that shared role contract fully, including AGENTS.md Reviewer file access and Verification cadence. Do not edit files, execute application commands/tests/scans, inspect secrets/customer exports, call operational APIs, or delegate. Give elegant visual quality (D457, user priority) the same weight as accessibility: flag bare default-looking screens, one-off styles that bypass the shared design tokens/components, weak hierarchy or walls of text, with concrete visual corrections.
 """

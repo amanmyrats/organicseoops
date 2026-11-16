@@ -60,7 +60,8 @@ def project_findings(request, organization_id, project_id):
     findings = list(Finding.objects.filter(project=project, source_passive_header__isnull=True,
         source_passive_resource__isnull=True, source_passive_tls__isnull=True, source_passive_redirect__isnull=True,
         source_passive_redirect_chain__isnull=True).select_related("source_metric__import_run__connection",
-        "source_indexation", "source_diagnostics__crawl_run__job__actor", "source_performance__job__actor")
+        "source_indexation", "source_diagnostics__crawl_run__job__actor", "source_performance__job__actor",
+        "source_ga4_landing__job", "source_ga4_landing__connection")
                     .order_by("-detected_at", "-pk")[:51])
     reviews = {item.finding_id: item for item in Opportunity.objects.filter(finding__in=findings[:50], project=project)
                .order_by("finding_id", "-revision").distinct("finding_id")}
@@ -93,6 +94,9 @@ def project_findings(request, organization_id, project_id):
             current = technical_finding_current(project=project, finding=finding)
         elif finding.source_performance_id:
             current = performance_finding_current(project=project, finding=finding)
+        elif finding.source_ga4_landing_id:
+            from .ga4_findings import ga4_finding_current
+            current = ga4_finding_current(project=project, finding=finding)
         review = reviews.get(finding.pk)
         rows.append({"id": finding.pk, "detector": finding.detector,
                      "method_version": finding.method_version, "subject": finding.subject,
@@ -100,6 +104,7 @@ def project_findings(request, organization_id, project_id):
                      "source_indexation_id": finding.source_indexation_id,
                      "source_diagnostics_id": finding.source_diagnostics_id,
                      "source_performance_id": finding.source_performance_id,
+                     "source_ga4_landing_id": finding.source_ga4_landing_id,
                      "source_import_id": source.import_run_id if source else None,
                      "source_connection_id": source.import_run.connection_id if source else None,
                      "source_current": current, "confidence": finding.confidence,

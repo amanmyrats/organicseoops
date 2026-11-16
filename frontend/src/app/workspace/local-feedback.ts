@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, signal, computed, effect } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -42,11 +43,10 @@ function isReview(value: unknown, project: number): value is Review {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="feedback-title">
       <h1 id="feedback-title">{{ t("Customer-owned website feedback and human replies") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t('Unreviewed Turkish independent-feedback interface draft in local development. Stored decision states and other screens remain English; bilingual approval is pending.') }}</p> }
-      <p><a routerLink="/app">{{ t("Return to workspace") }}</a> · <a [routerLink]="['/app/local', organizationId, projectId]">{{ t("Review actual business facts") }}</a></p>
+      <p class="back-link"><a routerLink="/app">{{ t("Return to workspace") }}</a> · <a [routerLink]="['/app/local', organizationId, projectId]">{{ t("Review actual business facts") }}</a></p>
       <p>{{ t('Organization') }} {{ organizationId }} · {{ t('project') }} {{ projectId }}. {{ t('One independently customer-owned website feedback item at a time. No Google API content, reviewer identity/contact/rating, automatic collection, AI or provider writes. A selected excerpt is partial customer-supplied evidence, not complete review history or measured theme frequency.') }}</p>
       <p>{{ t("Private customer records follow 90-day retained access after lapse, active deletion within 30 days of closure/retention expiry, and up to 35-day backup rotation after active deletion. Confirm rights to that storage policy. Source/date claims and manual execution remain user reports, not provider verification.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading this project's private feedback history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading this project's private feedback history.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (!context() && !pending() && !loading()) { <button type="button" (click)="load()" [disabled]="busy()">{{ t("Reload current project") }}</button> }
@@ -151,7 +151,7 @@ function isReview(value: unknown, project: number): value is Review {
 export class LocalFeedback implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? localFeedbackTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(localFeedbackTurkish, text) : text; }
   readonly context = signal<Context | null>(null); readonly selected = signal<Review | null>(null);
   readonly editing = signal<Review | null>(null); readonly historyRows = signal<Review[]>([]); readonly historyMore = signal(false);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
@@ -301,7 +301,6 @@ const localFeedbackTurkish: Record<string, string> = {
   "GBP eligibility:": "GBP uygunluğu:",
   "(unverified)": "(doğrulanmadı)",
   "Customer-owned website feedback and human replies": "Müşterinin kendi sitesinden geri bildirim ve insan yanıtları",
-  "Unreviewed Turkish independent-feedback interface draft in local development. Stored decision states and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe bağımsız geri bildirim arayüzü taslağı. Kaydedilen karar durumları ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to workspace": "Çalışma alanına dön",
   "Review actual business facts": "Gerçek işletme bilgilerini incele",
   "Organization": "Kuruluş",

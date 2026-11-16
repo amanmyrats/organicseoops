@@ -27,7 +27,6 @@ function readPage(value: unknown): Page | null {
 const projectYouTubeTurkish: Record<string, string> = {
   "Separate YouTube public-video search": "Ayrı YouTube herkese açık video araması",
   "YouTube public-video search": "YouTube herkese açık video araması",
-  "Unreviewed Turkish project YouTube interface draft in local development. Provider values and request error codes retain their source form; bilingual Terms/privacy approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe proje YouTube arayüzü taslağı. Sağlayıcı değerleri ve istek hata kodları özgün biçimlerini korur; iki dilli Koşullar/gizlilik onayı bekleniyor.",
   "Return to topic review": "Konu incelemesine dönün",
   "Configure project seeds and languages": "Proje başlangıç ifadelerini ve dillerini yapılandırın",
   "Checking project source selection.": "Proje kaynak seçimi kontrol ediliyor.",
@@ -83,10 +82,9 @@ const projectYouTubeTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="youtube-title">
       <h1 id="youtube-title">{{ t("YouTube public-video search") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish project YouTube interface draft in local development. Provider values and request error codes retain their source form; bilingual Terms/privacy approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/topics', organizationId, projectId]">{{ t("Return to topic review") }}</a> ·
+      <p class="back-link"><a [routerLink]="['/app/topics', organizationId, projectId]">{{ t("Return to topic review") }}</a> ·
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Configure project seeds and languages") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Checking project source selection.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking project source selection.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (!loading() && ready()) {
@@ -136,7 +134,7 @@ const projectYouTubeTurkish: Record<string, string> = {
       }
       <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh current project selection (clears results)") }}</button>
     </section>`,
-  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]), select { max-width:100%; width:min(100%,42rem) } section,li { overflow-wrap:anywhere } button { margin:.6rem .6rem .6rem 0 }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]), select { max-width:100%; width:min(100%,42rem) } section,li { overflow-wrap:anywhere } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class ProjectYouTube implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');

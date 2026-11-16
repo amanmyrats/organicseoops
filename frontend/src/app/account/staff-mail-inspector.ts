@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, computed, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AccountApi } from './account-api';
@@ -9,7 +10,6 @@ type Inspection = { method_version: string; user_id: number; email_address_id: n
 
 const staffMailTurkish: Record<string, string> = {
   "Inspect exact current account-mail record": "Güncel hesap e-postasının tam kaydını inceleyin",
-  "Unreviewed Turkish staff account-mail inspection interface draft in local development. Stored state and UTC timestamps remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe personel hesap e-postası inceleme arayüzü taslağı. Kayıtlı durum ve UTC zaman damgaları İngilizce kalır; iki dilli onay bekleniyor.",
   "Use IDs already obtained through authorized support. Both user and account-mail view permissions and current session MFA are required. Each inspection is audited; no address, purpose, message or token is shown.": "Yetkili destek yoluyla önceden alınmış kimlikleri kullanın. Kullanıcı ve hesap e-postası görüntüleme izinlerinin ikisi de ve güncel oturum MFA doğrulaması gerekir. Her inceleme denetim kaydına alınır; adres, amaç, mesaj veya belirteç gösterilmez.",
   "Current user ID": "Güncel kullanıcı kimliği",
   "Address record ID": "Adres kaydı kimliği",
@@ -36,7 +36,6 @@ const staffMailTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="staff-mail-title">
       <h3 id="staff-mail-title">{{ t("Inspect exact current account-mail record") }}</h3>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish staff account-mail inspection interface draft in local development. Stored state and UTC timestamps remain English; bilingual approval is pending.") }}</p> }
       <p>{{ t("Use IDs already obtained through authorized support. Both user and account-mail view permissions and current session MFA are required. Each inspection is audited; no address, purpose, message or token is shown.") }}</p>
       <form (submit)="inspect($event)">
         <label for="mail-inspect-user">{{ t("Current user ID") }}</label>
@@ -54,7 +53,7 @@ const staffMailTurkish: Record<string, string> = {
         </select>
         <button type="submit" [disabled]="busy()">{{ t("Inspect / refresh recorded account mail") }}</button>
       </form>
-      @if (busy()) { <p role="status">{{ t("Checking this exact retained record.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking this exact retained record.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (inspection(); as retained) {
         <p>{{ t("Delivery") }} {{ retained.delivery.id }} · {{ t("current user") }} {{ retained.user_id }} · {{ t("address record") }} {{ retained.email_address_id }} · {{ t("recorded transport state") }} <span lang="en">{{ retained.delivery.state }}</span>.</p>
@@ -70,7 +69,7 @@ export class StaffMailInspector implements OnInit, OnDestroy {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? staffMailTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(staffMailTurkish, text) : text; }
   readonly userId = signal('');
   readonly addressId = signal('');
   readonly deliveryId = signal('');

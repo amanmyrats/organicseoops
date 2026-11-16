@@ -2,6 +2,10 @@ name: organicseoops-dev
 
 x-development-backend: &development-backend
   image: organicseoops-backend:development
+  build:
+    context: ./backend
+    args:
+      INSTALL_DEV_REQUIREMENTS: "true"
   volumes:
     - ./backend/manage.py:/app/manage.py:ro
     - ./backend/config:/app/config:ro
@@ -10,6 +14,7 @@ x-development-backend: &development-backend
     - ./backend/jobs:/app/jobs:ro
     - ./backend/providers:/app/providers:ro
     - ./backend/integrations:/app/integrations:ro
+    - ./backend/publishing:/app/publishing:ro
 
 services:
   proxy:

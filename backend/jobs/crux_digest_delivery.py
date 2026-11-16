@@ -82,7 +82,7 @@ def _message(delivery, project, recipient):
     count = len(delivery.source_metadata["claimed_episodes"])
     link = f"{settings.FRONTEND_ORIGIN}/app/reports/{project.organization_id}/{project.pk}"
     if product_email_language(recipient) == "tr":
-        return ("[OrganicSEOOps] İsteğe bağlı belirgin CrUX adayları (Türkçe taslak)",
+        return ("[OrganicSEOOps] İsteğe bağlı belirgin CrUX adayları",
                 f"Bu isteğe bağlı özet, bağımsız CrUX tercihinizden sonra tamamlanan {delivery.day_start:%Y-%m-%d} UTC gününde "
                 f"toplanan en yeni gözlenmiş CrUX kaynaklarından {count} metrik-dönem adayı seçer. Ürün kuralı daha kötü bir "
                 "saha derecesi, p75 değerinde en az %20 artış ve 500ms LCP, 50ms INP veya 0.05 CLS mutlak artışı gerektirir. "

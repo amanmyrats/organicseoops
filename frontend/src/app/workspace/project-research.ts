@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, computed, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -5,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { combineLatest } from 'rxjs';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 import type { TopicReview } from './project-topics';
 
 type Model = { id: number; provider_id: number; name: string; access_tier: string; max_output_tokens: number | null;
@@ -24,7 +26,6 @@ type ResearchJob = { id: number; project_id: number; status: string; topic: stri
 const projectResearchTurkish: Record<string, string> = {
   "Sourced topic research": "Kaynaklı konu araştırması",
   "Research a project topic with explicit sources": "Bir proje konusunu açık kaynaklarla araştırın",
-  "Unreviewed Turkish research interface draft in local development. Provider values and source/AI text retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe araştırma arayüzü taslağı. Sağlayıcı değerleri ve kaynak/yapay zekâ metinleri özgün dillerini korur; iki dilli onay bekleniyor.",
   "Return to project evidence": "Proje kanıtlarına dönün",
   "Draft a source-linked brief from completed research and a human-accepted action": "Tamamlanan araştırma ve bir insanın kabul ettiği eylemden kaynak bağlantılı bir içerik özeti taslağı hazırlayın",
   "Review exact stored quotes as human authority prospects (not verified backlinks)": "Saklanan birebir alıntıları insan incelemesiyle otorite fırsatları olarak değerlendirin (doğrulanmış geri bağlantılar değildir)",
@@ -109,11 +110,10 @@ const projectResearchTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="research-title">
       <h1 id="research-title">{{ t("Research a project topic with explicit sources") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish research interface draft in local development. Provider values and source/AI text retain their original language; bilingual approval is pending.") }}</p> }
       <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a>
       <p><a [routerLink]="['/app/briefs', organizationId, projectId]">{{ t("Draft a source-linked brief from completed research and a human-accepted action") }}</a></p>
       <p><a [routerLink]="['/app/authority-prospects', organizationId, projectId]">{{ t("Review exact stored quotes as human authority prospects (not verified backlinks)") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Checking project research context.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking project research context.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <p>{{ t("Active project:") }} <span lang="">{{ projectName() }}</span> {{ t("(organization") }} {{ organizationId }}{{ t("). Only configured approved HTTPS origins may be fetched. Provide up to five explicit page URLs; this job does not search the web or infer that sources are complete. Excerpts and AI interpretations are untrusted, require human fact review and cannot publish content.") }}</p>
@@ -145,12 +145,13 @@ const projectResearchTurkish: Record<string, string> = {
               <label for="research-urls">{{ t("Explicit approved HTTPS source URLs, one per line (maximum five; no query strings)") }}</label>
               <textarea id="research-urls" lang="" name="source_urls" rows="5" maxlength="5200" required [value]="selectedSources()"></textarea>
               <label for="research-model">{{ t("Priced structured-output model") }}</label>
-              <select id="research-model" lang="" name="model_id" required (change)="selectModel($event)">
+              <select id="research-model" lang="" name="model_id" required aria-describedby="research-model-help" (change)="selectModel($event)">
                 <option value="" [attr.lang]="uiLanguage()">{{ t("Choose a model") }}</option>
                 @for (model of models(); track model.id) {
                   <option lang="" [value]="model.id" [disabled]="!model.price_known || model.access_tier === 'unknown'">{{ model.name }} ({{ model.access_tier }}){{ model.price_known ? '' : t(' — price unavailable') }}</option>
                 }
               </select>
+              <p class="field-help" id="research-model-help">{{ modelAdvice('research') }}</p>
               <label for="research-account">{{ t("Matching provider account") }}</label>
               <select id="research-account" lang="" name="account_id" required>
                 <option value="" [attr.lang]="uiLanguage()">{{ t("Choose an account") }}</option>
@@ -173,7 +174,7 @@ const projectResearchTurkish: Record<string, string> = {
           <h2 id="research-history-title">{{ t("Recent research jobs") }}</h2>
           <button type="button" [disabled]="busy()" (click)="load()">{{ t("Refresh project jobs") }}</button>
           @if (!history().length) { <p>{{ t("No research job is recorded for this project.") }}</p> }
-          <ul>@for (item of history(); track item.id) {
+          <ul class="record-list">@for (item of history(); track item.id) {
             <li><span lang="">{{ item.topic }}</span> · <span lang="en">{{ item.status }} · {{ item.updated_at }}</span>
               <button type="button" [disabled]="busy()" (click)="open(item.id)">{{ t("Inspect job") }} {{ item.id }}</button></li>
           }</ul>
@@ -215,12 +216,12 @@ const projectResearchTurkish: Record<string, string> = {
       }
     </section>
   `,
-  styles: `label { display:block; margin-block:.6rem .2rem } input, textarea, select { max-width:100%; width:min(100%,42rem) } section { overflow-wrap:anywhere } button { margin:.6rem .6rem .6rem 0 }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input, textarea, select { max-width:100%; width:min(100%,42rem) } section { overflow-wrap:anywhere } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class ProjectResearch implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? projectResearchTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(projectResearchTurkish, text) : text; }
   organizationId = 0;
   projectId = 0;
   private generation = 0;
@@ -279,6 +280,7 @@ export class ProjectResearch implements OnInit {
   availableAccounts() { return this.accounts().filter((account) => account.provider_id === this.models().find((model) => model.id === this.selectedModel())?.provider_id); }
   safeSourceUrl(value: string) { return safeSourceUrl(value); }
   selectModel(event: Event) { this.selectedModel.set(Number((event.target as HTMLSelectElement).value) || null); }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
   selectMapping(event: Event) {
     const mapping = this.mappings().find((row) => row.review_id === Number((event.target as HTMLSelectElement).value));
     this.selectedMapping.set(mapping?.review_id ?? null);

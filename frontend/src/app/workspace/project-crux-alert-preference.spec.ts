@@ -86,8 +86,8 @@ describe('Separate own-project material CrUX intent', () => {
       buildEnvironment.production = true;
       const production = TestBed.createComponent(ProjectCruxAlertPreference);
       production.componentRef.setInput('language', 'tr'); production.detectChanges();
-      expect(production.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(production.nativeElement.textContent).toContain('Your optional material CrUX alert intent'); production.destroy();
+      expect(production.nativeElement.querySelector('section').getAttribute('lang')).toBe('tr');
+      expect(production.nativeElement.textContent).toContain(production.componentInstance.t('Your optional material CrUX alert intent')); production.destroy();
     } finally { buildEnvironment.production = previous; }
     expect(api.projectCruxAlertPreference).toHaveBeenCalledTimes(reads);
   });

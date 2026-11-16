@@ -165,7 +165,7 @@ def reconcile_usage(*, limit=100):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValidationError("Invalid reconciliation limit.")
     stranded = list(UsageReservation.objects.filter(
-        provider__in=["repository_analysis", "dataforseo_serp", "dataforseo_keywords", "dataforseo_backlinks", "competitor_source", "authority_source", "diagnostic", "crawler", "passive_security", "source_import", "topic_discovery", "search_console_api", "search_console_coverage", "google_analytics_4", "business_profile", "performance", "ai"],
+        provider__in=["repository_analysis", "dataforseo_serp", "dataforseo_keywords", "dataforseo_backlinks", "dataforseo_traffic", "competitor_source", "authority_source", "diagnostic", "crawler", "passive_security", "source_import", "topic_discovery", "search_console_api", "search_console_coverage", "google_analytics_4", "business_profile", "performance", "ai"],
         state=UsageReservation.State.RESERVED,
         job__status__in=[JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.PARTIALLY_SUCCEEDED],
     ).order_by("created_at", "pk").select_related("job")[:limit])
@@ -177,7 +177,7 @@ def reconcile_usage(*, limit=100):
             from .repository_agent import ATTEMPT as generation_attempt
             from .repository_publication import ATTEMPT as publication_attempt
             actual_units = reservation.job.steps.filter(name__in=[ATTEMPT, advisory_attempt, generation_attempt, publication_attempt]).count()
-        if reservation.provider in {"dataforseo_serp", "dataforseo_keywords", "dataforseo_backlinks"}:
+        if reservation.provider in {"dataforseo_serp", "dataforseo_keywords", "dataforseo_backlinks", "dataforseo_traffic"}:
             actual_units = int(reservation.job.steps.filter(sequence=1).exists())
         if reservation.provider == "competitor_source" and reservation.job.handler in COMPETITOR_OBSERVATION_HANDLERS:
             actual_units = int(reservation.job.steps.exists())

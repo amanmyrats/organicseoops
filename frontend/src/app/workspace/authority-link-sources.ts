@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -180,7 +181,6 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
   "No matching job found. Fresh exact source, target and authority match; deliberate same-command retry is available.": "Eşleşen iş bulunamadı. Yeni tam kaynak, hedef ve yetki eşleşiyor; aynı komutu bilinçli olarak tekrar deneme kullanılabilir.",
   "Command reconciled from authoritative status; no command replayed.": "Komut yetkili durumdan uzlaştırıldı; komut yeniden yürütülmedi.",
   "Exact outcome/current binding unavailable. No command replayed.": "Tam sonuç/güncel bağ kullanılamıyor. Komut yeniden yürütülmedi.",
-  "Unreviewed Turkish static-link source interface draft in local development. Human quotes and source text retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe statik bağlantı kaynağı arayüzü taslağı. İnsan alıntıları ve kaynak metni özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
@@ -188,13 +188,12 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="source-title">
       <h1 id="source-title">{{ t("Selected static-link source verification") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish static-link source interface draft in local development. Human quotes and source text retain their original language; bilingual approval is pending.") }}</p> }
-      <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> ·
+      <p class="page-context-links"><span class="page-context-ids">{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> ·</span>
         <a [routerLink]="['/app/authority-links', organizationId, projectId]">{{ t("Human link reports and separate own-site recovery review") }}</a> ·
         <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a></p>
       <p>{{ t("Separately request one permitted external source from the unchanged latest human-approved verification activity. Robots denial or unknown stops collection. Only bounded static HTML is inspected: first 1,000 anchors, up to 20 exact own-target matches. Missing markup never proves an unlinked mention or lost link. Browser/CSS visibility, whole-site coverage and ranking benefit are unknown.") }}</p>
       <p>{{ t("One internal operation unit is reserved; an attempted or uncertain operation consumes it. This is not a provider charge. No recursive crawl, rendering, AI, sending or automatic schedule. Raw HTML, robots and unrelated links/text remain transient. Minimized evidence follows private export, 90-day retained access after lapse, active deletion within 30 days of closure/expiry and up to 35-day backup rotation after active deletion.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current source eligibility and private job history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current source eligibility and private job history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
       @if (pending()) {
@@ -231,7 +230,7 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
         <h2>{{ t("Private selected-source jobs") }}</h2>
         @if (!info.jobs.length) { <p>{{ t("No selected static-source collection jobs.") }}</p> }
         @if (info.has_more) { <p>{{ t("Only the latest 20 jobs are shown.") }}</p> }
-        <ul>@for (job of info.jobs; track job.id) {
+        <ul class="record-list">@for (job of info.jobs; track job.id) {
           <li>{{ t("Job") }} <span lang="en">{{ job.id }}</span> · <span lang="en">{{ job.selection.method }}</span> / <span lang="en">{{ job.selection.parser_method }}</span> {{ t("· human review") }} <span lang="en">{{ job.link_review_id }}</span> · <span lang="en">{{ job.status }}</span> {{ t("· attempted operation units") }} <span lang="en">{{ job.attempted_units }}</span> ·
             {{ job.source_current ? t("Current source at refresh") : t("Source/current-use unavailable") }} · <span lang="en">{{ job.error_category }}</span>
             <button type="button" (click)="inspect(job.id)" [disabled]="busy() || !!pending()">{{ t("Inspect exact job evidence") }}</button>
@@ -345,7 +344,7 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
 export class AuthorityLinkSources implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? authorityLinkSourcesTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(authorityLinkSourcesTurkish, text) : text; }
   readonly context = signal<Context | null>(null); readonly selected = signal<Job | null>(null);
   readonly chosen = signal<Candidate | null>(null); readonly pending = signal<Pending | null>(null);
   readonly busy = signal(false); readonly loading = signal(false); readonly notFound = signal(false);

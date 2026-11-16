@@ -88,6 +88,9 @@ class JobRun(models.Model):
         if self.handler == "analyze_repository":
             from .repository_analysis import validate_job
             validate_job(self, current=self._state.adding)
+        if self.handler == "estimate_organic_traffic":
+            from .traffic_estimate import validate_job
+            validate_job(self, current=self._state.adding)
         if self.handler == "collect_backlink_index":
             from .backlink_index import validate_job
             validate_job(self, current=self._state.adding)
@@ -102,6 +105,9 @@ class JobRun(models.Model):
             validate_job(self, current=self._state.adding)
         if self.handler == "import_yandex_webmaster_csv":
             from integrations.yandex_webmaster import validate_job
+            validate_job(self, current=self._state.adding)
+        if self.handler == "sync_bing_webmaster":
+            from integrations.bing_sync import validate_job
             validate_job(self, current=self._state.adding)
         if self.handler == "import_bot_logs":
             from .bot_log_import import validate_job
@@ -120,7 +126,7 @@ class JobRun(models.Model):
         if self._state.adding and self.project_id and self.actor_id:
             from tenancy.services import Action, require_project_action
             try:
-                action = (Action.MANAGE_PROJECT if self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+                action = (Action.MANAGE_PROJECT if self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
                           else Action.LAUNCH_JOB)
                 require_project_action(project=self.project, user=self.actor, action=action)
             except PermissionDenied:
@@ -132,7 +138,7 @@ class JobRun(models.Model):
                 raise ValidationError("Jobs must start queued.")
         else:
             previous = JobRun.objects.get(pk=self.pk)
-            if (self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "sample_ai_visibility", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository"} and previous.status not in LEGAL_TRANSITIONS
+            if (self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "sample_ai_visibility", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "analyze_repository"} and previous.status not in LEGAL_TRANSITIONS
                 and (self.output != previous.output or self.error_category != previous.error_category)):
                 raise ValidationError("Final visibility answer evidence and collection status are immutable.")
             if any(getattr(self, field) != getattr(previous, field) for field in (
@@ -245,7 +251,7 @@ class JobCancellation(models.Model):
         if self.job_id and self.requested_by_id and self._state.adding:
             from tenancy.services import Action, require_project_action
             try:
-                action = (Action.MANAGE_PROJECT if self.job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+                action = (Action.MANAGE_PROJECT if self.job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
                           else Action.LAUNCH_JOB)
                 require_project_action(project=self.job.project, user=self.requested_by, action=action)
             except PermissionDenied:
@@ -1209,6 +1215,9 @@ class Finding(models.Model):
                                                 related_name="passive_redirect_findings")
     source_passive_redirect_chain = models.ForeignKey(JobRun, null=True, blank=True, on_delete=models.PROTECT,
                                                       related_name="passive_redirect_chain_findings")
+    # P08-01b: mapped GA4 landing evidence (owner-confirmed stream→origin mapping, P06-05c).
+    source_ga4_landing = models.ForeignKey("integrations.GA4LandingPageSnapshot", null=True, blank=True,
+                                           on_delete=models.PROTECT, related_name="findings")
     detector = models.CharField(max_length=80)
     method_version = models.CharField(max_length=64)
     subject = models.CharField(max_length=2048)
@@ -1220,7 +1229,7 @@ class Finding(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["project", "fingerprint"], name="jobs_unique_project_finding_evidence"),
-            models.CheckConstraint(condition=(Q(source_passive_redirect_chain__isnull=True) & ((Q(source_passive_redirect__isnull=True) & ((Q(source_passive_tls__isnull=True) & ((Q(source_passive_resource__isnull=True) & ((Q(source_passive_header__isnull=True) & (
+            models.CheckConstraint(condition=Q(source_ga4_landing__isnull=True) & ((Q(source_passive_redirect_chain__isnull=True) & ((Q(source_passive_redirect__isnull=True) & ((Q(source_passive_tls__isnull=True) & ((Q(source_passive_resource__isnull=True) & ((Q(source_passive_header__isnull=True) & (
                 Q(source_metric__isnull=False, source_api_page__isnull=True, source_diagnostics__isnull=True,
                   source_indexation__isnull=True, source_performance__isnull=True)
                 | Q(source_metric__isnull=True, source_api_page__isnull=False, source_diagnostics__isnull=True,
@@ -1245,14 +1254,19 @@ class Finding(models.Model):
                 | Q(source_metric__isnull=True, source_api_page__isnull=True, source_diagnostics__isnull=True,
                     source_indexation__isnull=True, source_performance__isnull=True, source_passive_header__isnull=True,
                     source_passive_resource__isnull=True, source_passive_tls__isnull=True, source_passive_redirect__isnull=True,
-                    source_passive_redirect_chain__isnull=False),
+                    source_passive_redirect_chain__isnull=False))
+                | Q(source_metric__isnull=True, source_api_page__isnull=True, source_diagnostics__isnull=True,
+                    source_indexation__isnull=True, source_performance__isnull=True, source_passive_header__isnull=True,
+                    source_passive_resource__isnull=True, source_passive_tls__isnull=True, source_passive_redirect__isnull=True,
+                    source_passive_redirect_chain__isnull=True, source_ga4_landing__isnull=False),
                 name="jobs_finding_one_source"),
         ]
 
     def clean(self):
         sources = (self.source_metric, self.source_api_page, self.source_diagnostics,
                    self.source_indexation, self.source_performance, self.source_passive_header, self.source_passive_resource,
-                   self.source_passive_tls, self.source_passive_redirect, self.source_passive_redirect_chain)
+                   self.source_passive_tls, self.source_passive_redirect, self.source_passive_redirect_chain,
+                   self.source_ga4_landing)
         if sum(item is not None for item in sources) != 1:
             raise ValidationError("A finding needs one project-owned observation source.")
         source = next(item for item in sources if item is not None)

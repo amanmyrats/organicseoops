@@ -4,6 +4,8 @@ import { Component, computed, DestroyRef, effect, ElementRef, Inject, OnDestroy,
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ProjectCruxHistory } from './project-crux-history';
+import { Ga4StreamMapping } from './ga4-stream-mapping';
+import { SearchPerformance } from './search-performance';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   AccountApi,
@@ -45,7 +47,7 @@ type OpportunityPreview = { method: string; property: string; dimension: string;
   truncated_candidates: boolean };
 type FindingInfo = { id: number; detector: string; method_version: string; subject: string;
   source_metric_id: number | null; source_indexation_id: number | null;
-  source_diagnostics_id: number | null; source_performance_id: number | null;
+  source_diagnostics_id: number | null; source_performance_id: number | null; source_ga4_landing_id?: number | null;
   source_import_id: number | null; source_connection_id: number | null;
   source_current: boolean; confidence: string; detected_at: string; evidence: Record<string, unknown>;
   review: null | { id: number; revision: number; priority: string; estimated_effort: string;
@@ -66,21 +68,40 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
   instrumentation_state: 'unverified' | 'manual_reviewed'; event_quality_state: string; instrumentation_notes: string;
   attribution_notes: string; consent_notes: string; tracking_change_notes: string; created_at: string };
 
+/** D462: one component, several routes. Each route shows one panel of the former single setup page. */
+export type OnboardingPanel = 'setup' | 'search-console' | 'analytics' | 'findings' | 'indexation' | 'page-speed';
+const panels: Readonly<Record<OnboardingPanel, { eyebrow: string; title: string; lead: string }>> = {
+  'setup': { eyebrow: 'Project setup', title: 'Setup and sources',
+    lead: 'Describe the website and its goals, then connect the data sources this project uses.' },
+  'search-console': { eyebrow: 'Search engines', title: 'Google Search Console',
+    lead: 'Clicks, impressions and positions from Google Search, plus syncs, CSV imports and indexed-version checks.' },
+  'analytics': { eyebrow: 'Search engines', title: 'Google Analytics',
+    lead: 'Read-only GA4 sessions and key events for this website, with stream mapping and measurement reviews.' },
+  'findings': { eyebrow: 'Actions', title: 'Findings',
+    lead: 'Source-backed candidate findings from imports, crawls and audits, waiting for a human priority.' },
+  'indexation': { eyebrow: 'Technical checks', title: 'Crawl and indexation',
+    lead: 'What the local crawl observed for each URL, next to any Google indexed-version reports.' },
+  'page-speed': { eyebrow: 'Technical checks', title: 'Page speed',
+    lead: 'Lighthouse lab runs and Chrome UX Report field data for pages on this website.' },
+};
+const connectionTypes = [
+  { provider: 'google_search_console', segment: 'search-console', name: 'Google Search Console',
+    description: 'Search clicks, impressions, positions and indexed-version checks.' },
+  { provider: 'google_analytics_4', segment: 'analytics', name: 'Google Analytics',
+    description: 'Sessions and key events from a confirmed GA4 web stream.' },
+  { provider: 'bing_webmaster', segment: 'bing', name: 'Bing Webmaster Tools', description: 'Bing search statistics and sitemaps.' },
+  { provider: 'yandex_webmaster', segment: 'yandex', name: 'Yandex Webmaster', description: 'Yandex search history for this site.' },
+] as const;
+
 @Component({
   selector: 'app-project-onboarding',
-  imports: [RouterLink, NgTemplateOutlet, JsonPipe, ProjectCruxHistory],
+  imports: [RouterLink, NgTemplateOutlet, JsonPipe, ProjectCruxHistory, Ga4StreamMapping, SearchPerformance],
   template: `
     <section class="workspace-shell" lang="en" aria-labelledby="onboarding-title">
-      <header [attr.lang]="uiLanguage()">
-      <p class="eyebrow">{{ t("Project setup") }}</p>
-      <h1 id="onboarding-title">{{ t("Resumable project onboarding") }}</h1>
-      <p><a [routerLink]="pairedQueryRoute()">{{ t("Inspect genuine paired Search Console query–page reports") }}</a></p>
-      <p><a [routerLink]="firstAuditRoute()">{{ t("Review the budgeted first audit and source-backed next actions") }}</a></p>
-      <a routerLink="/app">{{ t("Back to organization and project context") }}</a>
-
-      @if (uiLanguage() === 'tr') {
-        <p role="status">{{ t("Unreviewed Turkish setup, CSV, query and finding-review draft in local development. Provider values and remaining report interfaces remain English; bilingual approval is pending.") }}</p>
-      }
+      <header class="page-header" [attr.lang]="uiLanguage()">
+        <p class="eyebrow">{{ t(panelInfo().eyebrow) }}</p>
+        <h1 id="onboarding-title">{{ t(panelInfo().title) }}</h1>
+        <p class="lead">{{ t(panelInfo().lead) }}</p>
       </header>
       @if (csvAcknowledgment()?.message === message() && csvAcknowledgment(); as acknowledgment) {
         <p class="form-status" [attr.lang]="uiLanguage()" role="status">{{ t("CSV job acknowledged:") }} {{ acknowledgment.id }} (<span lang="en">{{ acknowledgment.status }}</span>). {{ t("Check job progress, then refresh import history. Export coverage remains unknown.") }}</p>
@@ -96,16 +117,31 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
           <p>{{ t("This project was not found in your authorized scope. Return to the workspace and choose an accessible project.") }}</p>
         </section>
       } @else if (project() && configuration()) {
+        @if (panel === 'setup') {
         <div class="scope-summary" [attr.lang]="uiLanguage()" aria-live="polite">
           <strong>{{ t("Active project") }}</strong>
           <span lang="">{{ project()!.name }}</span>
           <span>{{ configuration()!.canonical_origin }}</span>
           <span>{{ t("Role:") }} <span lang="en">{{ project()!.role }}</span></span>
         </div>
+        }
 
+        @if (panel === 'search-console' && performanceSource(); as source) {
+          <section class="workspace-panel" [attr.lang]="uiLanguage()">
+            @if (gscSources().length > 1) {
+              <label for="performance-property">{{ t("Property") }}</label>
+              <select id="performance-property" (change)="selectedPerformanceSource.set(+$any($event.target).value)">
+                @for (item of gscSources(); track item.id) { <option lang="en" [value]="item.id" [selected]="item.id === source.id">{{ item.property }}</option> }
+              </select>
+            }
+            <app-search-performance [organizationId]="organizationId" [projectId]="projectId" [connectionId]="source.id" [language]="uiLanguage()" />
+          </section>
+        }
+
+        @if (panel === 'search-console' || panel === 'analytics') {
         <section class="workspace-panel" aria-labelledby="existing-sources-title">
-          <h2 id="existing-sources-title" [attr.lang]="uiLanguage()">{{ t("Existing source status") }}</h2>
-          @if (canManage()) {
+          <h2 id="existing-sources-title" [attr.lang]="uiLanguage()">{{ t(panel === 'analytics' ? 'Analytics properties' : 'Properties and data collection') }}</h2>
+          @if (canManage() && panel === 'search-console') {
             <form [attr.lang]="uiLanguage()" (submit)="createCsvSource($event)">
               <label for="csv-property">{{ t("Local Search Console CSV property") }}</label>
               <select id="csv-property" name="property" required>
@@ -120,16 +156,24 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
             <p [attr.lang]="uiLanguage()" role="status">{{ t("Upload acknowledgment is uncertain. Check project jobs or retry the same frozen file and metadata.") }}</p>
             <button [attr.lang]="uiLanguage()" type="button" (click)="retryCsvUpload()">{{ t("Retry same CSV request") }}</button>
           }
-          <p [attr.lang]="uiLanguage()"><a [routerLink]="['/app/jobs', organizationId, projectId]">{{ t("View import job progress and cancellation") }}</a></p>
+          @if (panel === 'search-console') {
+            <p [attr.lang]="uiLanguage()"><a [routerLink]="['/app/jobs', organizationId, projectId]">{{ t("View import job progress and cancellation") }}</a></p>
+          }
           @if (sourceLoading()) {
             <p [attr.lang]="uiLanguage()" role="status">{{ t("Loading existing source status.") }}</p>
           } @else if (sourceError()) {
             <p [attr.lang]="uiLanguage()" role="status">{{ t("Source status is unavailable; this does not mean there are no imports. Reload the project to retry.") }}</p>
-          } @else if (sources().length === 0) {
-            <p [attr.lang]="uiLanguage()">{{ t("No source connections have been recorded for this project.") }}</p>
+          } @else if (panelSources().length === 0) {
+            <div class="empty-state" [attr.lang]="uiLanguage()">
+              <strong>{{ t(panel === 'analytics' ? 'Google Analytics is not connected' : 'Google Search Console is not connected') }}</strong>
+              <p>{{ t(panel === 'analytics'
+                ? 'Authorize read-only Analytics access below, then choose the property and web stream for this website.'
+                : 'Authorize Google below and choose this website’s property, or set up a local CSV source to import exports.') }}</p>
+              @if (!canManage()) { <p>{{ t("An organization owner or admin can connect it.") }}</p> }
+            </div>
           } @else {
-            <ul [attr.aria-label]="t('Existing project sources')" [attr.lang]="uiLanguage()">
-              @for (source of sources(); track source.id) {
+            <ul class="record-list" [attr.aria-label]="t('Existing project sources')" [attr.lang]="uiLanguage()">
+              @for (source of panelSources(); track source.id) {
                 <li lang="en">
                   <strong>{{ source.provider }}: {{ source.property }}</strong>
                   <span [attr.lang]="uiLanguage()"> · <span lang="en">{{ source.state }}</span> · {{ t(source.scope_current ? 'within current project scope' : 'scope changed; unavailable') }}</span>
@@ -141,14 +185,13 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                        {{ t("Domain-wide query, date and property totals are unavailable. Google top rows across all subdomains can omit in-scope pages; omitted or absent data is unknown, not zero.") }}</p>
                    }
                     <span [attr.lang]="uiLanguage()"> · {{ t('Credential:') }} {{ t(source.credential_status === 'not_connected' ? 'not connected' : 'OAuth reference recorded') }}</span>
-                    @if (source.provider === 'yandex_webmaster') {
-                      <p [attr.lang]="uiLanguage()">{{ t("Yandex aggregate history preserves provider timestamp offsets and missing indicators separately from Google metrics.") }}
-                        <a [routerLink]="['/app/yandex', organizationId, projectId]">{{ t("Manage Yandex consent, bounded sync and history") }}</a></p>
-                    } @else if (source.provider === 'google_analytics_4') {
+                    @if (source.provider === 'google_analytics_4') {
                       <p [attr.lang]="uiLanguage()">{{ t("Analytics property") }} <span lang="en">{{ source.property }}</span> · {{ t("configured host only") }}
                         @if (source.approved_origins?.length) { <span lang="en">{{ source.approved_origins!.join(', ') }}</span> }
                         @else { {{ t("scope unavailable") }} }.
-                        {{ t("Search Console clicks, Analytics sessions and key events are different measurements. A configured web stream does not prove collection or conversion goals; absent rows are unknown. GA4's hostname-only landing report cannot distinguish this exact HTTPS origin from another scheme or port on the same host, so Analytics report sync is unavailable.") }}</p>
+                        {{ t("Search Console clicks, Analytics sessions and key events are different measurements. A configured web stream does not prove collection or conversion goals; absent rows are unknown. GA4's hostname-only landing report cannot distinguish this exact HTTPS origin from another scheme or port on the same host, so Analytics report sync stays unavailable until an owner or admin confirms the stream mapping below.") }}</p>
+                      <app-ga4-stream-mapping [organizationId]="organizationId" [projectId]="projectId" [connectionId]="source.id"
+                        [origins]="source.approved_origins ?? []" [canManage]="canManage()" [language]="uiLanguage()" (changed)="reloadAfterMapping()" />
                       @if (canManage() && source.api_sync_available) {
                         <form [attr.lang]="uiLanguage()" (submit)="startGA4Sync($event, source.id)">
                           <label [for]="'ga4-day-' + source.id">{{ t("Analytics property-local reporting day") }}</label>
@@ -182,7 +225,7 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                               {{ t("omitted out-of-scope/parameterized rows") }} {{ page.result.coverage.omitted_foreign_or_parameterized_rows }}.
                               {{ t("Full activity") }} <span lang="en">{{ page.result.coverage.full_activity_coverage }}</span>;
                               {{ t("instrumentation") }} {{ t(page.result.coverage.instrumentation_verified ? 'verified' : 'not verified') }}.</p>
-                            <ul>@for (row of page.result.rows; track $index) {
+                            <ul class="record-list">@for (row of page.result.rows; track $index) {
                               <li [attr.lang]="uiLanguage()"><span lang="en">{{ row.hostname }}{{ row.path }}</span> · @if (row.session_default_channel_group) { <span lang="en">{{ row.session_default_channel_group }}</span> } @else { {{ t('all session channels') }} }
                                 · {{ t("sessions") }} {{ row.sessions }} · {{ t("key events") }} {{ row.key_events }}
                                 · {{ t("reported revenue") }} {{ row.total_revenue }} <span lang="en">{{ page.result.currency }}</span>.</li>
@@ -419,7 +462,7 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
           @if (selectedImportSource()) {
             <section [attr.lang]="uiLanguage()" aria-labelledby="import-history-title">
               <h3 id="import-history-title">{{ t("CSV import history for selected property") }}</h3>
-              @if (importHistoryLoading()) { <p role="status">{{ t("Loading CSV import history.") }}</p> }
+              @if (importHistoryLoading()) { <p role="status" class="is-loading">{{ t("Loading CSV import history.") }}</p> }
               @else if (importHistoryError()) { <p role="alert">{{ t("Import history is unavailable; reload the project to retry.") }}</p> }
               @else if (importHistory().length === 0) { <p>{{ t("No completed CSV imports are recorded for this property.") }}</p> }
               @else {
@@ -481,7 +524,7 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                 }
               }
               <div [attr.lang]="uiLanguage()">
-              @if (opportunityLoading()) { <p role="status">{{ t("Checking deterministic candidate signals for this import.") }}</p> }
+              @if (opportunityLoading()) { <p role="status" class="is-loading">{{ t("Checking deterministic candidate signals for this import.") }}</p> }
               @else if (opportunityError()) { <p role="alert">{{ t("Candidate signals are unavailable; check this import's source and retry.") }}</p> }
               @else if (opportunityPreview(); as preview) {
                 <section [attr.aria-label]="t('Source-qualified candidate preview')">
@@ -495,7 +538,7 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                     {{ t("impressions at least") }} {{ preview.thresholds.min_impressions }}, {{ t("CTR below") }} {{ preview.thresholds.ctr_below }}.
                     {{ t("These are candidate observations, not approved findings, proven intent conflicts or action recommendations.") }}</p>
                   @if (!preview.candidates.length) { <p>{{ t("No candidate met these rules in this export; provider coverage remains unknown.") }}</p> }
-                  <ul>@for (candidate of preview.candidates; track candidate.detector + '-' + candidate.observation_id) {
+                  <ul class="record-list">@for (candidate of preview.candidates; track candidate.detector + '-' + candidate.observation_id) {
                     <li><span lang="en">{{ candidate.detector }}</span> · <span lang="">{{ candidate.query || candidate.page }}</span> ·
                       {{ candidate.impressions }} {{ t("impressions,") }} {{ candidate.clicks }} {{ t("clicks,") }}
                       CTR {{ candidate.ctr }}, {{ t("average position") }} {{ candidate.position }};
@@ -509,13 +552,14 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                 </section>
               }
               </div>
+              <p class="findings-link"><a [routerLink]="findingsRoute()">{{ t("Review recorded candidates in Findings") }}</a></p>
             </section>
           }
           @if (selectedSource(); as connectionId) {
             <section [attr.lang]="uiLanguage()" aria-labelledby="source-queries-title">
               <h3 id="source-queries-title">{{ t("Queries for selected property") }}</h3>
               <p>{{ t("Labels use the current project brand aliases (method") }} <span lang="en">{{ queryMethod() }}</span>{{ t(", alias revision") }} {{ aliasRevision() }}{{ t("). Unreported or anonymized queries are unknown; provider export completeness is unknown. Rows from other properties and export shapes are not joined.") }}</p>
-              @if (queryLoading()) { <p role="status">{{ t("Loading query evidence.") }}</p> }
+              @if (queryLoading()) { <p role="status" class="is-loading">{{ t("Loading query evidence.") }}</p> }
               @if (queryError()) { <p role="alert">{{ t("Query evidence is unavailable. Reload this source to retry.") }}</p> }
               @if (!queryLoading() && !queryError() && queries().length === 0) { <p>{{ t("No query-grained CSV observations have been imported for this property.") }}</p> }
               @if (queries().length) {
@@ -526,14 +570,14 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                   <option value="non_branded">{{ t("Non-branded") }}</option>
                   <option value="unclassified">{{ t("Unclassified") }}</option>
                 </select>
-                <ul>
+                <ul class="record-list">
                   @for (item of visibleQueries(); track item.id) {
                     <li>
                       <strong lang="">{{ item.query }}</strong> · <span lang="en">{{ item.label }}</span> ({{ t("default") }} <span lang="en">{{ item.default_label }}</span>, {{ t("review revision") }} {{ item.review_revision }})
                       <span> · {{ item.date_start }} {{ t("to") }} {{ item.date_end }} · <span lang="en">{{ item.search_type }}</span> · {{ t("import") }} <span lang="en">{{ item.import_status }}</span></span>
                       <button type="button" class="secondary-button" (click)="showQueryHistory(connectionId, item.id)">{{ t("Review history") }}</button>
                       @if (historyQueryId() === item.id) {
-                        @if (historyLoading()) { <p role="status">{{ t("Loading review history.") }}</p> }
+                        @if (historyLoading()) { <p role="status" class="is-loading">{{ t("Loading review history.") }}</p> }
                         @else if (historyError()) { <p role="alert">{{ t("Review history is unavailable.") }}</p> }
                         @else if (history().length === 0) { <p>{{ t("No human corrections recorded.") }}</p> }
                         @else {
@@ -566,14 +610,16 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
             </section>
           }
         </section>
+        }
 
+        @if (panel === 'findings') {
         <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="findings-title">
           <h2 id="findings-title">{{ t("Source-backed findings and human opportunity reviews") }}</h2>
           <p>{{ t("Candidate evidence is not a prioritized opportunity, recommendation or approved change. All reviews remain project-scoped and reversible only through a new revision.") }}</p>
           <p><a [routerLink]="intentRoute()">{{ t("Review source-limited query intent and preferred pages") }}</a></p>
            <p>{{ t("Query-page cannibalization needs joint query/page observations; separate CSV exports cannot prove it. Content age needs a verified publication date; GA4 goal conversion context needs exact-origin attributed event evidence. These are unavailable, not zero or no issue.") }}</p>
-          <button type="button" (click)="loadFindings()" [disabled]="findingsLoading() || findingsBusy() !== null">{{ t(findingsLoaded() ? 'Refresh finding evidence' : 'Load finding evidence') }}</button>
-          @if (findingsLoading()) { <p role="status">{{ t("Checking project finding evidence.") }}</p> }
+          <button type="button" class="secondary-button" (click)="loadFindings()" [disabled]="findingsLoading() || findingsBusy() !== null">{{ t(findingsLoaded() ? 'Refresh finding evidence' : 'Load finding evidence') }}</button>
+          @if (findingsLoading()) { <p role="status" class="is-loading">{{ t("Checking project finding evidence.") }}</p> }
           @else if (findingsError()) { <p role="alert">{{ t("Finding evidence unavailable; refresh this project.") }}</p> }
           @else if (findingsLoaded()) {
             @if (!findings().length) { <p>{{ t("No candidate finding evidence has been recorded for this project.") }}</p> }
@@ -595,7 +641,7 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
                         {{ t("effort") }} <span lang="en">{{ review.estimated_effort }}</span>, {{ t("business relevance") }} <span lang="en">{{ review.business_relevance }}</span>;
                         {{ t("reason:") }} <span lang="">{{ review.review_reason }}</span>{{ t(". No recommendation or change has been approved.") }}</p>
                     } @else { <p>{{ t("Not yet prioritized by a human reviewer.") }}</p> }
-                    @if (canManage() && finding.source_current && (finding.source_metric_id || finding.source_indexation_id || finding.source_diagnostics_id || finding.source_performance_id)) {
+                    @if (canManage() && finding.source_current && (finding.source_metric_id || finding.source_indexation_id || finding.source_diagnostics_id || finding.source_performance_id || finding.source_ga4_landing_id)) {
                       <form (submit)="submitFindingReview($event, finding)">
                         <label [for]="'finding-priority-' + finding.id">{{ t("Priority for") }} <span lang="">{{ finding.subject }}</span></label>
                         <select [id]="'finding-priority-' + finding.id" name="priority">
@@ -624,12 +670,15 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
             }
           }
         </section>
+        }
 
+        @if (panel === 'indexation') {
         <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="indexation-title">
           <h2 id="indexation-title">{{ t("Crawl and search-engine indexation evidence") }}</h2>
           <p>{{ t("A sitemap or successful local fetch is not proof of Google indexing. Google inspection describes its indexed version, not a live-page test. Missing reports are unknown.") }}</p>
-          <button type="button" (click)="loadIndexation()" [disabled]="indexationLoading() || indexationBuilding()">{{ t(indexationLoaded() ? 'Refresh indexation evidence' : 'Load indexation evidence') }}</button>
-          @if (indexationLoading()) { <p role="status">{{ t("Checking project crawl and engine evidence.") }}</p> }
+          @if (canManage()) { <p class="findings-link"><a [routerLink]="findingsRoute()">{{ t("Review recorded candidates in Findings") }}</a></p> }
+          <button type="button" class="secondary-button" (click)="loadIndexation()" [disabled]="indexationLoading() || indexationBuilding()">{{ t(indexationLoaded() ? 'Refresh indexation evidence' : 'Load indexation evidence') }}</button>
+          @if (indexationLoading()) { <p role="status" class="is-loading">{{ t("Checking project crawl and engine evidence.") }}</p> }
           @else if (indexationError()) { <p role="alert">{{ t("Indexation evidence is unavailable; retry for this project.") }}</p> }
           @else if (indexationLoaded()) {
             @if (!indexationCrawls().length) { <p>{{ t("No completed crawl is available for this project.") }}</p> }
@@ -677,12 +726,15 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
             }
           }
         </section>
+        }
 
+        @if (panel === 'page-speed') {
         <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="performance-title">
           <h2 id="performance-title">{{ t("Page speed and real-user performance") }}</h2>
           <p>{{ t("Lighthouse is a lab run, not real-user field data. CrUX current and history use field p75 and may be unavailable for low traffic. Missing data never means passing.") }}</p>
-          <button type="button" (click)="loadPerformance()" [disabled]="performanceLoading() || performanceBusy()">{{ t(performanceLoaded() ? 'Refresh performance history' : 'Load performance history') }}</button>
-          @if (performanceLoading()) { <p role="status">{{ t("Checking project performance audits.") }}</p> }
+          @if (canManage()) { <p class="findings-link"><a [routerLink]="findingsRoute()">{{ t("Review recorded candidates in Findings") }}</a></p> }
+          <button type="button" class="secondary-button" (click)="loadPerformance()" [disabled]="performanceLoading() || performanceBusy()">{{ t(performanceLoaded() ? 'Refresh performance history' : 'Load performance history') }}</button>
+          @if (performanceLoading()) { <p role="status" class="is-loading">{{ t("Checking project performance audits.") }}</p> }
           @else if (performanceError()) { <p role="alert">{{ t("Performance history is unavailable; refresh this project.") }}</p> }
           @else if (performanceLoaded()) {
             @if (!performanceKeyAvailable()) { <p>{{ t("A project-eligible Google performance key is not configured. An organization owner/admin or platform operator can set one in private provider settings.") }}</p> }
@@ -753,14 +805,15 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
             }
           }
         </section>
+        }
 
-        @if (canManage()) {
+        @if (canManage() && panel === 'search-console') {
           <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="google-consent-title">
             <h2 id="google-consent-title">{{ t("Google Search Console authorization") }}</h2>
              <p>{{ t("Consent requires an administrator and a configured Google client. Choose an exact website property after returning from Google. A finalized daily sync can then be started from the source above.") }}</p>
             <button type="button" [disabled]="connectingGoogle()" (click)="connectGoogle()">{{ t("Authorize Google Search Console") }}</button>
             @if (connectingGoogle()) { <p role="status">{{ t("Starting Google authorization.") }}</p> }
-            @if (grantLoading()) { <p role="status">{{ t("Loading Google authorization status.") }}</p> }
+            @if (grantLoading()) { <p role="status" class="is-loading">{{ t("Loading Google authorization status.") }}</p> }
             @else if (grantError()) { <p role="alert">{{ t("Google authorization status is unavailable; reload this project to retry.") }}</p> }
             @else if (!grants().length) { <p>{{ t("No Google authorizations recorded for this project.") }}</p> }
             @else {
@@ -795,12 +848,14 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
               @if (grantsTruncated()) { <p>{{ t("Additional older authorizations are not shown.") }}</p> }
             }
           </section>
+        }
+        @if (canManage() && panel === 'analytics') {
           <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="analytics-consent-title">
             <h2 id="analytics-consent-title">{{ t("Google Analytics authorization") }}</h2>
             <p>{{ t("Analytics requires separate read-only Google consent and an operator-configured Analytics application. A configured web stream is not proof of collection or conversion instrumentation. No GA4 sync is available yet.") }}</p>
             <button type="button" (click)="connectGA4()" [disabled]="ga4Busy() !== null">{{ t("Authorize Google Analytics") }}</button>
             <button type="button" class="secondary-button" (click)="loadGA4Grants()" [disabled]="ga4Loading()">{{ t("Refresh Analytics grants") }}</button>
-            @if (ga4Loading()) { <p role="status">{{ t("Loading Analytics consent status.") }}</p> }
+            @if (ga4Loading()) { <p role="status" class="is-loading">{{ t("Loading Analytics consent status.") }}</p> }
             @else if (ga4Error()) { <p role="alert">{{ t("Analytics consent status is unavailable; refresh before retrying.") }}</p> }
             @else if (!ga4Grants().length) { <p>{{ t("No Analytics grant recorded. No sessions, key events or revenue are available.") }}</p> }
             @else {
@@ -845,13 +900,15 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
           </section>
         }
 
+        @if (panel === 'setup') {
+
         <div [attr.lang]="uiLanguage()">
         <ol class="onboarding-steps" [attr.aria-label]="t('Onboarding steps')">
-          <li><button type="button" [attr.aria-current]="view() === 'basics' ? 'step' : null" (click)="show('basics')">{{ t("1 Website and goals") }}</button></li>
-          <li><button type="button" [attr.aria-current]="view() === 'source' ? 'step' : null" (click)="show('source')">{{ t("2 Data source") }}</button></li>
-          <li><button type="button" [attr.aria-current]="view() === 'advanced' ? 'step' : null" (click)="show('advanced')">{{ t("3 Advanced settings") }}</button></li>
+          <li><button type="button" [attr.aria-current]="view() === 'basics' ? 'step' : null" (click)="show('basics')">{{ t("Website and goals") }}</button></li>
+          <li><button type="button" [attr.aria-current]="view() === 'source' ? 'step' : null" (click)="show('source')">{{ t("Data source") }}</button></li>
+          <li><button type="button" [attr.aria-current]="view() === 'advanced' ? 'step' : null" (click)="show('advanced')">{{ t("Advanced settings") }}</button></li>
           @if (configuration()!.current_step === 'complete') {
-            <li><button type="button" [attr.aria-current]="view() === 'complete' ? 'step' : null" (click)="show('complete')">{{ t("4 Complete") }}</button></li>
+            <li><button type="button" [attr.aria-current]="view() === 'complete' ? 'step' : null" (click)="show('complete')">{{ t("Complete") }}</button></li>
           }
         </ol>
 
@@ -888,7 +945,8 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
         } @else if (view() === 'source') {
           <section class="workspace-panel" aria-labelledby="source-title">
             <h2 #stepHeading id="source-title" tabindex="-1">{{ t("Choose a data-source path") }}</h2>
-             <p>{{ t("Saving a choice does not connect an account or start a job. Set up and upload a CSV in source status above. Google consent and bounded daily sync require a configured client and exact property authorization.") }}</p>
+             <p>{{ t("Saving a choice does not connect an account or start a job. Connect Google, sync or upload a CSV on the Google Search Console page. Google consent and bounded daily sync require a configured client and exact property authorization.") }}</p>
+             <p><a [routerLink]="['/app/search-console', organizationId, projectId]">{{ t("Open Google Search Console") }}</a></p>
             <form (submit)="saveSource($event)" [attr.aria-busy]="saving()">
               <fieldset>
                 <legend>{{ t("Source choice") }}</legend>
@@ -967,6 +1025,30 @@ type GA4QualityInfo = { id: number; revision: number; property_id: string; curre
           </aside>
         </ng-template>
         </div>
+
+        <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="connections-title">
+          <h2 id="connections-title">{{ t("Data connections") }}</h2>
+          <p>{{ t("Each source has its own page for connecting, syncing and reviewing data.") }}</p>
+          @if (sourceLoading()) { <p role="status" class="is-loading">{{ t("Loading existing source status.") }}</p> }
+          @else if (sourceError()) { <p role="status">{{ t("Source status is unavailable; this does not mean there are no imports. Reload the project to retry.") }}</p> }
+          @else {
+            <ul class="connection-grid">
+              @for (connection of connectionSummary(); track connection.segment) {
+                <li class="card connection-card">
+                  <div class="connection-card-head">
+                    <h3 lang="en">{{ connection.name }}</h3>
+                    <span class="status-pill" [class.is-success]="connection.active > 0" [class.is-warning]="connection.active === 0 && connection.total > 0">
+                      {{ t(connection.active > 0 ? 'Connected' : connection.total > 0 ? 'Needs attention' : 'Not connected') }}</span>
+                  </div>
+                  <p>{{ t(connection.description) }}</p>
+                  @if (connection.total) { <p class="muted">{{ connection.active }} {{ t("of") }} {{ connection.total }} {{ t("properties active") }}</p> }
+                  <a [routerLink]="['/app', connection.segment, organizationId, projectId]">{{ t(connection.total ? 'Open' : 'Connect') }} <span lang="en">{{ connection.name }}</span></a>
+                </li>
+              }
+            </ul>
+          }
+        </section>
+        }
       }
     </section>
   `,
@@ -1117,9 +1199,24 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
   protected organizationId = 0;
   protected projectId = 0;
 
+  readonly panel: OnboardingPanel;
+  readonly panelInfo = () => panels[this.panel];
+  readonly selectedPerformanceSource = signal<number | null>(null);
+  readonly gscSources = computed(() => this.sources().filter((source) => source.provider === 'google_search_console'));
+  readonly panelSources = computed(() => this.panel === 'analytics'
+    ? this.sources().filter((source) => source.provider === 'google_analytics_4') : this.gscSources());
+  readonly performanceSource = computed(() => {
+    const sources = this.gscSources();
+    return sources.find((source) => source.id === this.selectedPerformanceSource())
+      ?? sources.find((source) => source.state === 'active') ?? sources[0] ?? null;
+  });
+  readonly connectionSummary = computed(() => connectionTypes.map((type) => {
+    const rows = this.sources().filter((source) => source.provider === type.provider);
+    return { ...type, total: rows.length, active: rows.filter((source) => source.state === 'active' && source.scope_current).length };
+  }));
+
   intentRoute() { return ['/app/intent', this.organizationId, this.projectId]; }
-  firstAuditRoute() { return ['/app/first-audit', this.organizationId, this.projectId]; }
-  pairedQueryRoute() { return ['/app/query-pages', this.organizationId, this.projectId]; }
+  findingsRoute() { return ['/app/findings', this.organizationId, this.projectId]; }
   localRoute() { return ['/app/local', this.organizationId, this.projectId]; }
 
   constructor(
@@ -1130,7 +1227,9 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     @Inject(DOCUMENT) private readonly document: Document,
     title: Title,
   ) {
-    effect(() => title.setTitle(`${this.t('Project onboarding')} — OrganicSEOOps`));
+    const panel = route.snapshot.data['panel'];
+    this.panel = typeof panel === 'string' && Object.hasOwn(panels, panel) ? panel as OnboardingPanel : 'setup';
+    effect(() => title.setTitle(`${this.t(this.panelInfo().title)} — OrganicSEOOps`));
   }
 
   ngOnInit() {
@@ -2713,6 +2812,8 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     }, 'Project setup saved. No live work or commercial access was started.')) this.moveTo('complete');
   }
 
+  reloadAfterMapping() { void this.load(); }
+
   private async load() {
     const generation = ++this.generation;
     this.loading.set(true);
@@ -2739,11 +2840,13 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
       this.project.set(project);
       this.configuration.set(configuration);
       this.view.set(configuration.current_step);
-      void this.loadSources(generation, this.organizationId, this.projectId);
-      if (this.canManage()) {
-        void this.loadGrants(generation, this.organizationId, this.projectId);
-        void this.loadGA4Grants();
-      }
+      if (['setup', 'search-console', 'analytics'].includes(this.panel)) void this.loadSources(generation, this.organizationId, this.projectId);
+      if (this.canManage() && this.panel === 'search-console') void this.loadGrants(generation, this.organizationId, this.projectId);
+      if (this.canManage() && this.panel === 'analytics') void this.loadGA4Grants();
+      // Evidence panels open with their data instead of an extra click.
+      if (this.panel === 'findings') void this.loadFindings();
+      if (this.panel === 'indexation') void this.loadIndexation();
+      if (this.panel === 'page-speed') void this.loadPerformance();
     } catch {
       if (generation === this.generation) this.showError('Project onboarding is temporarily unavailable. Return to the workspace and retry.');
     } finally {
@@ -3037,6 +3140,7 @@ function isFindingInfo(value: unknown): value is FindingInfo {
     && (finding['source_indexation_id'] === null || positiveInteger(finding['source_indexation_id']))
     && (finding['source_diagnostics_id'] === null || positiveInteger(finding['source_diagnostics_id']))
     && (finding['source_performance_id'] === null || positiveInteger(finding['source_performance_id']))
+    && (finding['source_ga4_landing_id'] === undefined || finding['source_ga4_landing_id'] === null || positiveInteger(finding['source_ga4_landing_id']))
     && (finding['source_import_id'] === null || positiveInteger(finding['source_import_id']))
     && (finding['source_connection_id'] === null || positiveInteger(finding['source_connection_id']))
     && typeof finding['source_current'] === 'boolean' && typeof finding['confidence'] === 'string'
@@ -3290,10 +3394,45 @@ function readConfiguration(value: unknown): ProjectConfigurationInfo | null {
 
 // Partial local draft: integration/report panels retain their explicit English region.
 const onboardingTurkish: Readonly<Record<string, string>> = {
-  "Yandex aggregate history preserves provider timestamp offsets and missing indicators separately from Google metrics.": "Yandex toplu geçmişi, sağlayıcının zaman damgası saat dilimi farklarını ve eksik göstergeleri Google ölçümlerinden ayrı korur.",
-  "Manage Yandex consent, bounded sync and history": "Yandex erişim onayını, sınırlı eşitlemeyi ve geçmişi yönet",
+  "Review recorded candidates in Findings": "Kaydedilen adayları Bulgular sayfasında inceleyin",
+  "Project onboarding is temporarily unavailable. Return to the workspace and retry.": "Proje kurulumu geçici olarak kullanılamıyor. Çalışma alanına dönüp tekrar deneyin.",
+  "Setup and sources": "Kurulum ve kaynaklar",
+  "Describe the website and its goals, then connect the data sources this project uses.": "Web sitesini ve hedeflerini tanımlayın, ardından bu projenin kullandığı veri kaynaklarını bağlayın.",
+  "Search engines": "Arama motorları",
+  "Google Search Console": "Google Search Console",
+  "Google Analytics": "Google Analytics",
+  "Clicks, impressions and positions from Google Search, plus syncs, CSV imports and indexed-version checks.": "Google Arama’dan tıklamalar, gösterimler ve konumlar; ayrıca eşitlemeler, CSV içe aktarmaları ve dizine eklenmiş sürüm kontrolleri.",
+  "Read-only GA4 sessions and key events for this website, with stream mapping and measurement reviews.": "Bu web sitesi için salt okunur GA4 oturumları ve önemli etkinlikler; akış eşleme ve ölçüm incelemeleriyle birlikte.",
+  "Actions": "Eylemler",
+  "Findings": "Bulgular",
+  "Source-backed candidate findings from imports, crawls and audits, waiting for a human priority.": "İçe aktarmalardan, taramalardan ve denetimlerden gelen, insan önceliği bekleyen kaynak destekli aday bulgular.",
+  "Technical checks": "Teknik kontroller",
+  "Crawl and indexation": "Tarama ve dizine ekleme",
+  "What the local crawl observed for each URL, next to any Google indexed-version reports.": "Yerel taramanın her URL için gözlemledikleri ve varsa Google dizine eklenmiş sürüm raporları.",
+  "Page speed": "Sayfa hızı",
+  "Lighthouse lab runs and Chrome UX Report field data for pages on this website.": "Bu web sitesindeki sayfalar için Lighthouse laboratuvar çalıştırmaları ve Chrome UX Report saha verileri.",
+  "Analytics properties": "Analytics mülkleri",
+  "Properties and data collection": "Mülkler ve veri toplama",
+  "Google Analytics is not connected": "Google Analytics bağlı değil",
+  "Google Search Console is not connected": "Google Search Console bağlı değil",
+  "Authorize read-only Analytics access below, then choose the property and web stream for this website.": "Aşağıdan salt okunur Analytics erişimini yetkilendirin, ardından bu web sitesi için mülkü ve web akışını seçin.",
+  "Authorize Google below and choose this website’s property, or set up a local CSV source to import exports.": "Aşağıdan Google’ı yetkilendirip bu web sitesinin mülkünü seçin veya dışa aktarmaları içe aktarmak için yerel bir CSV kaynağı oluşturun.",
+  "An organization owner or admin can connect it.": "Bir kuruluş sahibi veya yöneticisi bağlayabilir.",
+  "Data connections": "Veri bağlantıları",
+  "Each source has its own page for connecting, syncing and reviewing data.": "Her kaynağın bağlanma, eşitleme ve veri inceleme için kendi sayfası vardır.",
+  "Connected": "Bağlı",
+  "Needs attention": "İlgi gerekiyor",
+  "Not connected": "Bağlı değil",
+  "properties active": "mülk etkin",
+  "Open": "Aç",
+  "Connect": "Bağla",
+  "Search clicks, impressions, positions and indexed-version checks.": "Arama tıklamaları, gösterimler, konumlar ve dizine eklenmiş sürüm kontrolleri.",
+  "Sessions and key events from a confirmed GA4 web stream.": "Onaylanmış bir GA4 web akışından oturumlar ve önemli etkinlikler.",
+  "Bing search statistics and sitemaps.": "Bing arama istatistikleri ve site haritaları.",
+  "Yandex search history for this site.": "Bu site için Yandex arama geçmişi.",
+  "Saving a choice does not connect an account or start a job. Connect Google, sync or upload a CSV on the Google Search Console page. Google consent and bounded daily sync require a configured client and exact property authorization.": "Bir tercihi kaydetmek hesap bağlamaz veya iş başlatmaz. Google’ı bağlamak, eşitlemek veya CSV yüklemek için Google Search Console sayfasını kullanın. Google onayı ve sınırlı günlük eşitleme, yapılandırılmış bir istemci ve tam mülk yetkilendirmesi gerektirir.",
+  "Open Google Search Console": "Google Search Console’u aç",
 
-  "Project onboarding": "Proje başlangıç kurulumu",
   "technical candidate outcome unknown. Refresh findings before retrying.": "Teknik adayın sonucu bilinmiyor. Tekrar denemeden önce bulguları yenileyin.",
   "performance candidate outcome unknown. Refresh findings before retrying.": "Performans adayının sonucu bilinmiyor. Tekrar denemeden önce bulguları yenileyin.",
   "Page speed and real-user performance": "Sayfa hızı ve gerçek kullanıcı performansı",
@@ -3450,7 +3589,7 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Analytics property": "Analytics mülkü",
   "configured host only": "yalnızca yapılandırılmış ana makine",
   "scope unavailable": "kapsam kullanılamıyor",
-  "Search Console clicks, Analytics sessions and key events are different measurements. A configured web stream does not prove collection or conversion goals; absent rows are unknown. GA4's hostname-only landing report cannot distinguish this exact HTTPS origin from another scheme or port on the same host, so Analytics report sync is unavailable.": "Search Console tıklamaları, Analytics oturumları ve önemli etkinlikler farklı ölçümlerdir. Yapılandırılmış bir web akışı, veri toplamayı veya dönüşüm hedeflerini kanıtlamaz; eksik satırlar bilinmiyor. GA4’ün yalnızca ana makine adına dayalı açılış sayfası raporu, bu tam HTTPS kaynak adresini aynı ana makinedeki başka bir şema veya bağlantı noktasından ayıramaz; bu nedenle Analytics rapor eşitlemesi kullanılamıyor.",
+  "Search Console clicks, Analytics sessions and key events are different measurements. A configured web stream does not prove collection or conversion goals; absent rows are unknown. GA4's hostname-only landing report cannot distinguish this exact HTTPS origin from another scheme or port on the same host, so Analytics report sync stays unavailable until an owner or admin confirms the stream mapping below.": "Search Console tıklamaları, Analytics oturumları ve önemli etkinlikler farklı ölçümlerdir. Yapılandırılmış bir web akışı, veri toplamayı veya dönüşüm hedeflerini kanıtlamaz; eksik satırlar bilinmiyor. GA4’ün yalnızca ana makine adına dayalı açılış sayfası raporu, bu tam HTTPS kaynak adresini aynı ana makinedeki başka bir şema veya bağlantı noktasından ayıramaz; bu nedenle bir sahip veya yönetici aşağıdaki akış eşlemesini onaylayana kadar Analytics rapor eşitlemesi kullanılamaz.",
   "Analytics property-local reporting day": "Analytics mülkünün yerel raporlama günü",
   "Analytics report grain": "Analytics rapor ayrıntı düzeyi",
   "All reported session channels": "Bildirilen tüm oturum kanalları",
@@ -3719,11 +3858,9 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
 
   "Active project": "Etkin proje",
   "Role:": "Rol:",
-  "Existing source status": "Mevcut kaynak durumu",
   "View import job progress and cancellation": "İçe aktarma işinin ilerlemesini ve iptalini görüntüle",
   "Loading existing source status.": "Mevcut kaynak durumu yükleniyor.",
   "Source status is unavailable; this does not mean there are no imports. Reload the project to retry.": "Kaynak durumu kullanılamıyor; bu, içe aktarma olmadığı anlamına gelmez. Tekrar denemek için projeyi yeniden yükleyin.",
-  "No source connections have been recorded for this project.": "Bu proje için kaynak bağlantısı kaydedilmedi.",
   "Existing project sources": "Mevcut proje kaynakları",
   "within current project scope": "güncel proje kapsamında",
   "scope changed; unavailable": "kapsam değişti; kullanılamıyor",
@@ -3770,19 +3907,15 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Check job progress, then refresh import history. Export coverage remains unknown.": "İşin ilerlemesini kontrol edin, ardından içe aktarma geçmişini yenileyin. Dışa aktarım kapsamı bilinmiyor.",
 
   "Project setup": "Proje kurulumu",
-  "Resumable project onboarding": "Devam edilebilir proje kurulumu",
-  "Inspect genuine paired Search Console query–page reports": "Gerçek eşleştirilmiş Search Console sorgu–sayfa raporlarını incele",
-  "Review the budgeted first audit and source-backed next actions": "Bütçeli ilk denetimi ve kaynaklara dayalı sonraki adımları incele",
-  "Back to organization and project context": "Kuruluş ve proje bağlamına dön",
   "Saving project setup.": "Proje kurulumu kaydediliyor.",
   "Loading project onboarding.": "Proje kurulumu yükleniyor.",
   "Project access unavailable": "Proje erişimi kullanılamıyor",
   "This project was not found in your authorized scope. Return to the workspace and choose an accessible project.": "Bu proje yetkili kapsamınızda bulunamadı. Çalışma alanına dönüp erişebildiğiniz bir proje seçin.",
   "Onboarding steps": "Kurulum adımları",
-  "1 Website and goals": "1 Web sitesi ve hedefler",
-  "2 Data source": "2 Veri kaynağı",
-  "3 Advanced settings": "3 Gelişmiş ayarlar",
-  "4 Complete": "4 Tamamlandı",
+  "Website and goals": "Web sitesi ve hedefler",
+  "Data source": "Veri kaynağı",
+  "Advanced settings": "Gelişmiş ayarlar",
+  "Complete": "Tamamlandı",
   "Read-only configuration": "Salt okunur yapılandırma",
   "An organization owner or admin can change project setup. Your project access is unchanged.": "Proje kurulumunu kuruluş sahibi veya yöneticisi değiştirebilir. Proje erişiminiz değişmez.",
   "Country:": "Ülke:",
@@ -3803,7 +3936,6 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Use an IANA timezone such as UTC or Europe/Istanbul.": "UTC veya Europe/Istanbul gibi bir IANA saat dilimi kullanın.",
   "Save and continue to data source": "Kaydet ve veri kaynağına devam et",
   "Choose a data-source path": "Veri kaynağı yolunu seçin",
-  "Saving a choice does not connect an account or start a job. Set up and upload a CSV in source status above. Google consent and bounded daily sync require a configured client and exact property authorization.": "Bir tercihi kaydetmek hesap bağlamaz veya iş başlatmaz. Yukarıdaki kaynak durumu bölümünde CSV kaynağını kurup dosya yükleyin. Google izni ve sınırlı günlük eşitleme, yapılandırılmış bir istemci ve tam mülk yetkilendirmesi gerektirir.",
   "Source choice": "Kaynak seçimi",
   "Connect Search Console later": "Search Console’u daha sonra bağla",
   "Import a Search Console CSV": "Search Console CSV dosyası içe aktar",
@@ -3868,7 +4000,6 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Choose a valid source path.": "Geçerli bir kaynak yolu seçin.",
   "Source preference saved. No connection, import, or job was started.": "Kaynak tercihi kaydedildi. Bağlantı, içe aktarma veya iş başlatılmadı.",
   "Project setup saved. No live work or commercial access was started.": "Proje kurulumu kaydedildi. Canlı çalışma veya ticari erişim başlatılmadı.",
-  "Project onboarding is temporarily unavailable. Return to the workspace and retry.": "Proje kurulumu geçici olarak kullanılamıyor. Çalışma alanına dönüp tekrar deneyin.",
   "Project setup could not be saved. Check the fields and try again.": "Proje kurulumu kaydedilemedi. Alanları kontrol edip tekrar deneyin.",
   "This setup changed in another session. The latest saved version is now loaded; review it before saving again.": "Bu kurulum başka bir oturumda değiştirildi. En son kaydedilen sürüm yüklendi; tekrar kaydetmeden önce inceleyin.",
   "The save outcome is unknown. Retry safely; a completed earlier save will reload as a revision conflict.": "Kaydetme sonucu bilinmiyor. Güvenle tekrar deneyin; önceden tamamlanan bir kayıt sürüm çakışması olarak yeniden yüklenir.",
@@ -3908,5 +4039,4 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "CSV source record re-enabled; OAuth and API sync remain unavailable.": "CSV kaynağı kaydı yeniden etkinleştirildi; OAuth ve API eşitlemesi hâlâ kullanılamıyor.",
   "CSV source disabled. Prior import evidence remains available.": "CSV kaynağı devre dışı bırakıldı. Önceki içe aktarma kanıtları kullanılabilir.",
   "Source state outcome unknown. Reload before retrying.": "Kaynak durumu sonucu bilinmiyor. Tekrar denemeden önce yeniden yükleyin.",
-  "Unreviewed Turkish setup, CSV, query and finding-review draft in local development. Provider values and remaining report interfaces remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe kurulum, CSV, sorgu ve bulgu inceleme taslağı. Sağlayıcı değerleri ve kalan rapor arayüzleri İngilizcedir; iki dilde onay bekleniyor."
 };

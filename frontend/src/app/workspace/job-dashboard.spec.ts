@@ -184,21 +184,24 @@ describe('Diagnostic job scalar status and requested identity', () => {
         fixture.destroy(); TestBed.resetTestingModule();
         if (mode === 'unavailable') api.productLanguage.mockRejectedValue(new Error('private preference error'));
         else api.productLanguage.mockResolvedValue(mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-          language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         const reads = api.projects.mock.calls.length;
         buildEnvironment.production = mode === 'production';
         const route = new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9', jobId: '77' }));
         TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
           { provide: ActivatedRoute, useValue: { paramMap: route.asObservable() } }] });
         const fresh = TestBed.createComponent(JobDashboard); fresh.detectChanges(); await fresh.whenStable(); fresh.detectChanges();
-        expect(TestBed.inject(Title).getTitle()).toBe('Diagnostic job progress — OrganicSEOOps');
-        expect(fresh.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-        expect(fresh.nativeElement.querySelector('h1').textContent).toBe('Project job progress');
+        // D458: production follows a valid saved Turkish preference; other modes stay English.
+        const turkish = mode === 'production', t = (text: string) => fresh.componentInstance.t(text);
+        expect(TestBed.inject(Title).getTitle()).toBe(`${t('Diagnostic job progress')} — OrganicSEOOps`);
+        expect(fresh.nativeElement.querySelector('section').getAttribute('lang')).toBe(turkish ? 'tr' : 'en');
+        expect(fresh.nativeElement.querySelector('h1').textContent).toBe(t('Project job progress'));
+        if (turkish) expect(fresh.nativeElement.querySelector('h1').textContent).not.toBe('Project job progress');
         expect(fresh.nativeElement.textContent).not.toContain('private preference error');
         if (mode === 'production') {
           expect(fresh.componentInstance.productLanguage()).toBe('tr');
           expect(api.projects.mock.calls.length).toBe(reads);
-          expect(fresh.nativeElement.textContent).toContain('Diagnostic jobs are unavailable here');
+          expect(fresh.nativeElement.textContent).toContain(t('Diagnostic jobs are unavailable here.'));
           expect(fresh.nativeElement.querySelector('form')).toBeNull();
         }
         for (const action of [api.createDiagnostic, api.cancelJob, api.retryJob, api.createDiagnosticSchedule]) expect(action).not.toHaveBeenCalled();

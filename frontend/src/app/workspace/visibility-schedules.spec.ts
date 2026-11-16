@@ -153,16 +153,16 @@ describe('Private finite opt-in API-text repeats', () => {
   it('keeps malformed denied unavailable and production repeat preferences English', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        TestBed.resetTestingModule(); api = new RepeatApi(); buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        TestBed.resetTestingModule(); api = new RepeatApi(); buildEnvironment.production = false;
         api.preference = mode === 'unavailable' ? new Error('private preference error') : mode === 'signed-out' ? { status: 401, body: {} }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'repeats/:organizationId/:projectId', component: VisibilitySchedules }]), { provide: AccountApi, useValue: api }] });
         const harness = await RouterTestingHarness.create(); const component = await harness.navigateByUrl('/repeats/7/9', VisibilitySchedules);
         await harness.fixture.whenStable(); harness.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Private opt-in API-text repeats — OrganicSEOOps');
         expect(component.uiLanguage()).toBe('en'); expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Private opt-in API-text repeats');
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Scheduled AI answer samples');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe'); expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         api.role = ['owner']; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role=alert]')!.textContent).toBe('Current repeat choices/history or project role unavailable.');

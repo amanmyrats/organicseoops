@@ -64,7 +64,7 @@ describe('Private response-only Business Profile lifecycle', () => {
     const element = harness.routeNativeElement!;
     expect(element.querySelector('[aria-labelledby="gbp-title"]')?.getAttribute('lang')).toBe(language);
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Özel Google İşletme Profili okuyucusu — OrganicSEOOps' : 'Private Google Business Profile reader — OrganicSEOOps');
-    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Özel Google İşletme Profili okuyucusu' : 'Private Google Business Profile reader');
+    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Google İşletme Profili' : 'Google Business Profile');
     expect(element.textContent).toContain(language === 'tr' ? 'Özellik koşulları ve gizlilik' : 'Feature Terms and privacy');
     expect(element.textContent).toContain(language === 'tr' ? 'bu özellik yalnızca okur' : 'this feature only reads');
     expect(element.textContent).toContain(language === 'tr' ? 'en fazla on beş dakika' : 'at most fifteen minutes');
@@ -151,7 +151,7 @@ describe('Private response-only Business Profile lifecycle', () => {
       for (const result of [
         { status: 503, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } },
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'en' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'en' } },
       ]) {
         preference.mockResolvedValue(result);
         expect((await reload()).querySelector('[aria-labelledby="gbp-title"]')?.getAttribute('lang')).toBe('en');
@@ -165,9 +165,9 @@ describe('Private response-only Business Profile lifecycle', () => {
       try {
         buildEnvironment.production = true; const productionElement = await reload();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(productionElement.querySelector('[aria-labelledby="gbp-title"]')?.getAttribute('lang')).toBe('en');
-        expect(TestBed.inject(Title).getTitle()).toBe('Private Google Business Profile reader — OrganicSEOOps');
-        expect(productionElement.querySelector('h1')?.textContent).toBe('Private Google Business Profile reader');
+        expect(productionElement.querySelector('[aria-labelledby="gbp-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Private Google Business Profile reader — OrganicSEOOps');
+        expect(productionElement.querySelector('h1')?.textContent).not.toBe('Google Business Profile');
         expect(productionElement.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }

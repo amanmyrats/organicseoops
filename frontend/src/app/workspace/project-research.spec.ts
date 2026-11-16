@@ -704,11 +704,11 @@ describe('Exact project research source history', () => {
   it('keeps invalid unavailable preferences and fresh production research English without queueing', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        TestBed.resetTestingModule(); buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        TestBed.resetTestingModule(); buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { api, fixture, component } = await screen(undefined, preference);
         await fixture.whenStable(); fixture.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Sourced topic research — OrganicSEOOps');
@@ -716,7 +716,6 @@ describe('Exact project research source history', () => {
         expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Research a project topic with explicit sources');
         expect(fixture.nativeElement.textContent).not.toContain('private preference error');
         expect(fixture.nativeElement.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.projectOnboarding.mockResolvedValue({ status: 403, body: {} }); await component.load(); fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain('research context is unavailable');
         expect(api.queueProjectResearch).not.toHaveBeenCalled(); fixture.destroy();

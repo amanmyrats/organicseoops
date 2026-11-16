@@ -43,8 +43,8 @@ describe('Private minimized bot-log consumer', () => {
     expect(harness.routeNativeElement!.querySelector('input[type=file]')).not.toBeNull();
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Özel yetkilendirilmiş bot günlüğü gözlemleri — OrganicSEOOps' : 'Private authorized bot-log observations — OrganicSEOOps');
-    expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Özel yetkilendirilmiş bot günlüğü gözlemleri' : 'Private authorized bot-log observations');
-    expect(harness.routeNativeElement!.textContent).toContain(language === 'tr' ? 'iki dilli onay bekleniyor' : 'Closure activation and legal release review remain unfinished');
+    expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Arama botu günlükleri' : 'Search bot logs');
+    expect(harness.routeNativeElement!.textContent).not.toContain('iki dilli onay bekleniyor'); if (language === 'en') expect(harness.routeNativeElement!.textContent).toContain('Closure activation and legal release review remain unfinished');
     const page = component.page(), cursors = [...api.cursors];
     component.productLanguage.set(language === 'tr' ? 'en' : 'tr'); harness.detectChanges();
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Private authorized bot-log observations — OrganicSEOOps' : 'Özel yetkilendirilmiş bot günlüğü gözlemleri — OrganicSEOOps');
@@ -121,22 +121,21 @@ describe('Private minimized bot-log consumer', () => {
   it('keeps invalid unavailable preferences and fresh production bot-log interfaces English without uploads', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new LogApi();
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'logs/:organizationId/:projectId', component: BotLogs },
         ]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
         expect(TestBed.inject(Title).getTitle()).toBe('Private authorized bot-log observations — OrganicSEOOps');
-        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Private authorized bot-log observations');
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Search bot logs');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.denied = true; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toBe('Log history unavailable or project access denied/revoked. Refresh current scope.');
         expect(api.uploads).toEqual([]); harness.fixture.destroy();

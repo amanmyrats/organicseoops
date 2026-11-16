@@ -89,3 +89,24 @@ def purge_public_contact_task():
         except (OperationalError, OSError, TimeoutError):
             logging.getLogger(__name__).error("public_contact.cleanup_dispatch_failed")
     return {"removed": removed, "expired_pending": pending}
+
+
+@shared_task(name="tenancy.purge_consent_records", ignore_result=True, soft_time_limit=35, time_limit=45,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def purge_consent_records_task():
+    from .consent import purge_expired
+    return purge_expired()
+
+
+@shared_task(name="tenancy.deliver_support_notification", ignore_result=True, soft_time_limit=35, time_limit=45,
+             acks_late=False, max_retries=0)
+def deliver_support_notification_task(notification_id):
+    from .support_ops import deliver
+    return deliver(notification_id)
+
+
+@shared_task(name="tenancy.scan_support_targets", ignore_result=True, soft_time_limit=55, time_limit=70,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def scan_support_targets_task():
+    from .support_ops import enqueue_overdue
+    return enqueue_overdue()

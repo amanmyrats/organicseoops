@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Location } from '@angular/common';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, ViewChild } from '@angular/core';
@@ -10,7 +11,6 @@ type ResetState = 'loading' | 'ready' | 'complete' | 'invalid';
 const resetTurkish: Record<string, string> = {
   "Choose new password": "Yeni bir parola seçin",
   "Account recovery": "Hesap kurtarma",
-  "Unreviewed Turkish password-reset interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.": "Yerel geliştirmede incelenmemiş Türkçe parola sıfırlama arayüzü taslağı. İki dilli onay bekleniyor; tercih okunamıyorsa İngilizceye dönülür.",
   "Checking your reset link.": "Sıfırlama bağlantınız kontrol ediliyor.",
   "Choose a new password. Completing this reset signs out every existing session.": "Yeni bir parola seçin. Bu sıfırlamayı tamamlamak mevcut tüm oturumları kapatır.",
   "New password": "Yeni parola",
@@ -38,11 +38,10 @@ const resetTurkish: Record<string, string> = {
       <p class="eyebrow">{{ t("Account recovery") }}</p>
       <h1 #heading id="reset-title" tabindex="-1">{{ t(title()) }}</h1>
 
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish password-reset interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.") }}</p> }
 
       @if (error()) { <div class="form-status error" role="alert">{{ t(error()) }}</div> }
       @if (state() === 'loading') {
-        <p role="status">{{ t("Checking your reset link.") }}</p>
+        <p role="status" class="is-loading">{{ t("Checking your reset link.") }}</p>
       } @else if (state() === 'ready') {
         <p>{{ t("Choose a new password. Completing this reset signs out every existing session.") }}</p>
         <form (submit)="submit($event)">
@@ -74,7 +73,7 @@ export class ResetPassword implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? resetTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(resetTurkish, text) : text; }
   private readonly route = inject(ActivatedRoute);
   private readonly location = inject(Location);
   @ViewChild('heading') private heading?: ElementRef<HTMLElement>;

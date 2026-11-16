@@ -2,7 +2,7 @@
 name: django-tenancy-reviewer
 description: Read-only review of Django/DRF authorization, tenant isolation, authentication, migrations, and tenancy checks.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 permissionMode: plan
 ---
 

@@ -1,7 +1,9 @@
+import { reviewedText } from '../translation-review';
 import { Component, HostListener, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
 import { microseconds } from './utc-date';
+import { SupportHours } from '../support-hours';
 
 type Summary = { id: number; category: string; job_id: number | null; created_at: string; status: string; revision: number };
 type Detail = Summary & { question: string; updates: { revision: number; status: string; response: string; created_at: string }[]; updates_has_more: boolean };
@@ -12,11 +14,13 @@ const scope = 'own_retained_support_records_not_email_delivery_staff_response_or
 
 @Component({
   selector: 'app-project-support',
+  imports: [SupportHours],
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="support-title">
       <h2 id="support-title">{{ t("Your private project support requests") }}</h2>
-      <p>{{ t("Only you, while you have current project access, and explicitly permitted MFA-authenticated support staff can inspect your request. The organization owner can include it in a customer export. Do not include credentials, personal customer details, logs or copied exports. Attachments and automatic email delivery are unavailable.") }}</p>
+      <p>{{ t("Only you, while you have current project access, and explicitly permitted MFA-authenticated support staff can inspect your request. The organization owner can include it in a customer export. Do not include credentials, personal customer details, logs or copied exports. Attachments are unavailable. When email delivery is enabled, you get a short email (without the reply text) when staff reply.") }}</p>
       <p>{{ t("Received means stored as a support record. It is not a staff response, email delivery or promised response time. A support status does not retry a job or fix a website.") }}</p>
+      <app-support-hours [language]="uiLanguage()" />
       <form (submit)="submit($event)">
         <label for="support-category">{{ t("Question category") }}</label>
         <select id="support-category" name="category" [value]="category()" [disabled]="busy() || !!pending()" (change)="edit('category', $any($event.target).value)">
@@ -35,11 +39,11 @@ const scope = 'own_retained_support_records_not_email_delivery_staff_response_or
         <button type="button" [disabled]="busy() || !retryReady()" (click)="retry()">{{ t("Explicitly retry the unchanged request and key") }}</button>
         <button type="button" [disabled]="busy()" (click)="discard()">{{ t("Discard local uncertain command (stored records remain)") }}</button>
       }
-      @if (busy()) { <p role="status">{{ t("Checking current private support context.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking current private support context.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (history(); as retained) {
         @if (!retained.length) { <p>{{ t("No retained requests of yours in this project.") }}</p> }
-        <ul>@for (row of retained; track row.id) {
+        <ul class="record-list">@for (row of retained; track row.id) {
           <li>{{ t("Request") }} {{ row.id }} · <span>{{ t(row.category.replaceAll('_', ' ')) }}</span> · <span>{{ t(row.status.replaceAll('_', ' ')) }}</span> · {{ t("created") }} {{ row.created_at }} (UTC).
             <button type="button" [disabled]="busy()" (click)="inspect(row.id)">{{ t("Inspect request") }} {{ row.id }} {{ t("and responses") }}</button></li>
         }</ul>
@@ -56,15 +60,15 @@ const scope = 'own_retained_support_records_not_email_delivery_staff_response_or
       }
     </section>
   `,
-  styles: `section { margin-block:1.2rem; border-top:1px solid #b9cfd5; } form { display:grid; gap:0.6rem; max-width:40rem; }
-    textarea { box-sizing:border-box; width:100%; } p, li, pre { overflow-wrap:anywhere; } pre { white-space:pre-wrap; } button { margin:0.4rem; }`,
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); } form { display:grid; gap:0.6rem; max-width:40rem; }
+    textarea { box-sizing:border-box; width:100%; } p, li, pre { overflow-wrap:anywhere; } pre { white-space:pre-wrap; } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class ProjectSupport implements OnChanges, OnDestroy {
   @Input() organizationId = 0;
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? supportTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(supportTurkish, text) : text; }
   readonly categories = categories;
   readonly category = signal('other'); readonly question = signal(''); readonly job = signal(''); readonly declared = signal(false);
   readonly history = signal<Summary[] | null>(null); readonly hasMore = signal(false); readonly detail = signal<Detail | null>(null);
@@ -232,7 +236,7 @@ const supportTurkish: Readonly<Record<string, string>> = {
   "in progress": "İşlem sürüyor",
   "resolved": "Çözüldü",
   "Your private project support requests": "Özel proje destek talepleriniz",
-  "Only you, while you have current project access, and explicitly permitted MFA-authenticated support staff can inspect your request. The organization owner can include it in a customer export. Do not include credentials, personal customer details, logs or copied exports. Attachments and automatic email delivery are unavailable.": "Güncel proje erişiminiz varken yalnızca siz ve açıkça yetkilendirilmiş, MFA ile kimliği doğrulanmış destek personeli talebinizi inceleyebilir. Kuruluş sahibi bunu müşteri dışa aktarımına dahil edebilir. Kimlik bilgileri, müşterilerin kişisel bilgileri, günlükler veya kopyalanmış dışa aktarımlar eklemeyin. Ekler ve otomatik e-posta teslimatı kullanılamıyor.",
+  "Only you, while you have current project access, and explicitly permitted MFA-authenticated support staff can inspect your request. The organization owner can include it in a customer export. Do not include credentials, personal customer details, logs or copied exports. Attachments are unavailable. When email delivery is enabled, you get a short email (without the reply text) when staff reply.": "Güncel proje erişiminiz varken yalnızca siz ve açıkça yetkilendirilmiş, MFA ile kimliği doğrulanmış destek personeli talebinizi inceleyebilir. Kuruluş sahibi bunu müşteri dışa aktarımına dahil edebilir. Kimlik bilgileri, müşterilerin kişisel bilgileri, günlükler veya kopyalanmış dışa aktarımlar eklemeyin. Ek dosya kullanılamaz. E-posta teslimi etkinse, personel yanıt verdiğinde kısa bir e-posta (yanıt metni olmadan) alırsınız.",
   "Received means stored as a support record. It is not a staff response, email delivery or promised response time. A support status does not retry a job or fix a website.": "Alındı durumu, destek kaydı olarak saklandı demektir. Personel yanıtı, e-posta teslimatı veya taahhüt edilmiş yanıt süresi değildir. Destek durumu bir işi yeniden denemez veya web sitesini düzeltmez.",
   "Question category": "Soru kategorisi",
   "Plain-text question (up to 2,000 characters; no sensitive data)": "Düz metin soru (en fazla 2.000 karakter; hassas veri eklemeyin)",

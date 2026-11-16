@@ -64,9 +64,11 @@ class AIProvider(models.Model):
     class Kind(models.TextChoices):
         OPENAI = "openai", "OpenAI"
         OPENAI_COMPATIBLE = "openai_compatible", "OpenAI-compatible"
+        ANTHROPIC = "anthropic", "Anthropic (Claude)"
 
     class EgressPolicy(models.TextChoices):
         OFFICIAL_OPENAI = "official_openai", "Official OpenAI endpoint"
+        OFFICIAL_ANTHROPIC = "official_anthropic", "Official Anthropic endpoint"
         PUBLIC_HTTPS = "public_https", "Public HTTPS endpoint"
 
     key = models.CharField(max_length=32, unique=True, validators=[_provider_key])
@@ -83,6 +85,7 @@ class AIProvider(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(kind="openai", base_url="", egress_policy="official_openai")
+                    | Q(kind="anthropic", base_url="", egress_policy="official_anthropic")
                     | Q(kind="openai_compatible", egress_policy="public_https") & ~Q(base_url="")
                 ),
                 name="providers_provider_kind_endpoint_valid",
@@ -99,6 +102,10 @@ class AIProvider(models.Model):
             if self.base_url:
                 raise ValidationError({"base_url": "The native OpenAI endpoint is not configurable."})
             self.egress_policy = self.EgressPolicy.OFFICIAL_OPENAI
+        elif self.kind == self.Kind.ANTHROPIC:
+            if self.base_url:
+                raise ValidationError({"base_url": "The native Anthropic endpoint is not configurable."})
+            self.egress_policy = self.EgressPolicy.OFFICIAL_ANTHROPIC
         elif self.kind == self.Kind.OPENAI_COMPATIBLE:
             try:
                 self.base_url = normalize_compatible_endpoint(self.base_url)

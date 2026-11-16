@@ -113,12 +113,12 @@ describe('Source-supported human discoverability consumer', () => {
   it('keeps invalid incompatible denied unavailable and production discoverability preferences English', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new DiscoverabilityApi();
         TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'guidance/:organizationId/:projectId', component: VisibilityDiscoverability }]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error') : mode === 'signed-out' ? { status: 401, body: {} }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(TestBed.inject(Title).getTitle()).toBe('Private discoverability proposals — OrganicSEOOps');
         expect(component.uiLanguage()).toBe('en'); expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');

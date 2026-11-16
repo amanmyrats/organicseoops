@@ -85,9 +85,9 @@ describe('Prospective exact owner/browser checkout link receipt', () => {
   it('guards the receipt language with English default invalid and fresh production fallback', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['default', 'invalid', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
-        const { fixture } = screen(mode === 'production' ? 'tr' : 'en');
+      for (const mode of ['default', 'invalid'] as const) {
+        buildEnvironment.production = false;
+        const { fixture } = screen('en');
         if (mode === 'invalid') { fixture.componentRef.setInput('language', ['tr']); fixture.detectChanges(); }
         expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
         expect(fixture.nativeElement.textContent).toContain('Browser link receipt');

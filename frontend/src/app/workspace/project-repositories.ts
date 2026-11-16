@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -19,12 +20,11 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="repository-title">
       <h1 id="repository-title">{{ t("Explicit repository connections") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
       <p>{{ t("Authorize only a GitHub repository you may share and the exact commit you select. Credentials remain encrypted on the server. Read-only connections require Contents:read/Metadata:read. A separate publication connection requires Contents:write/Pull requests:write/Metadata:read through a different GitHub App. Publication still requires a separate exact-diff/check/human decision. The product provides no merge or deployment operation.") }}</p>
       <p>{{ t("Connecting does not download, clone, scan or execute repository code or instructions.") }}
         <a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t("Select a separate read-only dependency or source observation") }}</a> {{ t("when isolated analysis is enabled.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading private project access and connection history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private project access and connection history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (page(); as data) {
@@ -49,7 +49,7 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
         } @else if (!data.application_configured) { <p>{{ t("The platform operator has not configured the GitHub App yet.") }}</p> }
         <h2>{{ t("Repository connection history") }}</h2>
         <p>{{ t("Source status reflects the last consent proof and current local authority. Provider access, permissions and the exact commit must be rechecked before future code collection.") }}</p>
-        <ul>@for (row of data.connections; track row.id) {
+        <ul class="record-list">@for (row of data.connections; track row.id) {
           <li>{{ t("Connection") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> {{ t("· repository ID") }} {{ row.repository_id }} · {{ row.state }} · {{ row.purpose === 'write' ? t("publication write scope") : t("read-only scope") }}
             <p>{{ t("Commit") }} {{ row.commit_sha }}{{ t(". Credential expiry") }} {{ row.expires_at }}. {{ row.source_current ? t("Local source authority current") : t("Source use unavailable") }}.</p>
             @if (row.revocation_evidence) { <p>{{ t("Revocation evidence:") }} {{ row.revocation_evidence }}.</p> }
@@ -72,7 +72,7 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
         @if (before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load()">{{ t("Newest connections") }}</button> }
         <h2>{{ t("Unknown consent exchanges") }}</h2>
         <p>{{ t("An interrupted exchange is not presumed failed or repeated. Resolve it in the authorizing GitHub account before recording completed revocation.") }}</p>
-        <ul>@for (row of data.unknown_exchanges; track row.id) {
+        <ul class="record-list">@for (row of data.unknown_exchanges; track row.id) {
           <li>{{ t("Consent") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> · {{ row.commit_sha }} · {{ row.purpose === 'write' ? t("publication write scope") : t("read-only scope") }}
             @if (data.can_manage && row.can_report_revoked) {
               <form (submit)="report($event, row.id, true)">
@@ -88,13 +88,13 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh current access and connections") }}</button>
     </section>`,
-  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:48rem } li { margin-block:1.1rem } button { margin:.4rem }`,
+  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:48rem } li { margin-block:1.1rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class ProjectRepositories implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   textLanguage(text: string) { return Object.hasOwn(repositoriesTurkish, text) ? this.uiLanguage() : 'en'; }
-  t(text: string) { return this.uiLanguage() === 'tr' ? repositoriesTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(repositoriesTurkish, text) : text; }
   @ViewChild('consentForm') consentForm?: ElementRef<HTMLFormElement>;
   organizationId = 0; projectId = 0; before: number | null = null;
   private generation = 0;
@@ -214,7 +214,6 @@ export class ProjectRepositories implements OnInit {
 }
 
 const repositoriesTurkish: Readonly<Record<string, string>> = {
-  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
   "Return to project dashboard": "Proje panosuna dön",
   "Current OrganicSEOOps password": "Güncel OrganicSEOOps parolası",
   "Consent": "Erişim onayı",

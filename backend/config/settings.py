@@ -63,6 +63,7 @@ INSTALLED_APPS = [
     "jobs",
     "providers",
     "integrations",
+    "publishing",
 ]
 MIDDLEWARE = [
     "config.observability.RequestIdMiddleware",
@@ -206,6 +207,26 @@ except (TypeError, ValueError) as error:
     raise ImproperlyConfigured("MFA_ENCRYPTION_KEYS must contain comma-separated Fernet keys") from error
 MFA_ENCRYPTION_KEYS = _mfa_encryption_keys
 YANDEX_OAUTH_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("YANDEX_OAUTH_ENCRYPTION_KEYS", "").split(",")))
+# P06-08/D455: Bing Webmaster stays off until live verification; OAuth client and API keys are entered in the UI/admin.
+if os.environ.get("BING_WEBMASTER_ENABLED", "0") not in {"0", "1"}:
+    raise ImproperlyConfigured("BING_WEBMASTER_ENABLED must be 0 or 1")
+BING_WEBMASTER_ENABLED = os.environ.get("BING_WEBMASTER_ENABLED", "0") == "1"
+BING_WEBMASTER_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("BING_WEBMASTER_ENCRYPTION_KEYS", "").split(",")))
+# P14-01/D455: WordPress publication stays off until live verification; application passwords are entered per project.
+if os.environ.get("WORDPRESS_PUBLISHING_ENABLED", "0") not in {"0", "1"}:
+    raise ImproperlyConfigured("WORDPRESS_PUBLISHING_ENABLED must be 0 or 1")
+WORDPRESS_PUBLISHING_ENABLED = os.environ.get("WORDPRESS_PUBLISHING_ENABLED", "0") == "1"
+WORDPRESS_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("WORDPRESS_ENCRYPTION_KEYS", "").split(",")))
+# D463: staff-assigned website API connectors stay off until live verification; staff enter credentials in admin.
+if os.environ.get("SITE_API_PUBLISHING_ENABLED", "0") not in {"0", "1"}:
+    raise ImproperlyConfigured("SITE_API_PUBLISHING_ENABLED must be 0 or 1")
+SITE_API_PUBLISHING_ENABLED = os.environ.get("SITE_API_PUBLISHING_ENABLED", "0") == "1"
+SITE_API_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("SITE_API_ENCRYPTION_KEYS", "").split(",")))
+# P14-02/D455: Meta Page scheduling and insights stay off until live verification; the app is configured in staff admin.
+if os.environ.get("META_SOCIAL_ENABLED", "0") not in {"0", "1"}:
+    raise ImproperlyConfigured("META_SOCIAL_ENABLED must be 0 or 1")
+META_SOCIAL_ENABLED = os.environ.get("META_SOCIAL_ENABLED", "0") == "1"
+META_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("META_ENCRYPTION_KEYS", "").split(",")))
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GOOGLE_OAUTH_REDIRECT_URI = os.environ.get("GOOGLE_OAUTH_REDIRECT_URI", "")
@@ -409,9 +430,22 @@ ACCOUNT_RATE_LIMITS = {
     "bot_log_import": "10/h/user,30/h/ip",
     "yandex_csv_import": "10/h/user,30/h/ip",
     "yandex_sync": "10/h/user,30/h/ip",
+    "bing_sync": "10/h/user,30/h/ip",
+    "bing_connect": "5/h/user,20/h/ip",
+    "bing_oauth_callback": "30/h/user,60/h/ip",
+    "bing_disconnect": "10/h/user,30/h/ip",
+    "wordpress_connect": "5/h/user,20/h/ip",
+    "wordpress_publish": "30/h/user,60/h/ip",
+    "site_api_publish": "30/h/user,60/h/ip",
+    "meta_connect": "10/h/user,30/h/ip",
+    "meta_publish": "30/h/user,60/h/ip",
+    "meta_insights": "20/h/user,40/h/ip",
+    "public_consent": "30/h/ip",
+    "account_attribution": "5/h/user,20/h/ip",
     "serp_observation": "10/h/user,30/h/ip",
     "keyword_discovery": "10/h/user,30/h/ip",
     "backlink_index": "10/h/user,30/h/ip",
+    "traffic_estimate": "10/h/user,30/h/ip",
     "repository_consent": "10/h/user,30/h/ip",
     "repository_analysis": "10/h/user,30/h/ip",
     "repository_callback": "30/h/user,60/h/ip",
@@ -558,6 +592,19 @@ PRODUCTION_APP_HOST = os.environ.get("PRODUCTION_APP_HOST", "0")
 if PRODUCTION_APP_HOST not in {"0", "1"} or (PRODUCTION_APP_HOST == "1" and FEEDBACK_WORKER_HOST):
     raise ImproperlyConfigured("PRODUCTION_APP_HOST must identify only the application host")
 PRODUCTION_APP_HOST = PRODUCTION_APP_HOST == "1"
+# P15-02 (prepared, not deployed): managed RDS/ElastiCache instead of the app host's local PostgreSQL/Redis,
+# and additional worker-only hosts that never run the API, proxy or Beat.
+MANAGED_DATA_SERVICES = os.environ.get("MANAGED_DATA_SERVICES", "0")
+PRODUCTION_WORKER_HOST = os.environ.get("PRODUCTION_WORKER_HOST", "0")
+if (MANAGED_DATA_SERVICES not in {"0", "1"} or PRODUCTION_WORKER_HOST not in {"0", "1"}
+    or PRODUCTION_WORKER_HOST == "1" and (PRODUCTION_APP_HOST or FEEDBACK_WORKER_HOST or MANAGED_DATA_SERVICES != "1")):
+    raise ImproperlyConfigured("A production worker host is separate from the app/feedback hosts and needs managed data services")
+MANAGED_DATA_SERVICES = MANAGED_DATA_SERVICES == "1"
+# P3A-02b: production Turkish per surface ("app", "email"); reviewed strings only, English fallback otherwise.
+TURKISH_PRODUCTION_SURFACES = frozenset(filter(None, os.environ.get("TURKISH_PRODUCTION_SURFACES", "app,email").split(",")))
+if not TURKISH_PRODUCTION_SURFACES <= {"app", "email"}:
+    raise ImproperlyConfigured("TURKISH_PRODUCTION_SURFACES accepts only app,email")
+PRODUCTION_WORKER_HOST = PRODUCTION_WORKER_HOST == "1"
 REPOSITORY_CONTROLLER_HOST = os.environ.get("REPOSITORY_CONTROLLER_HOST", "0")
 REPOSITORY_ANALYSIS_ENABLED = os.environ.get("REPOSITORY_ANALYSIS_ENABLED", "0")
 REPOSITORY_ADVISORIES_ENABLED = os.environ.get("REPOSITORY_ADVISORIES_ENABLED", "0")
@@ -568,7 +615,7 @@ if (REPOSITORY_CONTROLLER_HOST not in {"0", "1"} or REPOSITORY_ANALYSIS_ENABLED 
     or REPOSITORY_PATCH_ENABLED not in {"0", "1"}
     or REPOSITORY_CHECK_ENABLED not in {"0", "1"}
     or REPOSITORY_PUBLICATION_ENABLED not in {"0", "1"}
-    or REPOSITORY_CONTROLLER_HOST == "1" and (PRODUCTION_APP_HOST or FEEDBACK_WORKER_HOST)):
+    or REPOSITORY_CONTROLLER_HOST == "1" and (PRODUCTION_APP_HOST or FEEDBACK_WORKER_HOST or PRODUCTION_WORKER_HOST)):
     raise ImproperlyConfigured("Repository controller must be a separate dedicated host; analysis flags use0/1")
 REPOSITORY_CONTROLLER_HOST = REPOSITORY_CONTROLLER_HOST == "1"
 REPOSITORY_ANALYSIS_ENABLED = REPOSITORY_ANALYSIS_ENABLED == "1"
@@ -630,7 +677,7 @@ if not DEBUG and EMAIL_DELIVERY_ENABLED and (
     or EMAIL_PORT not in {587, 2587} or not EMAIL_HOST_USER or not EMAIL_HOST_PASSWORD
 ):
     raise ImproperlyConfigured("Configure a regional authenticated SES STARTTLS relay and sender outside development")
-if FEEDBACK_WORKER_HOST or PRODUCTION_APP_HOST:
+if FEEDBACK_WORKER_HOST or PRODUCTION_APP_HOST or PRODUCTION_WORKER_HOST:
     _api_origin = os.environ.get("API_ORIGIN", "")
     _api_url = urlsplit(_api_origin)
     _public_host = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+").fullmatch
@@ -652,6 +699,12 @@ if FEEDBACK_WORKER_HOST or PRODUCTION_APP_HOST:
             return False
         return any(address in network for network in _private_ranges)
 
+    # Managed endpoints are AWS-assigned private DNS names inside the VPC; a private address is also accepted.
+    _managed_host = re.compile(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,6}\.(rds|cache)\.amazonaws\.com").fullmatch
+
+    def _managed_private(host):
+        return _private_host(host) or bool(host and _managed_host(host))
+
     _redis_ca = os.environ.get("REDIS_TLS_CA_FILE", "")
     _redis_broker = urlsplit(os.environ.get("CELERY_BROKER_URL", ""))
     _redis_cache = urlsplit(os.environ.get("DJANGO_CACHE_URL", ""))
@@ -662,14 +715,19 @@ if FEEDBACK_WORKER_HOST or PRODUCTION_APP_HOST:
                or parse_qs(url.query).get("ssl_ca_certs") != [_redis_ca]
                for url in (_redis_broker, _redis_cache))):
         raise ImproperlyConfigured("Production services require verified TLS DB/Redis and S3")
+    _data_host = _managed_private if MANAGED_DATA_SERVICES else _private_host
     if FEEDBACK_WORKER_HOST and (not SES_FEEDBACK_QUEUE_URL or not SES_FEEDBACK_TOPIC_ARN
-        or not _private_host(DATABASES["default"]["HOST"])
-        or not all(_private_host(url.hostname) for url in (_redis_broker, _redis_cache))):
+        or not _data_host(DATABASES["default"]["HOST"])
+        or not all(_data_host(url.hostname) for url in (_redis_broker, _redis_cache))):
         raise ImproperlyConfigured("Feedback worker requires private remote DB/Redis and SES queue")
-    if PRODUCTION_APP_HOST and (SES_FEEDBACK_QUEUE_URL or SES_FEEDBACK_TOPIC_ARN
+    if PRODUCTION_APP_HOST and not MANAGED_DATA_SERVICES and (SES_FEEDBACK_QUEUE_URL or SES_FEEDBACK_TOPIC_ARN
         or DATABASES["default"]["HOST"] != "postgres"
         or any(url.hostname != "redis" for url in (_redis_broker, _redis_cache))):
         raise ImproperlyConfigured("Application host must use local Docker DB/Redis without feedback IAM")
+    if (PRODUCTION_APP_HOST or PRODUCTION_WORKER_HOST) and MANAGED_DATA_SERVICES and (
+        SES_FEEDBACK_QUEUE_URL or SES_FEEDBACK_TOPIC_ARN or not _managed_private(DATABASES["default"]["HOST"])
+        or not all(_managed_private(url.hostname) for url in (_redis_broker, _redis_cache))):
+        raise ImproperlyConfigured("Managed data mode requires private RDS/ElastiCache endpoints without feedback IAM")
     CELERY_BROKER_USE_SSL = {"ssl_cert_reqs": ssl.CERT_REQUIRED, "ssl_ca_certs": _redis_ca}
 
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
@@ -732,9 +790,14 @@ CELERY_TASK_ROUTES = {
     "jobs.sample_ai_visibility": {"queue": "ai"},
     "jobs.import_bot_logs": {"queue": "default"},
     "jobs.sync_yandex": {"queue": "default"},
+    "jobs.sync_bing": {"queue": "default"},
+    "publishing.publish_wordpress": {"queue": "default"},
+    "publishing.publish_site_api": {"queue": "default"},
+    "publishing.schedule_meta": {"queue": "default"},
     "jobs.collect_serp": {"queue": "default"},
     "jobs.discover_external_keywords": {"queue": "default"},
     "jobs.collect_backlink_index": {"queue": "default"},
+    "jobs.estimate_organic_traffic": {"queue": "default"},
     "jobs.analyze_repository": {"queue": "repository"},
     "jobs.recover_repository": {"queue": "repository"},
     "jobs.execute_crawl": {"queue": "crawl"},
@@ -762,6 +825,10 @@ CELERY_BEAT_SCHEDULE = {
                                     "options": {"queue": "default"}},
     "public-contact-expiry": {"task": "tenancy.purge_public_contact", "schedule": 3600.0,
                               "options": {"queue": "default"}},
+    "consent-record-expiry": {"task": "tenancy.purge_consent_records", "schedule": 3600.0,
+                              "options": {"queue": "default"}},
+    "support-target-scan": {"task": "tenancy.scan_support_targets", "schedule": 900.0,
+                            "options": {"queue": "default"}},
     "retained-trial-identity-expiry": {"task": "accounts.purge_retained_trial_identities", "schedule": 3600.0,
                                      "options": {"queue": "default"}},
     "optional-daily-crux-digests": {"task": "jobs.scan_daily_crux_digests", "schedule": 3600.0,

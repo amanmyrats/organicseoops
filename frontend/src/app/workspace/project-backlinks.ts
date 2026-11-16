@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -54,13 +55,12 @@ const safeUrl = (value: unknown): value is string => {
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="backlinks-title">
       <h1 id="backlinks-title">{{ t('External backlink index observations') }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t('Unreviewed Turkish interface draft. Bilingual approval is pending.') }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t('Return to project dashboard') }}</a> ·
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t('Return to project dashboard') }}</a> ·
         <a [routerLink]="['/app/authority-links', organizationId, projectId]">{{ t('Review separate source-supported link work') }}</a></p>
       <p>{{ t('One DataForSEO index sample for a configured project or competitor hostname, across HTTP/HTTPS default ports, without subdomains. This is not a complete backlink profile, current live-page check or ownership claim over a competitor. The provider returns its highest-ranked link from each referring page, so anchors and repeated links are incomplete even within a page.') }}</p>
       <p>{{ t('First, previous and last seen dates are provider crawler observations. Lost, new, broken, dofollow and indirect flags retain provider meanings at those dates; none proves the current page or link state. Absence from a bounded snapshot never proves a lost or unlinked mention. No outreach, backlink creation or automatic remediation is performed.') }}</p>
       <p><a [href]="definition" target="_blank" rel="noopener noreferrer">{{ t('Provider index definitions (opens a new tab)') }}</a></p>
-      @if (loading()) { <p role="status">{{ t('Loading private backlink access and history.') }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t('Loading private backlink access and history.') }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (page(); as data) {
@@ -86,7 +86,7 @@ const safeUrl = (value: unknown): value is string => {
           } @else { <p>{{ t('New paid collection requires current manager access and an active organization allowance. Historical evidence remains available to project readers.') }}</p> }
         } @else { <p>{{ t('Backlink collection is disabled until the operator separately reviews index entitlement, exact-host coverage, first20-record pricing and URL/anchor retention/export terms in protected staff configuration. Other DataForSEO capabilities do not enable it.') }}</p> }
         <h2>{{ t('Dated index snapshots') }}</h2>
-        <ul>@for (job of data.jobs; track job.id) {
+        <ul class="record-list">@for (job of data.jobs; track job.id) {
           <li>{{ t('Snapshot') }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · {{ t(job.selection.scope === 'project' ? 'Project' : 'Competitor') }} · <span lang="">{{ job.source.target_source.hostname }}</span> · {{ job.created_at }}
             <p>{{ t('Request key:') }} <span lang="">{{ job.request_key }}</span>.
               {{ job.attempted ? t('Provider request attempted.') : t('No paid attempt recorded.') }} {{ t('Reported cost USD:') }} {{ job.reported_cost_usd ?? t('unknown') }}. <span lang="en">{{ job.error_category }}</span></p>
@@ -120,7 +120,7 @@ const safeUrl = (value: unknown): value is string => {
             @if (item.truncated) { {{ t('Anchor text is truncated.') }} } <code lang="">{{ item.anchor_sha256 }}</code></li> }
             @empty { <li>{{ t('No known retained anchors; this does not prove missing links.') }}</li> }</ul>
           <h3>{{ t('Individual provider index observations') }}</h3>
-          <ul>@for (row of evidence.rows; track row.url_from) {
+          <ul class="record-list">@for (row of evidence.rows; track row.url_from) {
             <li><p><code lang="">{{ row.url_from }}</code> → <code lang="">{{ row.url_to }}</code> · <span lang="en">{{ row.link_kind }}</span></p>
               <p>{{ t('Anchor:') }} @if (row.anchor === null) { {{ t('unknown') }} } @else { <span lang="">{{ row.anchor }}</span> @if (row.anchor === '') { {{ t('(empty anchor)') }} } }
                 @if (row.anchor_truncated) { {{ t('Anchor text is truncated.') }} }
@@ -139,13 +139,13 @@ const safeUrl = (value: unknown): value is string => {
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t('Refresh current access and history') }}</button>
     </section>`,
-  styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.65rem;max-width:52rem}button{margin:.4rem}li{margin-block:.85rem}code{white-space:pre-wrap;overflow-wrap:anywhere}`,
+  styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.65rem;max-width:52rem}button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }li{margin-block:.85rem}code{white-space:pre-wrap;overflow-wrap:anywhere}`,
 })
 export class ProjectBacklinks implements OnInit {
   readonly definition = DEFINITION;
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? backlinkTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(backlinkTurkish, text) : text; }
   displayFlag(value: boolean | null) { return value === null ? this.t('unknown') : this.t(value ? 'yes' : 'no'); }
   @ViewChild('selectionForm') form?: ElementRef<HTMLFormElement>;
   organizationId = 0; projectId = 0; before: number | null = null;
@@ -299,7 +299,6 @@ export class ProjectBacklinks implements OnInit {
 const backlinkTurkish: Readonly<Record<string, string>> = {
   'Only the first100 configured project targets are listed; additional targets are not shown.': 'Yalnızca yapılandırılmış ilk 100 proje hedefi listelenir; ek hedefler gösterilmez.',
   'External backlink index observations': 'Harici geri bağlantı indeksi gözlemleri',
-  'Unreviewed Turkish interface draft. Bilingual approval is pending.': 'İncelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.',
   'Return to project dashboard': 'Proje panosuna dön',
   'Review separate source-supported link work': 'Kaynakla desteklenen ayrı bağlantı çalışmalarını incele',
   'One DataForSEO index sample for a configured project or competitor hostname, across HTTP/HTTPS default ports, without subdomains. This is not a complete backlink profile, current live-page check or ownership claim over a competitor. The provider returns its highest-ranked link from each referring page, so anchors and repeated links are incomplete even within a page.': 'Yapılandırılmış bir proje veya rakip ana makine adı için, alt alan adları olmadan HTTP/HTTPS varsayılan bağlantı noktalarında tek DataForSEO indeksi örneklemi. Bu, eksiksiz geri bağlantı profili, güncel canlı sayfa kontrolü veya rakip üzerinde sahiplik iddiası değildir. Sağlayıcı her yönlendiren sayfadan en yüksek puanlı bağlantısını döndürür; bu nedenle bağlantı metinleri ve tekrarlanan bağlantılar tek sayfa içinde bile eksiktir.',

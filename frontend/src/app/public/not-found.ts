@@ -7,7 +7,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
   selector: 'app-not-found',
   imports: [RouterLink],
   template: `
-    <section [attr.lang]="language">
+    <section class="public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/404" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/404" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>

@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -66,6 +67,7 @@ function isObservation(value: unknown, project: number): value is Observation {
 }
 
 const visibilityManualTurkish: Record<string, string> = {
+  "Human AI-answer reports": "İnsan yapay zekâ yanıt raporları",
   "Private permitted human answer reports": "Özel izin verilmiş insan yanıtı raporları",
   "Independently permitted human answer reports": "Bağımsız olarak izin verilmiş insan yanıtı raporları",
   "Organization": "Kuruluş",
@@ -183,23 +185,21 @@ const visibilityManualTurkish: Record<string, string> = {
   "Exact report reconciled from immutable history; no command replayed.": "Tam rapor değiştirilemez geçmişten uzlaştırıldı; komut yeniden oynatılmadı.",
   "No exact record found. Deliberately retry the same command if needed.": "Tam kayıt bulunamadı. Gerekirse aynı komutu bilinçli olarak yeniden deneyin.",
   "Current outcome/authority unavailable; no replay.": "Güncel sonuç/yetki kullanılamıyor; yeniden oynatma yok.",
-  "Unreviewed Turkish human-report interface draft in local development. Human prompts, answers and source evidence retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe insan raporu arayüzü taslağı. İnsan istemleri, yanıtlar ve kaynak kanıtları özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-visibility-manual', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="manual-answer-title">
-      <h1 id="manual-answer-title">{{ t("Independently permitted human answer reports") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish human-report interface draft in local development. Human prompts, answers and source evidence retain their original language; bilingual approval is pending.") }}</p> }
-      <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span>. <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
+      <h1 id="manual-answer-title">{{ t("Human AI-answer reports") }}</h1>
+      <p class="page-context-links"><span class="page-context-ids">{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span>. </span><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
         <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review genuine intents") }}</a> ·
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Project configuration and ownership") }}</a> ·
         <a [routerLink]="['/app/visibility-history', organizationId, projectId]">{{ t("Separate API sample history") }}</a></p>
       <p>{{ t("Customer-reported source, model, retrieval and applied context are not independently verified. No consumer account is automated, licensed or verified here. This saves your independently permitted human report; no provider request, job, usage charge or schedule runs. Manual reports and native API samples have separate denominators. Text links are not measured citations; referrals and external costs are unknown.") }}</p>
       <p>{{ t("Use only independently authorized prompt/answer evidence. No secrets, personal customer conversations, account identities, screenshots or copies of response-only Google/YouTube API content. Enter coarse applied context or leave it unknown; requested market/language does not prove applied location, language or device. Rights declarations do not grant a provider license; actual terms/privacy remain unverified.") }}</p>
       <p>{{ t("Private D098 lifecycle: 90-day retained access after lapse; active deletion within 30 days of closure/retention expiry; customer backups expire up to 35 days after active deletion. Private exports are historical reports, not current-use permission.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading private reports and separate eligible denominators.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private reports and separate eligible denominators.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (pending()) {
@@ -212,7 +212,7 @@ const visibilityManualTurkish: Record<string, string> = {
         <h2>{{ t("Latest human reports (up to 50)") }}</h2>
         @if (!info.observations.length) { <p>{{ t("No customer answer report exists; visibility is unavailable, not zero.") }}</p> }
         @if (info.has_more) { <p>{{ t("This latest-report view is bounded and incomplete.") }}</p> }
-        <ul>@for (row of info.observations; track row.observation_id) {
+        <ul class="record-list">@for (row of info.observations; track row.observation_id) {
           <li><h3><span lang="">{{ row.intake['observation_reference'] }}</span> {{ t("· revision") }} <span lang="en">{{ row.revision }}</span> · <span lang="en">{{ row.intake['status'] }}</span></h3>
             <p>{{ t("Original observation") }} <span lang="en">{{ row.intake['observed_at'] }}</span> {{ t("· correction/evaluation recorded") }} <span lang="en">{{ row.created_at }}</span>.
               {{ row.source_current ? t("Current authority at refresh") : t("Stale source or actor authority") }} · {{ row.evaluated ? t("Human full-answer evaluation") : t("Unevaluated report") }}.</p>
@@ -314,7 +314,7 @@ const visibilityManualTurkish: Record<string, string> = {
 export class VisibilityManual implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? visibilityManualTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(visibilityManualTurkish, text) : text; }
   readonly textFields = [
     { key: 'prompt', label: 'Exact original human prompt (no hidden brand context)', limit: 500, required: true },
     { key: 'answer', label: 'Exact unchanged answer (blank only when unavailable)', limit: 4000, required: false },

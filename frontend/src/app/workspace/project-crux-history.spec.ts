@@ -62,8 +62,8 @@ describe('Deliberate original CrUX history inspection', () => {
       buildEnvironment.production = true;
       const production = TestBed.createComponent(ProjectCruxHistory);
       production.componentRef.setInput('language', 'tr'); production.detectChanges();
-      expect(production.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(production.nativeElement.textContent).toContain('Inspect / refresh CrUX material policy');
+      expect(production.nativeElement.querySelector('section').getAttribute('lang')).toBe('tr');
+      expect(production.nativeElement.textContent).toContain(production.componentInstance.t('Inspect / refresh CrUX material policy'));
       production.destroy();
     } finally { buildEnvironment.production = previous; }
     response.body.rows[0].state = 'PRIVATE'; response.body.source.comparisons[0].observations[0].period.start = 'PRIVATE';

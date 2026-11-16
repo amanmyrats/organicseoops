@@ -7,6 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from integrations.ga4_mapping import conversion_context
 from integrations.models import ImportRun, IntegrationConnection, SearchMetricObservation, SourceDimension
 from integrations.services import require_connection_capability
 from tenancy.models import Organization, Project
@@ -110,7 +111,11 @@ def compare_action_page_windows(*, project, actor, action_id, connection_id, pre
                                           - after_run.date_end).days),
             "coverage": "uploaded_file_rows_complete_provider_top_rows_unknown",
             "search_metrics": compare_page_rows(before, after),
-            "conversion": {"state": "unavailable_no_exact_origin_ga4_source"},
+            "conversion": {"before": conversion_context(project=project, page_url=page, start=before_run.date_start,
+                                                        end=before_run.date_end),
+                           "after": conversion_context(project=project, page_url=page, start=after_run.date_start,
+                                                       end=after_run.date_end),
+                           "interpretation": "mapped_ga4_landing_rows_not_causal_or_search_only_conversions"},
             "interpretation": "observed_comparable_page_rows_not_causal_uplift"}
 
 

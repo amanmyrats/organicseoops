@@ -307,6 +307,13 @@ def sync_yandex_task(job_id):
     return execute_sync(job_id)
 
 
+@shared_task(name="jobs.sync_bing", ignore_result=True, soft_time_limit=120, time_limit=150,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def sync_bing_task(job_id):
+    from integrations.bing_sync import execute_sync
+    return execute_sync(job_id)
+
+
 @shared_task(name="jobs.collect_serp", ignore_result=True, soft_time_limit=75, time_limit=90,
              acks_late=True, reject_on_worker_lost=True, max_retries=0)
 def collect_serp_task(job_id):
@@ -340,3 +347,10 @@ def discover_external_keywords_task(job_id):
 def collect_backlink_index_task(job_id):
     from .backlink_index import execute_snapshot
     return execute_snapshot(job_id)
+
+
+@shared_task(name="jobs.estimate_organic_traffic", ignore_result=True, soft_time_limit=75, time_limit=90,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def estimate_organic_traffic_task(job_id):
+    from .traffic_estimate import execute_estimate
+    return execute_estimate(job_id)

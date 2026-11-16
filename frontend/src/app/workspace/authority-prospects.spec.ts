@@ -91,7 +91,7 @@ describe('Private exact research-quote human prospect journey', () => {
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Özel insan otorite adayları — OrganicSEOOps' : 'Private human authority prospects — OrganicSEOOps');
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
     expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Kayıtlı araştırmadan insanın belirlediği otorite fırsatları' : 'Human authority prospects from stored research');
-    expect(harness.routeNativeElement!.textContent).toContain(language === 'tr' ? 'iki dilli onay bekleniyor' : 'No automatic fetch, AI draft, link creation or sending');
+    expect(harness.routeNativeElement!.textContent).not.toContain('iki dilli onay bekleniyor'); if (language === 'en') expect(harness.routeNativeElement!.textContent).toContain('No automatic fetch, AI draft, link creation or sending');
     expect(harness.routeNativeElement!.querySelector('ul')!.getAttribute('aria-label')).toBe(component.t('Latest human authority prospects'));
     await submit(harness, fillDraft(harness, false)); expect(api.commands).toEqual([]);
     const invented = fillDraft(harness); (invented.elements.namedItem('quote') as HTMLTextAreaElement).value = 'Invented link evidence';
@@ -202,22 +202,21 @@ describe('Private exact research-quote human prospect journey', () => {
   it('keeps invalid unavailable preferences and fresh production authority prospects English without commands', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new ProspectApi();
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'authority/:organizationId/:projectId', component: AuthorityProspects },
         ]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(TestBed.inject(Title).getTitle()).toBe('Private human authority prospects — OrganicSEOOps');
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Human authority prospects from stored research');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.foreign = true; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toBe('Prospect history or current project/session authority is unavailable.');
         expect(api.commands).toEqual([]); expect(api.queries).toEqual([]); harness.fixture.destroy();

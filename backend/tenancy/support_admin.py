@@ -48,11 +48,46 @@ class SupportRequestAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None): return False
 
     def get_urls(self):
-        return [path("scoped/", self.admin_site.admin_view(self.scoped_view), name="tenancy_supportrequest_scoped")] + super().get_urls()
+        return [path("scoped/", self.admin_site.admin_view(self.scoped_view), name="tenancy_supportrequest_scoped"),
+                path("queue/", self.admin_site.admin_view(self.queue_view), name="tenancy_supportrequest_queue")] + super().get_urls()
+
+    def queue_view(self, request):
+        """P03-03aj metadata queue with audited assignment and internal notes."""
+        from .support_ops import add_note, assign, public_payload, staff_queue
+        context = {**self.admin_site.each_context(request), "title": "Support queue", "rows": [], "error": "",
+                   "message": "", "settings": public_payload(), "include_resolved": request.GET.get("resolved") == "1",
+                   "can_change": self._can_respond(request)}
+        status = 200
+        try:
+            if request.method == "POST":
+                action = request.POST.get("action")
+                request_id = int(request.POST.get("request_id", ""))
+                if action == "assign":
+                    raw = (request.POST.get("assignee_id") or "").strip()
+                    assign(request=request, request_id=request_id, assignee_id=int(raw) if raw else None,
+                           expected_revision=int(request.POST.get("expected_revision", "")))
+                    context["message"] = f"Assignment for #{request_id} saved."
+                elif action == "note":
+                    add_note(request=request, request_id=request_id, note=request.POST.get("note", ""))
+                    context["message"] = f"Internal note added to #{request_id}."
+                else:
+                    raise ValidationError("Choose an action.")
+            context["rows"] = staff_queue(request=request, include_resolved=context["include_resolved"])
+        except PermissionDenied:
+            context["error"], status = "Support queue access is unavailable.", 403
+        except (ValidationError, ValueError, SupportRequest.DoesNotExist):
+            context["error"], status = "The queue changed or the input was invalid; refresh and retry.", 409
+            try:
+                context["rows"] = staff_queue(request=request, include_resolved=context["include_resolved"])
+            except PermissionDenied:
+                pass
+        response = TemplateResponse(request, "admin/tenancy/support_queue.html", context, status=status)
+        response["Cache-Control"] = "private, no-store"; response["X-Robots-Tag"] = "noindex, nofollow"
+        return response
 
     def changelist_view(self, request, extra_context=None):
         require_support_staff(request)
-        return HttpResponseRedirect(reverse("admin:tenancy_supportrequest_scoped"))
+        return HttpResponseRedirect(reverse("admin:tenancy_supportrequest_queue"))
 
     @sensitive_variables()
     @method_decorator(sensitive_post_parameters())
@@ -104,3 +139,42 @@ class SupportRequestAdmin(admin.ModelAdmin):
         try: require_support_staff(request, change=True)
         except PermissionDenied: return False
         return True
+
+
+
+from .support_ops import publish_settings as _publish_support_settings  # noqa: E402
+from .support_ops_models import SupportOperationSettings  # noqa: E402
+
+
+@admin.register(SupportOperationSettings)
+class SupportOperationSettingsAdmin(admin.ModelAdmin):
+    fields = ("version", "state", "timezone_name", "weekly_hours", "channels", "languages", "response_target_hours",
+              "staff_notification_email", "effective_at", "confirmation_reference", "created_by", "created_at",
+              "published_by", "published_at")
+    list_display = ("version", "state", "timezone_name", "effective_at", "published_at")
+    actions = ["publish_selected"]
+
+    def get_readonly_fields(self, request, obj=None):
+        base = ("version", "state", "created_by", "created_at", "published_by", "published_at")
+        return tuple(self.fields) if obj and obj.state == "published" else base
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            last = SupportOperationSettings.objects.order_by("-version").values_list("version", flat=True).first()
+            obj.version, obj.created_by = (last or 0) + 1, request.user
+        obj.save()
+
+    @admin.action(description="Publish selected support settings draft")
+    def publish_selected(self, request, queryset):
+        if not request.user.has_perm("tenancy.change_supportoperationsettings") or queryset.count() != 1:
+            self.message_user(request, "Select exactly one draft you may change.", level="error")
+            return
+        try:
+            row = _publish_support_settings(settings_id=queryset.get().pk, actor=request.user)
+        except ValidationError as error:
+            self.message_user(request, "; ".join(error.messages), level="error")
+            return
+        self.message_user(request, f"Published support settings version {row.version}.")

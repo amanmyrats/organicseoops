@@ -26,6 +26,9 @@ from .models import AIModelCapability, AIProvider, AIProviderAccount, normalize_
 from .services import require_model_capabilities, resolve_provider_secret
 
 
+ANTHROPIC_MESSAGES_ENDPOINT = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2023-06-01"
+ANTHROPIC_WEB_SEARCH_MAX_USES = 5
 MAX_REQUEST_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _safe_request_id = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -110,23 +113,38 @@ def create_response(
     if account.organization_id is not None and account.organization_id != getattr(organization, "pk", None):
         raise ValidationError("Provider account is unavailable for this organization.")
 
-    payload = {
-        "model": model.identifier,
-        "input": prompt,
-        "max_output_tokens": max_output_tokens,
-        "store": False,
-    }
-    if output_schema is not None:
-        payload["text"] = {
-            "format": {
-                "type": "json_schema",
-                "name": "organicseoops_response",
-                "strict": True,
-                "schema": output_schema,
-            },
+    provider = model.provider
+    anthropic = provider.kind == AIProvider.Kind.ANTHROPIC
+    if anthropic:
+        # Claude Messages API: thinking counts against max_tokens; no sampling parameters are sent.
+        payload = {
+            "model": model.identifier,
+            "max_tokens": max_output_tokens,
+            "messages": [{"role": "user", "content": prompt}],
         }
-    if web_search:
-        payload["tools"] = [{"type": "web_search"}]
+        if output_schema is not None and not web_search:
+            payload["output_config"] = {"format": {"type": "json_schema", "schema": output_schema}}
+        if web_search:
+            payload["tools"] = [{"type": "web_search_20260209", "name": "web_search",
+                                 "max_uses": ANTHROPIC_WEB_SEARCH_MAX_USES}]
+    else:
+        payload = {
+            "model": model.identifier,
+            "input": prompt,
+            "max_output_tokens": max_output_tokens,
+            "store": False,
+        }
+        if output_schema is not None:
+            payload["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": "organicseoops_response",
+                    "strict": True,
+                    "schema": output_schema,
+                },
+            }
+        if web_search:
+            payload["tools"] = [{"type": "web_search"}]
     try:
         encoded = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
     except (TypeError, ValueError):
@@ -134,10 +152,9 @@ def create_response(
     if len(encoded) > MAX_REQUEST_BYTES:
         raise ValidationError("Provider request is too large.")
 
-    provider = model.provider
     endpoint = (
-        "https://api.openai.com/v1/responses"
-        if provider.kind == AIProvider.Kind.OPENAI
+        ANTHROPIC_MESSAGES_ENDPOINT if anthropic
+        else "https://api.openai.com/v1/responses" if provider.kind == AIProvider.Kind.OPENAI
         else f"{provider.base_url}/responses"
     )
     if checkpoint is not None:
@@ -152,8 +169,9 @@ def create_response(
         **({"checkpoint": checkpoint} if checkpoint is not None else {}),
         **({"before_send": before_send} if before_send is not None else {}),
     )
-    response = _parse_response(result, output_schema=output_schema, include_citations=web_search,
-                               preserve_answer=preserve_answer)
+    parse = _parse_anthropic_response if anthropic else _parse_response
+    response = parse(result, output_schema=output_schema, include_citations=web_search,
+                     preserve_answer=preserve_answer)
     if checkpoint is not None:
         checkpoint()
     return response
@@ -192,6 +210,9 @@ def post_json(
         if egress_policy == AIProvider.EgressPolicy.OFFICIAL_OPENAI:
             if endpoint != "https://api.openai.com/v1/responses":
                 raise FetchDenied("invalid_official_endpoint")
+        elif egress_policy == AIProvider.EgressPolicy.OFFICIAL_ANTHROPIC:
+            if endpoint != ANTHROPIC_MESSAGES_ENDPOINT:
+                raise FetchDenied("invalid_official_endpoint")
         elif egress_policy == AIProvider.EgressPolicy.PUBLIC_HTTPS and hostname:
             pass
         else:
@@ -223,7 +244,10 @@ def post_json(
             parsed.path or "/",
             body=body,
             headers={
-                "Authorization": f"Bearer {secret}",
+                # Anthropic API keys go in x-api-key; Authorization: Bearer is reserved for OAuth tokens there.
+                **({"x-api-key": secret, "anthropic-version": ANTHROPIC_VERSION}
+                   if egress_policy == AIProvider.EgressPolicy.OFFICIAL_ANTHROPIC
+                   else {"Authorization": f"Bearer {secret}"}),
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 "Accept-Encoding": "identity",
@@ -357,6 +381,77 @@ def _parse_response(result, *, output_schema=None, include_citations=False, pres
     )
 
 
+def _parse_anthropic_response(result, *, output_schema=None, include_citations=False, preserve_answer=False):
+    """Claude Messages API response: text blocks (with web search citations), stop_reason and usage."""
+    _, header_request_id, body = result
+    try:
+        payload = json.loads(body, parse_constant=_reject_json_constant)
+    except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise ProviderRequestError("malformed_response", request_id=header_request_id) from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), list):
+        raise ProviderRequestError("malformed_response", request_id=header_request_id)
+    response_id = _clean_request_id(payload.get("id"))
+    response_model = _clean_request_id(payload.get("model"))
+    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    counted = [_token_count(usage.get(key)) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+    input_tokens = None if counted[0] is None else sum(value or 0 for value in counted)
+    output_tokens = _token_count(usage.get("output_tokens"))
+    parts = []
+    citations = []
+    text_length = 0
+    for block in payload["content"]:
+        if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
+            continue
+        start = text_length
+        parts.append(block["text"])
+        text_length += len(block["text"])
+        if include_citations and isinstance(block.get("citations"), list) and text_length > start:
+            for cited in block["citations"]:
+                if isinstance(cited, dict) and cited.get("type") == "web_search_result_location":
+                    # Claude cites whole text blocks; the block span stands in for character offsets.
+                    citations.append({"type": "url_citation", "url": cited.get("url"), "title": cited.get("title"),
+                                      "start_index": start, "end_index": text_length})
+    text = "".join(parts)
+    evidence = {}
+    if preserve_answer:
+        evidence = {"answer_text": text if len(text) <= 4000 else "", "response_id": response_id,
+                    "response_model": response_model}
+    stop_reason = payload.get("stop_reason")
+    if stop_reason == "refusal":
+        raise ProviderRequestError("refused", request_id=header_request_id,
+                                   input_tokens=input_tokens, output_tokens=output_tokens, **evidence)
+    if stop_reason not in {"end_turn", "stop_sequence"}:
+        # max_tokens (truncated) and pause_turn (unfinished server tool loop) are both incomplete answers.
+        raise ProviderRequestError("incomplete_response", request_id=header_request_id,
+                                   input_tokens=input_tokens, output_tokens=output_tokens, **evidence)
+    if not parts or not text:
+        raise ProviderRequestError("malformed_response", request_id=header_request_id,
+                                   input_tokens=input_tokens, output_tokens=output_tokens)
+    structured = None
+    if output_schema is not None:
+        try:
+            structured = json.loads(text, parse_constant=_reject_json_constant)
+        except (ValueError, json.JSONDecodeError, RecursionError):
+            raise ProviderRequestError("malformed_response", request_id=header_request_id,
+                                       input_tokens=input_tokens, output_tokens=output_tokens) from None
+        if not _matches_schema(structured, output_schema):
+            raise ProviderRequestError("malformed_response", request_id=header_request_id,
+                                       input_tokens=input_tokens, output_tokens=output_tokens)
+    unique = {}
+    for citation in filter(None, (_citation(item, text) for item in citations)):
+        unique.setdefault((citation.url, citation.start_index), citation)
+    return ProviderResponse(
+        text=text,
+        structured=structured,
+        citations=tuple(unique.values()),
+        request_id=header_request_id,
+        response_id=response_id,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        response_model=response_model,
+    )
+
+
 def _contains_refusal(output):
     return isinstance(output, list) and any(
         isinstance(content, dict) and content.get("type") == "refusal"
@@ -469,7 +564,7 @@ def _citation(annotation, text):
 
 
 def _request_id(headers):
-    return _clean_request_id(headers.get("x-request-id", ""))
+    return _clean_request_id(headers.get("x-request-id") or headers.get("request-id", ""))
 
 
 def _clean_request_id(value):

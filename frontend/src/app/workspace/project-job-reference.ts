@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -20,7 +21,7 @@ const statuses = ['queued', 'running', 'waiting_provider', 'succeeded', 'failed'
           [value]="jobId()" (input)="edit($any($event.target).value)" />
         <button type="submit" [disabled]="busy()">{{ t("Inspect / refresh this job reference") }}</button>
       </form>
-      @if (busy()) { <p role="status">{{ t("Checking the selected retained project job reference.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking the selected retained project job reference.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (reference(); as retained) {
         @if (retained.job; as row) {
@@ -33,7 +34,7 @@ const statuses = ['queued', 'running', 'waiting_provider', 'succeeded', 'failed'
       }
     </section>
   `,
-  styles: `section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     form { display: grid; gap: 0.6rem; max-width: 36rem; } p, dd { overflow-wrap: anywhere; }`,
 })
 export class ProjectJobReference implements OnChanges, OnDestroy {
@@ -41,7 +42,7 @@ export class ProjectJobReference implements OnChanges, OnDestroy {
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? jobReferenceTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(jobReferenceTurkish, text) : text; }
   readonly jobId = signal('');
   readonly reference = signal<Reference | null>(null);
   readonly busy = signal(false);

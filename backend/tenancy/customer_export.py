@@ -28,6 +28,11 @@ from .services import Action, require_organization_action
 # Current reviewed schemas. Any newly added field needs an explicit export review,
 # not automatic serialization of a possibly encrypted or bearer-bearing column.
 SCHEMAS = {
+    "integrations.GA4StreamOriginMapping": "9abdae9e5126a5c8",
+    "publishing.WordPressPublication": "eabb36d8b0ae86e4",
+    "publishing.SiteApiPublication": "dfa722923fe2efa4",
+    "publishing.SocialSchedule": "cbbb8a98f5d820ad",
+    "publishing.SocialInsightSnapshot": "d459387cdfdaffa7",
     "jobs.ContentLifecycleReview": "0bf4de99c42441c8",
     "jobs.AuthorityLinkReview": "4d4752d2e8d9cde5",
     "jobs.AuthorityProspectReview": "d7001aee057f83e4",
@@ -60,7 +65,7 @@ SCHEMAS = {
     "jobs.CrawlRun": "f36023a6a203dab8",
     "jobs.FirstBoundedAuditCompletion": "c6facc7181b2472c",
     "jobs.FirstAuditValueAcknowledgment": "2eaa51ac0c2e10e9",
-    "jobs.Finding": "de812cf6d8cba217",
+    "jobs.Finding": "0c63b270b70f5570",
     "jobs.IndexationEvidenceSnapshot": "a7ce6e45982c9442",
     "jobs.IntentClusterReview": "36e1180365284120",
     "jobs.JobCancellation": "c31a0556e7529fa6",
@@ -103,7 +108,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "93a611a578be2a84"
+FIELD_TYPES = "2f692ebf0d423a15"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",
@@ -184,6 +189,12 @@ def _row(record, fields):
             row["scope"] = "historical_bounded_provider_index_observations_not_complete_backlink_anchor_profile_or_current_lost_broken_link_verification"
             if not row["source_current"] and "output" in row:
                 row["output"] = {"state": "original_backlink_target_authority_unavailable"}
+        if job.handler == "estimate_organic_traffic":
+            from jobs.traffic_estimate import source_current
+            row["source_current"] = source_current(job)
+            row["scope"] = "historical_provider_modeled_organic_traffic_estimate_by_market_language_method_not_actual_visits_or_first_party_sessions"
+            if not row["source_current"] and "output" in row:
+                row["output"] = {"state": "original_traffic_target_authority_unavailable"}
         if job.handler == "discover_external_keywords":
             from .services import project_has_origin
             row["source_current"] = project_has_origin(job.project, job.input_snapshot["origin"])
@@ -235,6 +246,14 @@ def _row(record, fields):
             from integrations.yandex_sync import source_current
             row["source_current"] = source_current(job)
             row["scope"] = "historical_yandex_site_history_source_offsets_not_google_metrics_or_complete_final_coverage"
+            if not row["source_current"]:
+                for field in ("input_snapshot", "config_snapshot", "output"):
+                    if field in row:
+                        row[field] = {"state": "source_authority_unavailable"}
+        if job.handler == "sync_bing_webmaster":
+            from integrations.bing_sync import source_current
+            row["source_current"] = source_current(job)
+            row["scope"] = "historical_bing_reporting_periods_source_offsets_not_google_metrics_or_complete_final_coverage"
             if not row["source_current"]:
                 for field in ("input_snapshot", "config_snapshot", "output"):
                     if field in row:
@@ -354,8 +373,18 @@ def complete_bounded_customer_archive(*, organization, actor, output=None):
             "excluded": ["restricted_billing_and_audit", "platform_and_oauth_credentials", "backup_versions"],
             "tables": [], "artifacts": []}
         remaining = MAX_ARCHIVE_RECORDS
+        # P02-06c: a published legal policy may narrow the exported classes; unpublished means all current data.
+        from .legal_policy import export_class, included_export_classes, policy_reference
+        included = included_export_classes()
+        manifest["policy_reference"] = policy_reference() or None
+        manifest["excluded_by_policy"] = []
+        if included is not None:
+            manifest["scope"] = "current_customer_models_in_published_policy_inclusions"
         with ZipFile(output, "w", compression=ZIP_STORED) as archive:
             for label, lookup in sorted(CUSTOMER.items()):
+                if included is not None and export_class(label) is not None and export_class(label) not in included:
+                    manifest["excluded_by_policy"].append(label)
+                    continue
                 model, fields = _reviewed_fields(label)
                 queryset = model.objects.filter(**{lookup: organization.pk}).order_by("pk")
                 if label == "tenancy.OrganizationMembership":
@@ -387,7 +416,8 @@ def complete_bounded_customer_archive(*, organization, actor, output=None):
                     "schema": SCHEMAS[label], "sha256": digest.hexdigest()})
                 if output.tell() > MAX_ARCHIVE_BYTES:
                     raise ValidationError("Organization customer archive exceeds its bounded byte ceiling.")
-            for project in Project.objects.filter(organization=organization).order_by("pk"):
+            for project in (Project.objects.filter(organization=organization).order_by("pk")
+                            if included is None or "artifacts" in included else Project.objects.none()):
                 keys = list(islice(iter_project_artifact_keys(project=project), 1001))
                 if len(keys) > 1000:
                     raise ValidationError("Organization customer archive exceeds its bounded artifact ceiling.")

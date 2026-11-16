@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Location } from '@angular/common';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, ViewChild } from '@angular/core';
@@ -10,7 +11,6 @@ type VerificationState = 'loading' | 'pending' | 'verified' | 'expired' | 'used'
 const verificationTurkish: Record<string, string> = {
   "Verify email": "E-postayı doğrula",
   "Email verification": "E-posta doğrulaması",
-  "Unreviewed Turkish email-verification interface draft in local development. Bilingual approval is pending; signed-out or unavailable preference falls back to English.": "Yerel geliştirmede incelenmemiş Türkçe e-posta doğrulama arayüzü taslağı. İki dilli onay bekleniyor; oturum kapalıysa veya tercih kullanılamıyorsa İngilizceye dönülür.",
   "Verifying…": "Doğrulanıyor…",
   "Verify email address": "E-posta adresini doğrula",
   "Request a new verification email": "Yeni bir doğrulama e-postası iste",
@@ -36,7 +36,6 @@ const verificationTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="verification-title" [attr.aria-busy]="state() === 'loading' || submitting()">
       <p class="eyebrow">{{ t("Email verification") }}</p>
       <h1 #resultHeading id="verification-title" tabindex="-1">{{ t(heading()) }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish email-verification interface draft in local development. Bilingual approval is pending; signed-out or unavailable preference falls back to English.") }}</p> }
       <p aria-live="polite" [attr.role]="state() === 'expired' || state() === 'invalid' ? 'alert' : 'status'">{{ t(message()) }}</p>
 
       @if (state() === 'pending') {
@@ -53,7 +52,7 @@ export class VerifyEmail implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? verificationTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(verificationTurkish, text) : text; }
   private readonly route = inject(ActivatedRoute);
   private readonly location = inject(Location);
   @ViewChild('resultHeading') private resultHeading?: ElementRef<HTMLElement>;

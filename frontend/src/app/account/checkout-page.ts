@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -30,7 +31,6 @@ const checkoutPageTurkish: Record<string, string> = {
   "This checkout is unavailable for your current account. Return to billing and refresh status.": "Bu ödeme işlemi mevcut hesabınız için kullanılamıyor. Faturalandırmaya dönün ve durumu yenileyin.",
   "Review the price and tax inside Paddle. Return here to check verified billing status afterward.": "Fiyatı ve vergiyi Paddle içinde inceleyin. Ardından doğrulanmış faturalandırma durumunu kontrol etmek için buraya dönün.",
   "Paddle checkout could not be opened. No payment was confirmed here. Refresh billing status.": "Paddle ödeme işlemi açılamadı. Burada hiçbir ödeme doğrulanmadı. Faturalandırma durumunu yenileyin.",
-  "Unreviewed Turkish checkout-review interface draft in local development. Provider values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe ödeme inceleme arayüzü taslağı. Sağlayıcı değerleri ve diğer ekranlar İngilizce kalır; iki dilde onay bekleniyor."
 };
 
 @Component({
@@ -39,7 +39,6 @@ const checkoutPageTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="checkout-title">
       <h1 id="checkout-title">{{ t("Review Paddle checkout") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish checkout-review interface draft in local development. Provider values and other screens remain English; bilingual approval is pending.") }}</p> }
       <p><a routerLink="/app">{{ t("Back to organization context") }}</a></p>
       <p>{{ t("Agency is USD 149 per month before Paddle-calculated tax and localization. Confirm the actual currency, tax, total and monthly renewal at Paddle before paying. Paying during your trial ends the trial immediately; unused time and units do not carry over. Cancellation takes effect at period end.") }}</p>
       <p>{{ t("A checkout URL or Paddle success screen never activates service here. Paid status is confirmed only after the server reconciles provider billing events. Return to your organization to check status.") }}</p>
@@ -58,7 +57,7 @@ const checkoutPageTurkish: Record<string, string> = {
 export class CheckoutPage implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? checkoutPageTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(checkoutPageTurkish, text) : text; }
   readonly loading = signal(true);
   readonly busy = signal(false);
   readonly checkout = signal<Checkout | null>(null);

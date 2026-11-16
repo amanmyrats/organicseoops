@@ -1,5 +1,7 @@
 **D437 — current user instruction (2026-10-19): implementation only.** Work only on genuinely unfinished local implementation. Preserve completed archived work and skip cards whose remaining work is testing, evidence reconciliation or release validation. Do not run tests, test maintenance, builds, type/lint checks, scans, runtime validation or final acceptance until the user explicitly requests testing. Do not add tests during this phase. Record new code as implemented but untested; keep automated/manual/external acceptance pending. Existing authorization, tenant isolation, validation, human approval and external-operation limits still apply. D437 overrides earlier automatic-check requirements and test-based continuation triggers.
 
+**D459 (2026-10-23): local testing is complete.** The implementations below that are still labeled untested/unapplied were tested and their migrations applied to dev; see the Test plan in `docs/IMPLEMENTATION_STATE.md`. Only Live Verification (Later) remains.
+
 P11-04b optional stored backlink provenance is implemented, **untested** under D437 (2026-10-21). Explicit selection binds one completed current same-project own-target D450 job/row/snapshot and row digests/original collection date to a separately mandatory independent human report with identical source/target URLs. Existing exact human review/approval/manual activity, separately approved destination recovery, static-source authority and export-current checks reuse the binding; no provider fields become human observations. Private API offers at most five recent snapshots × twenty rows, and native EN/TR draft selection/history preserves partial coverage and frozen commands. No schema, new collection, paid call or automatic action; broader independently verified link-state/source expansion and all automated/manual/provider acceptance remain pending. [Receipt](docs/IMPLEMENTATION_HISTORY_2026-10-21.md#p11-04b-index-provenance-in-independent-human-review-untested).
 
 D444: user authorized initial Git commit/push of this project to [amanmyrats/organicseoops](https://github.com/amanmyrats/organicseoops), using main and `[skip ci]`; publication receipt is in the [checkpoint](docs/IMPLEMENTATION_STATE.md). No testing or deployment authorization follows.
@@ -109,6 +111,171 @@ External readiness cannot be inferred from fixtures. Unresolved self-service clo
 Original YouTube unavailable-error draft owning9/types/static6/independent source review PASS, preserving exact raw error/code, current-language/no-replay/input/focus behavior and production-English fallback; no extra distinct cases. [Receipt](docs/IMPLEMENTATION_HISTORY_2026-10-11.md#p3a-02-local-youtube-unavailable-error-draft). P3A-02/TODO171/173 remain open.
 
 Current P3A-02 interface drafts: human-report11/bounded-repeat8/API sample10/prompt-methodology4 focused/type/static/independent source reviews pass, with all earlier scopes retained (599 distinct cases including overview21/passive31/passive candidate8 new/SAMPLE1/HOME2/NotFound1/shared shell1/query-page2 new). Language-only changes retain native human text/independent rights/selection/budget/checkbox/review JSON/history/frozen commands; no new provider/approval/storage/denominator authority. [Current receipt](docs/IMPLEMENTATION_HISTORY_2026-10-11.md#p3a-02-local-closed-google-operator-acknowledgment-copy). Public preview EN/TR status copy now states partial local Turkish drafts/production-English fallback (static-only PASS). Passive dynamic candidate11/type/static/closed UI review PASS with original raw values/JSON retained. SAMPLE paired EN/TR noindex draft/types/build6/generated5/CDN3/publication+analytics guard2/closed UI source review PASS; published Turkish SAMPLE remains absent. HOME paired native2/types/build7/generated5/CDN3/draft guards2/closed UI PASS; published `/tr/` stays absent. NotFound local preview1/types/build8/generated5/CDN3/draft guards2/closed UI PASS with real unknown HTTP404/English fallback retained. Shared explicit-route shell/analytics preferences native1/affected17/types/build8/generated5/draft guards2/deeper independent source review PASS; consent and private/unknown fallback intact. Original onboarding acknowledgments combined17/types/operation-body invariants86/deeper independent source review PASS; validated source facts/requests intact. Original support labels/native category-default repair owning7/types/static/closed independent source review PASS; visible selection matches raw submitted/frozen category. Closed Google operator save/revoke caption dictionary/native6/static complete-source preservation PASS (routine parent copy review). Remaining original platform/content/YouTube/bot-log/export/public/application/support localization, TODO171/173 and final current-source/manual/public acceptance stay unfinished. Original operator dynamic11 (new2; cumulative598), botlog7/content7 reuse/types/static/three bounded UI reviews PASS; [captions](docs/IMPLEMENTATION_HISTORY_2026-10-11.md#p3a-02-local-content-studio-dynamic-acknowledgment-captions). Export current-language acknowledgment/history/main-error8/types/static13/closed UI review PASS; original public HELP/P3A-09 draft next; requirements171/173 unchanged.
+
+## Live Verification (Later, D455)
+
+Run only when the user asks. Local code for these is written to work once real values are configured; none of it has been exercised against the real service.
+
+- [ ] Email: real SES/SMTP sender, domain authentication and bounce/complaint feedback (summaries, alerts, account/security mail).
+- [ ] Payments: Paddle sandbox then live seller/catalog/webhook, checkout, renewals, refunds.
+- [ ] Google: OAuth app, Search Console sync/backfill, GA4, PageSpeed/CrUX, Business Profile, YouTube with real grants.
+- [ ] Claude (D464): add an `anthropic` provider + encrypted platform key in the UI, catalog `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-5-5` with capabilities and prices, then one structured AI-text job and one web-search research job on a real key.
+- [ ] Other providers: OpenAI/compatible models, DataForSEO SERP/keywords/backlinks/traffic estimates (commercial review before enabling), Yandex, Bing, GitHub App, WordPress, Meta, with real accounts/terms/cost.
+- [ ] Real-site crawl and passive security checks on a verified owned domain.
+- [ ] Website API connector (D463): set `SITE_API_ENCRYPTION_KEYS`/`SITE_API_PUBLISHING_ENABLED=1`, create a non-staff `blogger` login on the website, add and verify the connector in staff admin, assign it to the organization, verify the site origin, then validate and create one real draft and review it in the website admin.
+- [ ] Live deployment: EC2 containers, S3/CloudFront, migrations, backup/restore, alarms.
+- [ ] Managed data cutover (P15-02), only when measured need and explicit authorization exist: deploy `deploy/managed-data-stack.json`, rehearse restore into RDS, cut over per `deploy/README.md`, add worker/second API hosts.
+- [ ] Enter/approve real values in the D456 coded features: publish confirmed legal identity/retention policy (P02-06c), publish the consent policy (P3A-11aa), set support hours/targets and staff (P03-03aj), confirm GA4 stream→origin mappings per project (P06-05c), run the automated accessibility audit and the manual screen-reader walkthrough (P08-06d).
+
+## Blog Pipeline Ideas (user-deferred 2026-10-23; start only when the user asks)
+
+Keyword → research → brief → draft → approved push to the user's own site. Existing pieces: Search Console, DataForSEO keywords/SERP, topics/news, research, brief, generation, approval, WordPress publishing. Gaps, in suggested order:
+
+- [x] Custom site API publishing destination (D463, 2026-10-23): staff-created, verified and organization-assigned `blog_authoring_v2` connector (AirportTransferHub authoring API), approved revision → exact draft document with all language slugs, preview checks, site validation, send-once draft creation and slug reconciliation; `/app/site-api`. Implemented and locally tested; live run against the real site is under Live Verification.
+- [ ] Guided "article from keyword" flow chaining the existing steps with approval checkpoints.
+- [ ] Suggest research sources from the keyword's stored SERP top 10.
+- [ ] Deterministic on-page checklist per draft (title/H1/meta/headings/internal links/truthful schema).
+- [ ] Per-language article variants with hreflang (EN/DE/RU/TR markets).
+- [ ] Seasonality view from stored monthly keyword volumes (official Google Trends stays blocked, P09-02).
+
+## Improvements From Semrush/Ahrefs Review (2026-11-16; active, D465)
+
+Source: [docs/COMPETITOR_REVIEW_SEMRUSH_AHREFS.md](docs/COMPETITOR_REVIEW_SEMRUSH_AHREFS.md). Run-sized tasks, checks and the run log: [docs/RUNNER_PLAN.md](docs/RUNNER_PLAN.md). A row is ticked when its last plan task is done. Before starting an item, confirm the gap in current source (the "we lack it" claims came from grep), then check DataForSEO field definitions and prices where the item uses them. Provider numbers are always labelled as provider estimates, and every formula is shown in the methodology panel.
+
+High:
+- [ ] CI-01 Site health score and unified issue list. Tie Technical checks, Findings and First audit together:
+  - one crawl-based score with the formula shown, plus area tiles (crawlability, HTTPS/TLS, international, performance/CrUX, internal links, schema, AI readiness);
+  - a severity, a "why / how to fix" note and the affected URLs on each issue;
+  - "N new / N fixed since last crawl", a sparkline and a comparison of any two crawls;
+  - issue suppression with a recorded reason, excluded from the score;
+  - saved-filter custom issues and segments (e.g. /blog).
+- [ ] CI-02 AI-search readiness checks:
+  - a robots.txt matrix of AI agent token × path, reusing `RobotsResult.allows()`; this fills the `unavailable_no_agent_specific_robots_evidence` slot;
+  - per-bot policy consistency, JS-only content, page weight, JSON-LD validity and stale Last-Modified;
+  - an llms.txt check labelled as an emerging convention;
+  - more AI bots recognised in bot logs.
+  - Never crawl while pretending to be an AI bot.
+- [ ] CI-03 Continuous rank tracking:
+  - a standing keyword × location × device set, with tags and a target URL per keyword;
+  - a daily, every-3-days or weekly cadence under a monthly budget cap with a cost preview, and never a paid catch-up run;
+  - metrics: visibility % (published CTR table), share of voice against tracked competitors, average position with "not in top N" shown separately, position buckets, and new/lost/improved/declined;
+  - SERP features owned, including AI Overview presence and citation;
+  - the landing URL, an "outranked" alert and a cannibalization health figure;
+  - the GSC average position shown alongside;
+  - chart notes from Repository PR and deploy events.
+  - Data: DataForSEO SERP plus GSC.
+- [ ] CI-04 Compare and changes everywhere:
+  - a "vs previous snapshot/date" view with new/lost/improved/declined chips on keywords, pages, backlinks, GSC and AI visibility;
+  - a per-day change calendar covering rank moves, pages gained or lost, referring domains, audit issues and CrUX regressions;
+  - a GSC change digest in the weekly summary.
+  - Built from snapshots we already store.
+- [ ] CI-05 AI visibility v2, built on our own answer samples:
+  - competitor brands (entity names plus domains);
+  - AI share of voice with the sample denominator shown;
+  - the only-us / with-others / competitors-only split;
+  - a "responses naming only competitors" list → Content Topics/Briefs;
+  - cited pages and domains, and their position in the source list;
+  - source opportunities (sources that cite competitors but not us) → Authority Prospects, for human-approved outreach only;
+  - AI-classified intent/funnel tags and sentiment by aspect, each showing the snippet and correctable;
+  - a cost estimate and usage forecast before scheduling;
+  - optionally, DataForSEO `llm_mentions` / `ai_keyword_data` as a labelled market layer.
+- [ ] CI-06 Onboarding:
+  - bulk project import from GSC with automatic ownership verification;
+  - scope modes: exact URL, path, domain, subdomains, plus protocol (record a decision for path-scoped projects);
+  - an AI-proposed brand profile (brand name/aliases, location, offer, audience, focus topics, service areas), each value with the page quote it came from and accepted one by one, never saved automatically;
+  - competitor suggestions from DataForSEO competitors, SERP co-occurrence and an LLM same-business check, each with its evidence;
+  - suggested tracked keywords from top GSC queries;
+  - a skippable "Finish setup N of M" dashboard card with progress text during slow steps.
+
+Medium:
+- [ ] CI-07 Keyword gap and link gap (you plus up to 4 competitors) via DataForSEO `domain_intersection`/`page_intersection`:
+  - keyword gap categories shared / missing / weak / strong / untapped / unique, with an overlap diagram, sent to Topics, Briefs or tracking;
+  - link gap categories best / weak / strong / shared / unique, with a "matches" count, sent to Prospects (research only).
+- [ ] CI-08 Backlink change feed:
+  - new/lost referring domains, with the reason each link was lost;
+  - broken backlinks to our 404s, cross-checked with our crawl, becoming "redirect or restore" Actions;
+  - anchor distribution with over-optimisation flags;
+  - a user-defined "best links" filter.
+  - No disavow automation.
+- [ ] CI-09 GSC history and opportunity views:
+  - keep GSC history beyond 16 months from the day of connection (needs a retention-policy check);
+  - position-bucket charts;
+  - CTR-vs-position outliers becoming title/meta Actions;
+  - content decay;
+  - low-hanging fruit (positions 4–20 with impressions);
+  - cannibalization *candidates*, keeping the current "not proven" wording.
+- [ ] CI-10 Report builder:
+  - a widget canvas, each widget pinned to a dated snapshot with its evidence label, plus templates;
+  - a compare-to period;
+  - organization logo and colours (white-label);
+  - a live share link with a date switcher;
+  - scheduled email/PDF to external recipients;
+  - an AI summary whose every sentence cites its widget, approved by a person before sending.
+- [ ] CI-11 "Send to…" from Findings and Actions: webhook, GitHub Issues (existing App), Jira or Trello. Also assignment to a team member.
+- [ ] CI-12 Crawl statistics:
+  - a PageRank-style internal-link importance score;
+  - a crawl-depth histogram;
+  - pages with only one internal link, and orphan candidates (relative to this crawl);
+  - sitemap vs crawled pages;
+  - markup, canonical and hreflang distributions.
+- [ ] CI-13 Keyword strategy:
+  - clustering by shared top-10 URLs (deterministic), with the LLM only naming clusters and proposing pillar/subpage roles;
+  - presets: balanced, commercial, volume;
+  - provider keyword difficulty labelled as the provider's, multi-label intent, and traffic potential;
+  - hand-off to Briefs and CI-03 tracking.
+- [ ] CI-14 Quick competitor domain snapshot (Labs keywords and traffic, position distribution, intent split, backlink summary, our crawl facts) with the scope (country, device, date) shown next to every KPI.
+- [ ] CI-15 Streaming bot-log connectors:
+  - Cloudflare Logpush/Worker, Vercel, CloudFront and Fastly;
+  - keep only bot requests, with bot categories and an AI-bot filter;
+  - join AI-bot hits and GA4 AI-referral sessions to the pages that AI answers cite.
+- [ ] CI-16 Business Profile change monitor:
+  - a change log with alerts;
+  - revert only after human approval;
+  - a review inbox with AI-drafted replies sent only after approval.
+- [ ] CI-17 Cross-project organisation: folders, starred items, organization-shared keyword lists and portfolios, aggregating only projects the user can access.
+
+Low:
+- [ ] CI-18 Geographic grid local-rank heatmap (DataForSEO Maps), opt-in with a budget cap:
+  - average rank, with positions beyond 20 counted as 21;
+  - good / average / poor buckets;
+  - competitors shown per grid point.
+- [ ] CI-19 Provider metric badges: DataForSEO domain rank, keyword difficulty and spam score under their own names, linked to the provider's definitions.
+- [ ] CI-20 Content coverage and writing sub-scores in Briefs/Quality review:
+  - topic coverage against crawled competitor pages;
+  - readability (Flesch for EN, Ateşman for TR);
+  - title, meta and alt checks;
+  - shown separately, not as one opaque total, and with no ranking guarantee.
+- [ ] CI-21 Personal SERP volatility per tracked keyword (normalized edit distance of the daily top 10), after CI-03.
+- [ ] CI-22 A cost/quota estimate before every job and schedule, plus a forecast of when the quota runs out.
+- [ ] CI-23 Shareable deep links that encode filters, scope and dates (no personal data in URLs).
+- [ ] CI-24 Method disclosure:
+  - a "How it works" panel per section;
+  - text summaries for charts (WCAG);
+  - dated methodology banners next to the numbers they affect;
+  - an in-app "what's new" card.
+- [ ] CI-25 Empty states: a static layout preview or the labelled synthetic demo plus "Set up", never fake numbers.
+- [ ] CI-26 Read-only project API/MCP access, with authorization and project isolation on every call.
+- [ ] CI-27 SERP title rewrite detector: compare our `<title>` with the title Google shows.
+
+Not doing: our own authority, keyword difficulty or toxicity index; competitor traffic across all channels; a full-text content index; outreach sequences; Business Profile auto-posting or automatic review replies; disavow automation; client-side live HTML patches; fake-number widgets; unlabelled "AI impressions".
+
+## D455–D457 Local Implementation
+
+Everything here is coded and tested (D459).
+
+- [x] P3A-09a Elegant design system and UI polish across all public and app screens (D457; implemented; D459 a11y/contrast audit pass, ng test + build pass).
+- [x] P02-06c Operator-configurable legal identity and retention policy (draft defaults labeled pending confirmation; implemented; D459 tested, migration 0087 applied to dev).
+- [x] P3A-02b Production Turkish enablement with per-string/page translation review workflow (implemented; D459 tested, migration 0090 applied to dev; TR gap review done; email catalog rows added by the reviewer).
+- [x] P3A-11aa First-party consent manager and consent-aware attribution completion (implemented; D459 tested, migration 0088 applied to dev).
+- [x] P03-03aj Support operation settings, staff queue/assignment/response targets and reply notifications (implemented; D459 tested, migration 0089 applied to dev).
+- [x] P06-05c Owner-confirmed GA4 web-stream→verified-origin mapping for exact landing-page conversions (implemented; D459 tested, migration 0026 applied to dev).
+- [x] P08-06d Automated accessibility audit tooling (Playwright + axe-core), code fixes and walkthrough checklist (D459 audit pass 228/228 public + 48/48 app; checklist in docs/ACCESSIBILITY_CHECKLIST.md).
+- [x] D455 P06-08 Bing Webmaster connector (implemented; D459 tested, migration 0025 applied to dev).
+- [x] D455 P14-01 WordPress publication (implemented; D459 tested, migration 0001 applied to dev; Security review done, repairs tested).
+- [x] D455 P14-02 Meta Page scheduling and first-party insights (implemented; D459 tested, migration 0002 applied to dev).
+- [x] D455 P15-02 managed-data/scaling deployment-prep templates (prepared; D459 deploy checks 44/44 and release-role compose configs resolve; cutover needs explicit authorization).
+- [x] D461 persistent `/app` workspace shell (sidebar, breadcrumbs, section tabs), projects home and dashboard redesign (2026-10-23; tests, build and a11y audit pass).
+- [x] D462 Google Search Console/Analytics pages, setup page split into Findings, Crawl and indexation and Page speed, Search engines/Market research navigation with sub-tabs, read-only Search Console performance endpoint, chart and dashboard card, plain page headings (2026-10-23; tests, build and a11y audit pass).
 
 ## Full Planned Local Completion (D429)
 

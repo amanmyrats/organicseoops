@@ -75,7 +75,7 @@ class WeeklyDeliveryTests(TransactionTestCase):
         smtp.assert_called_once()
         subject, body, sender, addresses = smtp.call_args.args
         self.assertEqual(addresses, [self.owner.email])
-        self.assertIn("Türkçe taslak", subject)
+        self.assertNotIn("Türkçe taslak", subject)  # D458: no draft label
         for text in ('İsteğe bağlı haftalık rapor özeti', 'seçilmiş bulgu', 'tam sağlayıcı kapsamı', 'yeni analiz çalıştırılmadı'):
             self.assertIn(text, subject + body)
         self.assertIn(f"/app/reports/{self.project.organization_id}/{self.project.pk}", body)
@@ -84,7 +84,7 @@ class WeeklyDeliveryTests(TransactionTestCase):
         row.refresh_from_db()
         self.assertEqual((row.source_metadata, row.source_fingerprint), original_source)
 
-    @override_settings(DEBUG=False)
+    @override_settings(DEBUG=False, TURKISH_PRODUCTION_SURFACES=frozenset())  # D458: English only when the email surface is off
     def test_genuine_concurrent_reservation_sql_dedupe_and_concurrent_transport_acceptance(self):
         get_user_model().objects.filter(pk=self.owner.pk).update(product_language="tr")
         identities = self.parallel(self.reserve)

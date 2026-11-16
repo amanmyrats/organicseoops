@@ -75,7 +75,9 @@ def create_support_request(*, project, actor, command):
                 reference = retained_project_job_reference(project=project, actor=actor, job_id=command["job_id"])
                 if reference["job"] is None:
                     raise ValidationError("Choose a retained job in the current project.")
-            SupportRequest.objects.create(project=project, requester=actor, **command)
+            created = SupportRequest.objects.create(project=project, requester=actor, **command)
+            from .support_ops import enqueue
+            enqueue(request_id=created.pk, kind="staff_new")  # P03-03aj staff notification (outbox, after commit).
             original = queryset.get()
             if reference is not None and retained_project_job_reference(project=project, actor=actor, job_id=command["job_id"]) != reference:
                 raise ValidationError("The retained job changed during support submission.")

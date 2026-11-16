@@ -99,7 +99,9 @@ class ActionPageOutcomeTests(TransactionTestCase):
         self.assertEqual(report["search_metrics"]["clicks"]["state"], "zero_baseline")
         self.assertIsNone(report["search_metrics"]["clicks"]["relative_change"])
         self.assertEqual(report["search_metrics"]["impressions"]["absolute_change"], "50")
-        self.assertEqual(report["conversion"]["state"], "unavailable_no_exact_origin_ga4_source")
+        # P06-05c: no owner-confirmed GA4 stream mapping, so both windows stay labelled unavailable.
+        self.assertEqual((report["conversion"]["before"]["state"], report["conversion"]["after"]["state"]),
+                         ("unavailable_no_owner_confirmed_stream_mapping",) * 2)
         self.assertIn("not_causal", report["interpretation"])
         with self.assertRaises(ValidationError):
             compare_action_page_windows(project=self.project, actor=self.actor,

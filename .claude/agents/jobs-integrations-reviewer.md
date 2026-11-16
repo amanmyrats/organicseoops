@@ -2,7 +2,7 @@
 name: jobs-integrations-reviewer
 description: Read-only review of Celery reliability, OAuth, provider capabilities, quotas, and partial sync failures.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 permissionMode: plan
 ---
 

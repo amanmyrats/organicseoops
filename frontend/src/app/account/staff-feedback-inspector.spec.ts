@@ -102,7 +102,7 @@ describe('StaffFeedbackInspector', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
       for (const body of [{}, { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' },
-        { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' }]) {
+        { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' }]) {
         preference.mockResolvedValue({ status: 200, body });
         const fixture = create(); await fixture.whenStable(); fixture.detectChanges();
         expect(fixture.componentInstance.productLanguage()).toBe('en');
@@ -115,8 +115,8 @@ describe('StaffFeedbackInspector', () => {
       preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       const fixture = create(); await fixture.whenStable(); fixture.detectChanges();
       expect(fixture.componentInstance.productLanguage()).toBe('tr');
-      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(fixture.nativeElement.querySelector('h3').textContent).toBe('Inspect exact retained suppression and first feedback');
+      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('tr');
+      expect(fixture.nativeElement.querySelector('h3').textContent).not.toBe('Inspect exact retained suppression and first feedback');
       expect(calls).toEqual([]); fixture.destroy();
     } finally { buildEnvironment.production = production; preference.mockRestore(); }
   });

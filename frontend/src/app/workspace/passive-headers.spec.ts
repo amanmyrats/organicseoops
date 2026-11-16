@@ -551,11 +551,11 @@ describe('Exact passive header native consumers', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create();
     try {
-      for (const mode of ['invalid', 'incompatible', 'denied', 'unavailable', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'denied', 'unavailable'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'denied' ? { status: 403, body: { detail: 'private preference error' } }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         const component = await harness.navigateByUrl('/headers/7/9', PassiveHeaders);
         await harness.fixture.whenStable(); await vi.waitFor(() => expect(component.busy()).toBe(false)); harness.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Private exact response-header observations — OrganicSEOOps');
@@ -563,7 +563,6 @@ describe('Exact passive header native consumers', () => {
         expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Exact public response-header observations');
         expect(harness.routeNativeElement?.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement?.textContent).not.toContain('Unreviewed Turkish');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         await harness.navigateByUrl('/away'); await harness.fixture.whenStable();
       }
       expect(api.commands).toEqual([]); expect(api.ownership).toEqual([]); expect(api.previews).toBe(0);

@@ -18,8 +18,10 @@ def retention_key():
 
 
 def reviewed_identity_policy():
-    reference = settings.PERSONAL_IDENTITY_ERASURE_POLICY_REFERENCE
-    days = settings.PERSONAL_IDENTITY_TRIAL_RETENTION_DAYS
+    from tenancy.legal_policy import policy_reference, retention_days
+    # A published legal policy (P02-06c) supersedes the environment values.
+    reference = policy_reference() or settings.PERSONAL_IDENTITY_ERASURE_POLICY_REFERENCE
+    days = retention_days("trial_identity", settings.PERSONAL_IDENTITY_TRIAL_RETENTION_DAYS)
     if (not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", reference)
         or type(days) is not int or days <= 0):
         raise ValidationError("Account identity cleanup requires an explicitly configured reviewed policy.")

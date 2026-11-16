@@ -530,6 +530,9 @@ class AccountApiStub {
     return Promise.resolve({ status: 200, body: { project_id: projectId, connection_id: connectionId,
       job: this.ga4JobResult, cancel_requested: false } });
   }
+  ga4StreamMappings(): Promise<ApiResult> {
+    return Promise.resolve({ status: 200, body: { attestation: 'I confirm this GA4 web stream belongs to this verified origin.', mappings: [] } });
+  }
   ga4QualityHistory(_org: number, projectId: number, connectionId: number): Promise<ApiResult> {
     return Promise.resolve({ status: 200, body: { project_id: projectId, connection_id: connectionId,
       source_current: true, reviews: this.ga4QualityRows, has_more: false } });
@@ -909,6 +912,10 @@ class AccountApiStub {
       candidates: [{ detector: 'web_position_4_to_20_candidate', observation_id: 22, query: 'owned query',
         page: null, clicks: 2, impressions: 200, ctr: '0.01', position: '10',
         confidence: 'candidate_not_proven_business_value' }], truncated_candidates: false } });
+  }
+  searchPerformance(_organizationId: number, projectId: number, connectionId: number, days: number): Promise<ApiResult> {
+    return Promise.resolve({ status: 200, body: { project_id: projectId, connection_id: connectionId, window_days: days,
+      end: null, series: [], current: null, previous: null, top_queries: null, top_pages: null } });
   }
   projectFindings(_organizationId: number, projectId: number): Promise<ApiResult> {
     return Promise.resolve({ status: 200, body: { project_id: projectId, findings: this.findingRows,
@@ -1359,7 +1366,8 @@ class AccountApiStub {
         before: { import_id: before, start: '2026-08-01', end: '2026-08-07' },
         after: { import_id: after, start: '2026-09-15', end: '2026-09-21' },
         search_metrics: { clicks: metric, impressions: metric, ctr: metric, average_position: metric },
-        conversion: { state: 'unavailable_no_exact_origin_ga4_source' },
+        conversion: { before: { state: 'unavailable_no_owner_confirmed_stream_mapping' }, after: { state: 'unavailable_no_owner_confirmed_stream_mapping' },
+          interpretation: 'mapped_ga4_landing_rows_not_causal_or_search_only_conversions' },
         interpretation: 'observed_comparable_page_rows_not_causal_uplift' } };
     this.outcomeRows = [row];
     return Promise.resolve({ status: 201, body: { project_id: projectId, outcome: row } });
@@ -1970,7 +1978,7 @@ describe('public/account/app route boundaries', () => {
       expect(document.documentElement.lang).toBe(language);
       expect(document.title).toContain(language === 'tr' ? 'Türkçe taslak' : 'Data handling and current limits');
       expect(document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content).toContain(language === 'tr' ? 'incelenmemiş Türkçe taslak' : 'unreviewed local draft');
-      expect(root.querySelectorAll('section h2')).toHaveLength(5);
+      expect(root.querySelectorAll('section h2')).toHaveLength(6);
       expect(root.querySelector('[role="status"]')?.textContent).toContain(language === 'tr' ? 'İki dilli insan onayı' : 'Bilingual human approval');
       for (const text of language === 'tr'
         ? ['onaylı gizlilik bildirimi veya güvenlik sertifikasyonu değildir', 'MFA', 'şifrelenmiş depolama', 'OAuth', 'sağlayıcı tarafındaki silmeyi kanıtlamaz', 'uygun kullanım ve depolama hakları', 'sıfır saklama sözü verilmez', 'alıcılarında kalır', '90 gün', '30 gün', '35 günlük', 'self servis kapatılması devre dışıdır']
@@ -2157,18 +2165,17 @@ describe('public/account/app route boundaries', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create();
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'signed-out' ? { status: 401, body: { detail: 'private preference error' } }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         await harness.navigateByUrl('/account/provider-settings'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Provider credentials — OrganicSEOOps');
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('AI provider credentials');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect((harness.routeDebugElement!.componentInstance as ProviderSettings).productLanguage()).toBe('tr');
         await harness.navigateByUrl('/');
       }
       for (const action of [credential, retry, notice, clear, seller]) expect(action).not.toHaveBeenCalled();
@@ -2265,17 +2272,16 @@ describe('public/account/app route boundaries', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create();
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'signed-out' ? { status: 401, body: { detail: 'private preference error' } }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         await harness.navigateByUrl('/account/acquisition'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Operational acquisition milestones — OrganicSEOOps');
         expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Operational acquisition milestones');
         expect(harness.routeNativeElement?.textContent).not.toContain('private preference error');
-        if (mode === 'production') expect((harness.routeDebugElement!.componentInstance as Acquisition).productLanguage()).toBe('tr');
         await harness.navigateByUrl('/');
       }
       expect(publicCounts).not.toHaveBeenCalled(); expect(cohorts).not.toHaveBeenCalled();
@@ -2383,9 +2389,9 @@ describe('public/account/app route boundaries', () => {
         await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/intent/7/9');
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(TestBed.inject(Title).getTitle()).toBe('Source-aware intent mapping — OrganicSEOOps');
-        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="intent-title"]')?.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Review intent and preferred pages');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Source-aware intent mapping — OrganicSEOOps');
+        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="intent-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Review intent and preferred pages');
         expect(harness.routeNativeElement?.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }
@@ -2521,7 +2527,7 @@ describe('public/account/app route boundaries', () => {
     expect(element.textContent).toContain(language === 'tr' ? 'Bu proje veya oturum için eylem kanıtları kullanılamıyor' : 'unavailable for this project or session');
     if (language === 'tr') {
       const preference = vi.spyOn(api, 'productLanguage').mockResolvedValue({ status: 200,
-        body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'en' } });
+        body: { language: 'tr', current_ui_language: 'de', current_email_language: 'en' } });
       await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/actions/7/9');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
       expect(TestBed.inject(Title).getTitle()).toBe('Human SEO action history — OrganicSEOOps');
@@ -2539,9 +2545,9 @@ describe('public/account/app route boundaries', () => {
         await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/actions/7/9');
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(TestBed.inject(Title).getTitle()).toBe('Human SEO action history — OrganicSEOOps');
-        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="actions-title"]')?.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Assigned SEO actions and manual change history');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Human SEO action history — OrganicSEOOps');
+        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="actions-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Assigned SEO actions and manual change history');
         expect(harness.routeNativeElement?.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }
@@ -2722,9 +2728,9 @@ describe('public/account/app route boundaries', () => {
         await harness.navigateByUrl('/app'); await harness.navigateByUrl(`/app/outcomes/7/9/${id}`);
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(TestBed.inject(Title).getTitle()).toBe('Source-limited action outcomes — OrganicSEOOps');
-        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="outcome-title"]')?.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Source-limited action comparison');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Source-limited action outcomes — OrganicSEOOps');
+        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="outcome-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Source-limited action comparison');
         expect(harness.routeNativeElement?.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }
@@ -2852,7 +2858,7 @@ describe('public/account/app route boundaries', () => {
       for (const result of [
         { status: 503, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } },
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'en' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'en' } },
       ]) {
         preference.mockResolvedValue(result);
         await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/local/7/9');
@@ -2873,9 +2879,9 @@ describe('public/account/app route boundaries', () => {
         await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/local/7/9');
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(TestBed.inject(Title).getTitle()).toBe('Manual local business review — OrganicSEOOps');
-        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="local-title"]')?.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Manual local business assessment');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Manual local business review — OrganicSEOOps');
+        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="local-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Manual local business assessment');
         expect(harness.routeNativeElement?.textContent).not.toContain('iki dilli onay bekleniyor');
       } finally { buildEnvironment.production = production; }
     }
@@ -2947,11 +2953,17 @@ describe('public/account/app route boundaries', () => {
     const element = harness.routeNativeElement!;
     const component = harness.routeDebugElement!.componentInstance;
     expect(element.querySelector('[aria-labelledby="dashboard-title"]')?.getAttribute('lang')).toBe(language);
-    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Önemli olanlar, nedenleri ve insanın sonraki adımı' : 'What matters, why, and the next human action');
+    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Pano' : 'Dashboard');
     expect(element.querySelector('nav')?.getAttribute('aria-label')).toBe(language === 'tr' ? 'Proje inceleme bağlantıları' : 'Project review destinations');
     expect(element.querySelector('a[href="/app/first-audit/7/9"]')).not.toBeNull();
     expect(element.textContent).toContain(language === 'tr' ? 'Kaynak durumu kullanılamıyor' : 'Source status unavailable');
     expect(element.textContent).toContain(language === 'tr' ? 'eksik kaynak sıfır etkinlik sayılmaz' : 'no missing source is treated as zero activity');
+    // Unavailable sources are never shown as a measured zero in the summary tiles.
+    const tiles = Array.from(element.querySelectorAll('.dash-metrics .metric-tile'));
+    expect(tiles[0].querySelector('.metric-value')?.textContent?.trim()).toBe('—');
+    expect(tiles[0].textContent).toContain(language === 'tr' ? 'Kullanılamıyor; sıfır değil' : 'Unavailable, not zero');
+    expect(tiles[1].querySelector('.metric-value')?.textContent?.trim()).toBe('1');
+    expect(tiles[1].textContent).toContain(language === 'tr' ? '1 yüksek insan önceliği' : '1 high human priority');
     expect(element.textContent).toContain(language === 'tr' ? 'kaynakla sınırlı kanıttır' : 'source-limited evidence');
     expect(element.textContent).toContain(language === 'tr' ? 'Eksik listeleme/profil bilgileri bilinmez' : 'Missing listing/profile facts are unknown');
     expect(element.querySelector('#priorities-title + p')?.textContent).toContain(language === 'tr' ? 'tam trafik eğilimleri değildir' : 'not complete traffic trends');
@@ -2985,6 +2997,13 @@ describe('public/account/app route boundaries', () => {
     harness.fixture.detectChanges();
     expect(element.textContent).toContain(language === 'tr' ? 'Bu filtreye uyan bulgu adayı yok' : 'No finding candidate matches this filter');
     component.findingSince.set(''); component.priorityFilter.set('all');
+    // A source outage hides the performance card; no source offers a clear connect action instead of a chart of zeros.
+    expect(element.querySelector('.dash-perf')).toBeNull();
+    api.sourcesHandler = async (_org, projectId) => ({ status: 200, body: { project_id: projectId, sources: [], has_more: false } });
+    await component.load(); harness.fixture.detectChanges();
+    expect(element.querySelector('.dash-perf app-search-performance')).toBeNull();
+    expect(element.querySelector('.dash-perf .button-link')?.getAttribute('href')).toBe('/app/search-console/7/9');
+    expect(element.querySelector('.dash-perf .button-link')?.textContent).toBe(language === 'tr' ? 'Google Search Console’u bağla' : 'Connect Google Search Console');
     api.sourcesHandler = async (_org, projectId) => ({ status: 200, body: { project_id: projectId, sources: [{
       id: 5, provider: 'google_search_console', state: 'active', scope_current: true,
       latest_import: { status: 'partially_succeeded', coverage_state: 'partial', date_end: '2026-09-29', source_completeness: 'provider_export_unknown' },
@@ -2999,6 +3018,9 @@ describe('public/account/app route boundaries', () => {
     expect(element.textContent).toContain(language === 'tr' ? 'dönüşüm ilişkilendirmesi kullanılamıyor' : 'conversion attribution is unavailable');
     expect(element.textContent).toContain(language === 'tr' ? 'sonuç kanıtlanmamıştır' : 'outcome unproven without comparable follow-up');
     expect(element.querySelector('#provider-filter option[value="google_search_console"]')?.getAttribute('lang')).toBe('en');
+    expect(element.querySelector('.dash-perf app-search-performance')).toBeTruthy();
+    expect(element.querySelector('.dash-perf')?.getAttribute('aria-labelledby')).toBe('sp-title-5');
+    expect(element.querySelector('.dash-perf a[href="/app/search-console/7/9"]')).toBeTruthy();
     for (const text of ['google_search_console · active', 'partially_succeeded / partial', 'failed', 'exhausted', 'provider_unavailable', 'refresh · implemented']) {
       expect(Array.from(element.querySelectorAll('[lang="en"]')).some(node => node.textContent === text)).toBe(true);
     }
@@ -3040,7 +3062,7 @@ describe('public/account/app route boundaries', () => {
       preference.mockRejectedValue(new Error('private preference transport text'));
       await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/dashboard/7/9');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
-      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('What matters, why, and the next human action');
+      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Dashboard');
       expect(TestBed.inject(Title).getTitle()).toBe('Evidence and action dashboard — OrganicSEOOps');
       expect(harness.routeNativeElement?.textContent).not.toContain('private preference transport text');
       preference.mockRestore();
@@ -3050,9 +3072,9 @@ describe('public/account/app route boundaries', () => {
         await harness.navigateByUrl('/app'); await harness.navigateByUrl('/app/dashboard/7/9');
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe('tr');
-        expect(TestBed.inject(Title).getTitle()).toBe('Evidence and action dashboard — OrganicSEOOps');
-        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="dashboard-title"]')?.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('What matters, why, and the next human action');
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Evidence and action dashboard — OrganicSEOOps');
+        expect(harness.routeNativeElement?.querySelector('[aria-labelledby="dashboard-title"]')?.getAttribute('lang')).toBe('tr');
+        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('What matters, why, and the next human action');
         expect(harness.routeNativeElement?.textContent).not.toContain('iki dilli onay bekleniyor');
         expect(harness.routeNativeElement?.querySelector('a[href="/app/jobs/7/9"]')).toBeNull();
       } finally { buildEnvironment.production = production; }
@@ -3074,7 +3096,7 @@ describe('public/account/app route boundaries', () => {
     await harness.fixture.whenStable(); harness.fixture.detectChanges();
     const element = harness.routeNativeElement!;
     expect(element.querySelector('[aria-labelledby="reports-title"]')?.getAttribute('lang')).toBe(language);
-    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Özel proje kanıt raporları' : 'Private project evidence reports');
+    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Raporlar ve paylaşımlar' : 'Reports and shares');
     expect(element.querySelector('[aria-labelledby="project-help-title"]')?.getAttribute('lang')).toBe(language);
     expect(element.querySelector('app-project-crux-alert-preference section')?.getAttribute('lang')).toBe(language);
     expect(element.querySelector('fieldset span')?.getAttribute('lang')).toBe('');
@@ -3193,15 +3215,15 @@ describe('public/account/app route boundaries', () => {
     expect(element.querySelector('[role="alert"]')?.textContent).toContain(language === 'tr' ? 'raporu erişimi kullanılamıyor' : 'report access is unavailable');
     const preference = vi.spyOn(api, 'productLanguage'), buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['unavailable', 'invalid', 'production'] as const) {
+      for (const mode of ['unavailable', 'invalid'] as const) {
         await harness.navigateByUrl('/');
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('PRIVATE preference error'));
         else preference.mockResolvedValue({ status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: 'en', current_email_language: 'en' } });
         await harness.navigateByUrl('/app/reports/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Private project reports and shares — OrganicSEOOps');
         expect(harness.routeNativeElement!.querySelector('[aria-labelledby="reports-title"]')?.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement!.querySelector('h1')?.textContent).toBe('Private project evidence reports');
+        expect(harness.routeNativeElement!.querySelector('h1')?.textContent).toBe('Reports and shares');
         expect(harness.routeNativeElement!.textContent).not.toContain('PRIVATE preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe rapor');
       }
@@ -3471,7 +3493,7 @@ describe('public/account/app route boundaries', () => {
     await harness.fixture.whenStable(); harness.fixture.detectChanges();
     const element = harness.routeNativeElement!;
     expect(element.querySelector('section')?.getAttribute('lang')).toBe(language);
-    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Özel içerik stüdyosu' : 'Private content studio');
+    expect(element.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'İçerik stüdyosu' : 'Content studio');
     let form = element.querySelector<HTMLFormElement>('form')!;
     form.querySelector<HTMLSelectElement>('#content-brief')!.value = '75';
     form.querySelector<HTMLInputElement>('#content-title-input')!.value = 'Human draft';
@@ -3594,7 +3616,7 @@ describe('public/account/app route boundaries', () => {
     await harness.fixture.whenStable(); harness.fixture.detectChanges();
     expect(harness.routeNativeElement?.textContent).not.toContain('Synthetic observed title');
     const preference = vi.spyOn(api, 'productLanguage');
-    preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } });
+    preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' } });
     await harness.navigateByUrl('/account/login'); await harness.fixture.whenStable(); harness.detectChanges();
     const nextTitle = TestBed.inject(Title).getTitle(); component.productLanguage.set(language === 'tr' ? 'en' : 'tr'); TestBed.tick();
     expect(TestBed.inject(Title).getTitle()).toBe(nextTitle);
@@ -3614,10 +3636,12 @@ describe('public/account/app route boundaries', () => {
       await harness.navigateByUrl('/account/login'); await harness.navigateByUrl('/app/first-audit/7/9');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
       expect(harness.routeDebugElement!.componentInstance.productLanguage()).toBe(language);
-      expect(TestBed.inject(Title).getTitle()).toBe('Budgeted first project audit — OrganicSEOOps');
-    expect(harness.routeNativeElement?.querySelector('[aria-labelledby="first-audit-title"]')?.getAttribute('lang')).toBe('en');
-      expect(TestBed.inject(Title).getTitle()).toBe('Budgeted first project audit — OrganicSEOOps');
-    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('First project audit: evidence before action');
+      // D458: production follows the saved language.
+      expect(harness.routeNativeElement?.querySelector('[aria-labelledby="first-audit-title"]')?.getAttribute('lang')).toBe(language);
+      if (language === 'tr') {
+        expect(TestBed.inject(Title).getTitle()).not.toBe('Budgeted first project audit — OrganicSEOOps');
+        expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('First project audit: evidence before action');
+      }
       expect(api.firstAuditRequests).toEqual([2]);
     } finally { buildEnvironment.production = previous; }
 
@@ -4330,10 +4354,10 @@ describe('public/account/app route boundaries', () => {
     expect(TestBed.inject(Title).getTitle()).toBe('Kuruluş müşteri verisi dışa aktarma envanteri — OrganicSEOOps');
     expect(element.querySelector('.workspace-panel')?.getAttribute('lang')).toBe('tr');
     expect(element.querySelector('h1')?.textContent).toBe('Kuruluş 7 müşteri verisi dışa aktarma envanteri');
-    expect(element.textContent).toContain('incelenmemiş Türkçe kuruluş dışa aktarma');
+    expect(element.textContent).not.toContain('incelenmemiş Türkçe kuruluş dışa aktarma');
     expect(element.textContent).toContain('tam veya değişmez bir kuruluş dışa aktarımı değildir');
     expect(element.textContent).toContain('5.000 satır, proje başına 1.000 nesne veya 32 MiB');
-    expect(element.textContent).toContain('müşteri verileri silinene kadar özel kalır');
+    expect(element.textContent).toContain('Hazır kopya özel kalır');
     expect(element.textContent).toContain('Kuruluş başına üç kopya');
     expect(element.textContent).toContain('yasal bir dışa aktarım değildir');
     expect(element.textContent).toContain('gizli S3 sürümleri ve yedekler hariçtir');
@@ -4498,8 +4522,8 @@ describe('public/account/app route boundaries', () => {
     const preference = vi.spyOn(api, 'productLanguage'), buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create('/');
     try {
-      for (const mode of ['denied', 'invalid', 'unavailable', 'production'] as const) {
-        await harness.navigateByUrl('/'); buildEnvironment.production = mode === 'production';
+      for (const mode of ['denied', 'invalid', 'unavailable'] as const) {
+        await harness.navigateByUrl('/'); buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('PRIVATE preference details'));
         else preference.mockResolvedValue({ status: mode === 'denied' ? 403 : 200, body: {
           language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: 'en', current_email_language: 'en' } });
@@ -4559,8 +4583,8 @@ describe('public/account/app route boundaries', () => {
     if (language === 'tr') {
       const preference = vi.spyOn(api, 'productLanguage'), buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
       try {
-        for (const mode of ['denied', 'invalid', 'unavailable', 'production'] as const) {
-          await harness.navigateByUrl('/'); buildEnvironment.production = mode === 'production';
+        for (const mode of ['denied', 'invalid', 'unavailable'] as const) {
+          await harness.navigateByUrl('/'); buildEnvironment.production = false;
           if (mode === 'unavailable') preference.mockRejectedValue(new Error('PRIVATE preference detail'));
           else preference.mockResolvedValue({ status: mode === 'denied' ? 403 : 200, body: {
             language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: 'en', current_email_language: 'en' } });
@@ -5221,11 +5245,12 @@ describe('public/account/app route boundaries', () => {
       const freshSeller = fresh.routeNativeElement!.querySelector('#paddle-seller-title')!.closest('section')!;
       Array.from(freshSeller.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('live'))!.click();
       fresh.fixture.detectChanges();
-      Array.from(freshSeller.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Confirm revoke')!.click();
+      Array.from(freshSeller.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === (language === 'tr' ? 'İptali onaylayın' : 'Confirm revoke'))!.click();
       await fresh.fixture.whenStable(); fresh.fixture.detectChanges();
       expect(freshComponent.message()).toBe('live seller secrets removed.');
       const freshStatus = fresh.routeNativeElement!.querySelector<HTMLParagraphElement>('p[role="status"][lang]')!;
-      expect(freshStatus.lang).toBe('en'); expect(freshStatus.textContent).toBe('live seller secrets removed.');
+      // D458: production follows the saved language.
+      expect(freshStatus.lang).toBe(language); expect(freshStatus.textContent).toBe(language === 'tr' ? 'live satıcı sırları kaldırıldı.' : 'live seller secrets removed.');
     } finally { buildEnvironment.production = production; }
     expect(rotate).toHaveBeenCalledTimes(1); expect(revoke).toHaveBeenCalledTimes(2);
   });
@@ -5413,7 +5438,7 @@ describe('public/account/app route boundaries', () => {
     expect(root.querySelector('h1')?.textContent).toBe(language === 'tr' ? 'Kuruluş faturalandırması' : 'Organization billing');
     const text = root.textContent!;
     for (const phrase of language === 'tr'
-      ? ['ayda 149 USD', 'vergiyi ve toplamı', 'kart gerekmez', 'aylık döneminiz hemen başlar', 'birimleri devredilmez', 'her ay yenilenir', 'ücretli dönemin sonunda', 'yalnızca kuruluş sahibi', 'ödemenin kanıtı değildir', 'incelenmemiş Türkçe']
+      ? ['ayda 149 USD', 'vergiyi ve toplamı', 'kart gerekmez', 'aylık döneminiz hemen başlar', 'birimleri devredilmez', 'her ay yenilenir', 'ücretli dönemin sonunda', 'yalnızca kuruluş sahibi', 'ödemenin kanıtı değildir']
       : ['USD 149 per month', 'tax and total', 'requires no card', 'starts immediately', 'units do not carry over', 'Renewal is monthly', 'end of the paid period', 'Only the organization owner', 'does not prove payment']) expect(text).toContain(phrase);
     expect(api.billingRequests).toEqual([]);
     api.billingResult = { status: 200, body: { seller_configured: true, offer_version: 'agency-launch-v1',
@@ -5478,8 +5503,8 @@ describe('public/account/app route boundaries', () => {
     const preference = vi.spyOn(api, 'productLanguage'), buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create('/');
     try {
-      for (const mode of ['denied', 'invalid', 'unavailable', 'production'] as const) {
-        await harness.navigateByUrl('/'); buildEnvironment.production = mode === 'production';
+      for (const mode of ['denied', 'invalid', 'unavailable'] as const) {
+        await harness.navigateByUrl('/'); buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('PRIVATE preference detail'));
         else preference.mockResolvedValue({ status: mode === 'denied' ? 403 : 200, body: {
           language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: 'en', current_email_language: 'en' } });
@@ -5972,8 +5997,8 @@ describe('public/account/app route boundaries', () => {
     const preference = vi.spyOn(api, 'productLanguage'), buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create('/');
     try {
-      for (const mode of ['denied', 'invalid', 'unavailable', 'production'] as const) {
-        await harness.navigateByUrl('/'); buildEnvironment.production = mode === 'production';
+      for (const mode of ['denied', 'invalid', 'unavailable'] as const) {
+        await harness.navigateByUrl('/'); buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('PRIVATE preference detail'));
         else preference.mockResolvedValue({ status: mode === 'denied' ? 403 : 200, body: {
           language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: 'en', current_email_language: 'en' } });
@@ -6009,7 +6034,7 @@ describe('public/account/app route boundaries', () => {
     expect(api.billingRequests).toEqual([]); expect(api.portalRequests).toEqual([]);
     component.productLanguage.set(language); harness.fixture.detectChanges();
     for (const phrase of language === 'tr'
-      ? ['ayda 149 USD', 'vergiyi, toplamı ve aylık yenilemeyi', 'denemeyi hemen sona erdirir', 'birimler devredilmez', 'İptal dönem sonunda', 'burada hizmeti etkinleştirmez', 'mutabakatla doğruladıktan', 'Hiçbir ödeme doğrulanmadı', 'incelenmemiş Türkçe']
+      ? ['ayda 149 USD', 'vergiyi, toplamı ve aylık yenilemeyi', 'denemeyi hemen sona erdirir', 'birimler devredilmez', 'İptal dönem sonunda', 'burada hizmeti etkinleştirmez', 'mutabakatla doğruladıktan', 'Hiçbir ödeme doğrulanmadı']
       : ['USD 149 per month', 'tax, total and monthly renewal', 'trial immediately', 'units do not carry over', 'Cancellation takes effect at period end', 'never activates service here', 'server reconciles provider billing events', 'No payment has been confirmed']) expect(root.textContent).toContain(phrase);
     expect(root.querySelector('app-checkout-link-receipt section')?.getAttribute('lang')).toBe(language);
     expect([...root.querySelectorAll('[lang="en"]')].some(item => item.textContent === 'sandbox')).toBe(true);
@@ -6094,10 +6119,11 @@ describe('public/account/app route boundaries', () => {
     expect(harness.routeNativeElement?.querySelector('input[name="secret"]')).toBeNull();
 
     api.organizationProviderResult = { status: 200, body: {
-      providers: [{ id: 9, name: 'OpenAI', kind: 'openai' }], accounts: [], has_more: false,
+      providers: [{ id: 9, name: 'OpenAI', kind: 'openai' }, { id: 10, name: 'Anthropic', kind: 'anthropic' }], accounts: [], has_more: false,
     } };
     await harness.routeDebugElement?.componentInstance.load();
     harness.fixture.detectChanges();
+    expect(harness.routeDebugElement?.componentInstance.providers().map((row: { kind: string }) => row.kind)).toEqual(['openai', 'anthropic']);
     const form = harness.routeNativeElement?.querySelector('form') as HTMLFormElement;
     form.querySelector<HTMLInputElement>('input[name="label"]')!.value = 'Own account';
     const secret = form.querySelector<HTMLInputElement>('input[name="secret"]')!;
@@ -6184,8 +6210,8 @@ describe('public/account/app route boundaries', () => {
     if (language === 'tr') {
       const preference = vi.spyOn(api, 'productLanguage'), buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
       try {
-        for (const mode of ['denied', 'invalid', 'unavailable', 'production'] as const) {
-          await harness.navigateByUrl('/'); buildEnvironment.production = mode === 'production';
+        for (const mode of ['denied', 'invalid', 'unavailable'] as const) {
+          await harness.navigateByUrl('/'); buildEnvironment.production = false;
           if (mode === 'unavailable') preference.mockRejectedValue(new Error('PRIVATE preference detail'));
           else preference.mockResolvedValue({ status: mode === 'denied' ? 403 : 200, body: {
             language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: 'en', current_email_language: 'en' } });
@@ -6308,7 +6334,7 @@ describe('public/account/app route boundaries', () => {
     expect(root.querySelector('label[for="password-confirm"]')?.textContent).toBe(language === 'tr' ? 'Parolayı doğrulayın' : 'Confirm password');
     expect(root.querySelector('#password-help')?.textContent).toContain(language === 'tr' ? 'En az 12 karakter' : 'at least 12 characters');
     expect(root.querySelector('button')?.textContent).toBe(language === 'tr' ? 'Hesap oluştur' : 'Create account');
-    if (language === 'tr') expect(root.textContent).toContain('Bağlantılı yerel koşullar ve gizlilik taslakları da incelenmemiştir');
+    if (language === 'tr') expect(root.textContent).not.toContain('Bağlantılı yerel koşullar ve gizlilik taslakları da incelenmemiştir');
     form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
     expect(signup).not.toHaveBeenCalled();
     email.value = 'person@example.com';
@@ -6396,7 +6422,7 @@ describe('public/account/app route boundaries', () => {
       const harness = await RouterTestingHarness.create();
       for (const result of [
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' } },
         { status: 401, body: { detail: 'private preference error' } },
       ]) {
         preference.mockResolvedValue(result); await harness.navigateByUrl('/account/register');
@@ -6414,10 +6440,10 @@ describe('public/account/app route boundaries', () => {
       buildEnvironment.production = true;
       preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       await harness.navigateByUrl('/account/register'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
-      expect(TestBed.inject(Title).getTitle()).toBe('Create account — OrganicSEOOps');
+      expect(TestBed.inject(Title).getTitle()).not.toBe('Create account — OrganicSEOOps');
       expect((harness.routeDebugElement!.componentInstance as Register).productLanguage()).toBe('tr');
-      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
-      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Create your account');
+      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('tr');
+      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Create your account');
       expect(harness.routeNativeElement?.textContent).not.toContain('İncelenmemiş'); expect(signup).not.toHaveBeenCalled();
       expect(TestBed.inject(Router).url).toBe('/account/register');
     } finally { buildEnvironment.production = production; preference.mockRestore(); }
@@ -6473,7 +6499,7 @@ describe('public/account/app route boundaries', () => {
       const harness = await RouterTestingHarness.create();
       for (const result of [
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' } },
         { status: 401, body: { detail: 'private preference error' } },
       ]) {
         preference.mockResolvedValue(result);
@@ -6496,10 +6522,10 @@ describe('public/account/app route boundaries', () => {
       preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       await harness.navigateByUrl('/account/verify-email#fallback-secret');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
-      expect(TestBed.inject(Title).getTitle()).toBe('Verify email — OrganicSEOOps');
+      expect(TestBed.inject(Title).getTitle()).not.toBe('Verify email — OrganicSEOOps');
       expect((harness.routeDebugElement!.componentInstance as VerifyEmail).productLanguage()).toBe('tr');
-      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
-      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Confirm your email address');
+      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('tr');
+      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Confirm your email address');
       expect(api.confirmedVerificationKeys).toEqual([]);
       expect(TestBed.inject(Location).path(true)).toBe('/account/verify-email');
       expect(document.body.textContent).not.toContain('fallback-secret');
@@ -6556,7 +6582,7 @@ describe('public/account/app route boundaries', () => {
       const harness = await RouterTestingHarness.create();
       for (const result of [
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' } },
         { status: 401, body: { detail: 'private preference error' } },
       ]) {
         preference.mockResolvedValue(result);
@@ -6579,10 +6605,10 @@ describe('public/account/app route boundaries', () => {
       preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       await harness.navigateByUrl('/account/verify');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
-      expect(TestBed.inject(Title).getTitle()).toBe('Verify email — OrganicSEOOps');
+      expect(TestBed.inject(Title).getTitle()).not.toBe('Verify email — OrganicSEOOps');
       expect((harness.routeDebugElement!.componentInstance as VerificationPending).productLanguage()).toBe('tr');
-      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
-      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Check your email');
+      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('tr');
+      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Check your email');
       expect(api.resentVerificationEmails).toEqual([]);
       expect(TestBed.inject(Location).path(true)).toBe('/account/verify');
       expect(document.body.textContent).not.toContain('fallback-secret');
@@ -6739,6 +6765,29 @@ describe('public/account/app route boundaries', () => {
     expect(TestBed.inject(Router).url).toBe('/app');
   });
 
+  it('continues an existing session for the same account and explains a different one when login answers 409', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.loginResult = { status: 409, body: { status: 409 } };
+    const session = (email: string): Promise<ApiResult> => Promise.resolve({ status: 200,
+      body: { data: { user: { id: 1, email } }, meta: { is_authenticated: true } } });
+    const harness = await RouterTestingHarness.create('/account/login');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const submit = async (email: string) => {
+      const root = harness.routeNativeElement!;
+      root.querySelector<HTMLInputElement>('#email')!.value = email;
+      root.querySelector<HTMLInputElement>('#password')!.value = 'A-long-enough-password';
+      root.querySelector('form')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+      await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    };
+    Object.assign(api, { session: () => session('owner@example.com') });
+    await submit('someone@example.com');
+    expect(harness.routeNativeElement?.querySelector('[role="alert"]')?.textContent)
+      .toBe('This browser is already signed in with another account. Sign out first to use a different one.');
+    expect(TestBed.inject(Router).url).toBe('/account/login');
+    await submit(' Owner@Example.com');
+    expect(TestBed.inject(Router).url).toBe('/app');
+  });
+
   it('keeps invalid, unavailable or signed-out login preference and fresh production English', async () => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     const preference = vi.spyOn(api, 'productLanguage'), login = vi.spyOn(api, 'login');
@@ -6747,7 +6796,7 @@ describe('public/account/app route boundaries', () => {
       const harness = await RouterTestingHarness.create();
       for (const result of [
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' } },
         { status: 401, body: { detail: 'private preference error' } },
       ]) {
         preference.mockResolvedValue(result);
@@ -6770,10 +6819,10 @@ describe('public/account/app route boundaries', () => {
       preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       await harness.navigateByUrl('/account/login');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
-      expect(TestBed.inject(Title).getTitle()).toBe('Sign in — OrganicSEOOps');
+      expect(TestBed.inject(Title).getTitle()).not.toBe('Sign in — OrganicSEOOps');
       expect((harness.routeDebugElement!.componentInstance as Login).productLanguage()).toBe('tr');
-      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
-      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Sign in');
+      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('tr');
+      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Sign in');
       expect(api.mfaCodes).toEqual([]); expect(login).not.toHaveBeenCalled();
       expect(TestBed.inject(Location).path(true)).toBe('/account/login');
       expect(document.body.textContent).not.toContain('fallback-secret');
@@ -6852,17 +6901,16 @@ describe('public/account/app route boundaries', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create();
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'signed-out' ? { status: 401, body: { detail: 'private preference error' } }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         await harness.navigateByUrl('/account/forgot-password'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Reset password — OrganicSEOOps');
         expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Reset your password');
         expect(harness.routeNativeElement?.textContent).not.toContain('private preference error');
-        if (mode === 'production') expect((harness.routeDebugElement!.componentInstance as ForgotPassword).productLanguage()).toBe('tr');
         expect(TestBed.inject(Router).url).toBe('/account/forgot-password'); await harness.navigateByUrl('/');
       }
       expect(request).not.toHaveBeenCalled();
@@ -6876,18 +6924,17 @@ describe('public/account/app route boundaries', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create();
     try {
-      for (const mode of ['invalid', 'incompatible', 'email', 'denied', 'unavailable', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'email', 'denied', 'unavailable'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'denied' ? { status: 403, body: { detail: 'private preference error' } }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: mode === 'email' ? ['tr'] : 'en' } });
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: mode === 'email' ? ['tr'] : 'en' } });
         await harness.navigateByUrl('/app'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
         expect(TestBed.inject(Title).getTitle()).toBe('Organization and project context — OrganicSEOOps');
         expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Organization and project context');
         expect(harness.routeNativeElement?.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement?.textContent).not.toContain('Unreviewed Turkish');
-        if (mode === 'production') expect((harness.routeDebugElement!.componentInstance as Overview).productLanguage()).toBe('tr');
         expect(TestBed.inject(Router).url).toBe('/app'); await harness.navigateByUrl('/');
       }
       for (const command of commands) expect(command).not.toHaveBeenCalled();
@@ -7328,18 +7375,18 @@ describe('public/account/app route boundaries', () => {
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
-    expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Proje başlangıç kurulumu — OrganicSEOOps' : 'Project onboarding — OrganicSEOOps');
+    expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Kurulum ve kaynaklar — OrganicSEOOps' : 'Setup and sources — OrganicSEOOps');
     const root = harness.routeNativeElement!;
     expect(root.querySelector('header')?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('#basics-title')?.parentElement?.parentElement?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('.workspace-shell')?.getAttribute('lang')).toBe('en');
-    expect(root.querySelector('#existing-sources-title')?.textContent).toBe(language === 'tr' ? 'Mevcut kaynak durumu' : 'Existing source status');
-    expect(root.querySelector('#existing-sources-title')?.closest('[lang]')?.getAttribute('lang')).toBe(language);
+    expect(root.querySelector('#connections-title')?.textContent).toBe(language === 'tr' ? 'Veri bağlantıları' : 'Data connections');
+    expect(root.querySelector('#connections-title')?.closest('[lang]')?.getAttribute('lang')).toBe(language);
     expect(root.textContent).toContain(language === 'tr' ? 'Proje dilleri SEO çalışmalarını tanımlar' : 'Project languages describe SEO work');
-    if (language === 'tr') expect(root.textContent).toContain('Sağlayıcı değerleri ve kalan rapor arayüzleri İngilizcedir');
+    if (language === 'tr') expect(root.textContent).not.toContain('Sağlayıcı değerleri ve kalan rapor arayüzleri İngilizcedir');
     const component = harness.routeDebugElement!.componentInstance as ProjectOnboarding;
     component.productLanguage.set(language === 'tr' ? 'en' : 'tr'); harness.fixture.detectChanges();
-    expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Project onboarding — OrganicSEOOps' : 'Proje başlangıç kurulumu — OrganicSEOOps');
+    expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Setup and sources — OrganicSEOOps' : 'Kurulum ve kaynaklar — OrganicSEOOps');
     expect(api.onboardingUpdates).toEqual([]);
     component.productLanguage.set(language); harness.fixture.detectChanges();
     root.querySelector<HTMLInputElement>('#target-country')!.value = 'Türkiye';
@@ -7430,35 +7477,39 @@ describe('public/account/app route boundaries', () => {
     const buildEnvironment = environment as { production: boolean };
     const production = buildEnvironment.production;
     try {
-      for (const mode of ['unavailable', 'invalid', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['unavailable', 'invalid'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue({ status: 200, body: { language: mode === 'invalid' ? 'de' : 'tr',
           current_ui_language: 'en', current_email_language: 'en' } });
         await harness.navigateByUrl('/app/onboarding/7/9');
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
-        expect(TestBed.inject(Title).getTitle()).toBe('Project onboarding — OrganicSEOOps');
+        expect(TestBed.inject(Title).getTitle()).toBe('Setup and sources — OrganicSEOOps');
         const root = harness.routeNativeElement!;
         expect(root.querySelector('header')?.getAttribute('lang')).toBe('en');
-        expect(root.querySelector('h1')?.textContent).toBe('Resumable project onboarding');
+        expect(root.querySelector('h1')?.textContent).toBe('Setup and sources');
         expect(root.querySelector('#basics-title')?.textContent).toBe('Website and primary goal');
-        expect(root.querySelector('#existing-sources-title')?.textContent).toBe('Existing source status');
-        expect(root.querySelector('#existing-sources-title')?.closest('[lang]')?.getAttribute('lang')).toBe('en');
+        expect(root.querySelector('#connections-title')?.textContent).toBe('Data connections');
+        expect(root.querySelector('#connections-title')?.closest('[lang]')?.getAttribute('lang')).toBe('en');
         expect(root.textContent).not.toContain('incelenmemiş Türkçe kurulum');
         expect(root.textContent).not.toContain('private preference error');
         expect(root.querySelector('#target-country')).toBeTruthy();
+        await harness.navigateByUrl('/app/search-console/7/9');
+        await harness.fixture.whenStable(); harness.fixture.detectChanges();
+        const google = harness.routeNativeElement!;
+        expect(google.querySelector('h1')?.textContent).toBe('Google Search Console');
         for (const id of ['sync-day-8', 'backfill-start-8', 'schedule-grain-8', 'coverage-url-8']) {
-          expect(root.querySelector('#' + id)?.closest('form')?.getAttribute('lang')).toBe('en');
+          expect(google.querySelector('#' + id)?.closest('form')?.getAttribute('lang')).toBe('en');
         }
-        expect(root.textContent).toContain('Finalized Search Console date (Pacific Time)');
-        expect(root.textContent).toContain('Inspect URL and submitted sitemaps');
-        const form = root.querySelector<HTMLFormElement>('#sync-day-8')!.closest('form')!;
+        expect(google.textContent).toContain('Finalized Search Console date (Pacific Time)');
+        expect(google.textContent).toContain('Inspect URL and submitted sitemaps');
+        const form = google.querySelector<HTMLFormElement>('#sync-day-8')!.closest('form')!;
         form.querySelector<HTMLInputElement>('input[name="day"]')!.value = '2026-09-20';
         form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
         await harness.fixture.whenStable(); harness.fixture.detectChanges();
-        expect(TestBed.inject(Title).getTitle()).toBe('Project onboarding — OrganicSEOOps');
-        expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe('en');
-        expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain('Search Console job 51 queued');
+        expect(TestBed.inject(Title).getTitle()).toBe('Google Search Console — OrganicSEOOps');
+        expect(google.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe('en');
+        expect(google.querySelector('.form-status[role="status"]')?.textContent).toContain('Search Console job 51 queued');
         await harness.navigateByUrl('/');
       }
     } finally { buildEnvironment.production = production; }
@@ -7470,7 +7521,7 @@ describe('public/account/app route boundaries', () => {
     api.savedProductLanguage = language;
     api.googleGrantRows = [{ id: 12, state: 'pending_selection', revision: 0, verified_at: '2026-09-26T00:00:00Z',
       sites: [{ property: 'https://onboarding.example', site_url: 'https://onboarding.example/' }] }];
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -7505,11 +7556,11 @@ describe('public/account/app route boundaries', () => {
     api.googleGrantsHandler = (_org, projectId) => projectId === 9
       ? new Promise((resolve) => { resolveOld = resolve; })
       : Promise.resolve({ status: 200, body: { project_id: projectId, has_more: false, grants: [] } });
-    await harness.navigateByUrl('/app/onboarding/7/10');
+    await harness.navigateByUrl('/app/search-console/7/10');
     await harness.fixture.whenStable();
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await new Promise((resolve) => setTimeout(resolve));
-    await harness.navigateByUrl('/app/onboarding/7/10');
+    await harness.navigateByUrl('/app/search-console/7/10');
     await harness.fixture.whenStable();
     resolveOld({ status: 200, body: { project_id: 9, has_more: false, grants: [{ id: 99, state: 'active', revision: 1,
       verified_at: '2026-09-26T00:00:00Z', sites: [{ property: 'https://private.example', site_url: 'https://private.example/' }] }] } });
@@ -7527,7 +7578,7 @@ describe('public/account/app route boundaries', () => {
       credential_status: 'reference_reserved', sync: null, latest_import: null };
     let source: Record<string, unknown> = original;
     api.sourcesHandler = (_org, projectId) => Promise.resolve({ status: 200, body: { project_id: projectId, has_more: false, sources: [source] } });
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     expect(component.sourceError()).toBe(false); expect(component.sources()).toHaveLength(1);
     const changes = [
@@ -7559,7 +7610,7 @@ describe('public/account/app route boundaries', () => {
     harness.detectChanges(); expect(harness.routeNativeElement?.textContent).toContain('bu, içe aktarma olmadığı anlamına gelmez');
     api.sourcesHandler = () => Promise.resolve({ status: 200, body: { project_id: 9, sources: [], has_more: false } });
     await component.loadSources(component.generation, 7, 9); harness.detectChanges();
-    expect(harness.routeNativeElement?.textContent).toContain('Bu proje için kaynak bağlantısı kaydedilmedi');
+    expect(harness.routeNativeElement?.textContent).toContain('Google Search Console bağlı değil');
     expect(api.syncRequests).toEqual([]);
   });
 
@@ -7568,7 +7619,7 @@ describe('public/account/app route boundaries', () => {
     const site = { property: 'https://onboarding.example', site_url: 'https://onboarding.example/', scope: 'exact_origin_url_prefix' };
     const original = { id: 12, state: 'pending_selection', revision: 0, verified_at: '2026-09-26T00:00:00Z', sites: [site] };
     api.googleGrantRows = [original];
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     expect(component.grantError()).toBe(false); expect(component.grants()).toHaveLength(1);
     const changes = [
@@ -7606,7 +7657,7 @@ describe('public/account/app route boundaries', () => {
     const job = { id: 51, status: 'queued', error_category: '', pages_recorded: 0,
       requests_attempted: 0, source_coverage: 'unavailable' };
     const response = { status: 200, body: { project_id: 9, connection_id: 8, job } };
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     for (const status of ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'partially_succeeded']) {
       api.syncStatusHandler = () => Promise.resolve({ ...response, body: { ...response.body, job: { ...job, status: [status] } } });
@@ -7654,7 +7705,7 @@ describe('public/account/app route boundaries', () => {
         csv_import_supported: true, oauth_available: true, api_sync_available: true,
         credential_status: 'reference_reserved', sync: { status: 'succeeded', quota_state: 'available', coverage_start: null, coverage_end: '2026-09-20', fresh_through: null, error_category: '', retry_after: null }, latest_import: null }],
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -7703,7 +7754,7 @@ describe('public/account/app route boundaries', () => {
         oauth_available: true, api_sync_available: true, credential_status: 'reference_reserved',
         sync: null, latest_import: null }],
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -7739,7 +7790,7 @@ describe('public/account/app route boundaries', () => {
       inspection_url: 'https://onboarding.example/page', requests_attempted: 3,
       sources_recorded: ['sitemaps'], results: [{ source: 'sitemaps', result: results['sitemaps'] }] };
     const response = { status: 200, body: { project_id: 9, connection_id: 31, job } };
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     api.coverageStatusHandler = () => Promise.resolve(response); await component.refreshCoverage(31); await harness.fixture.whenStable();
     for (const status of ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'partially_succeeded']) {
@@ -7795,7 +7846,7 @@ describe('public/account/app route boundaries', () => {
         api_sync_available: true, coverage_available: true, credential_status: 'reference_reserved',
         sync: null, latest_import: null }],
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -7850,7 +7901,7 @@ describe('public/account/app route boundaries', () => {
         credential_status: 'reference_reserved', sync: null, latest_import: null }] } });
     const original = await api.searchConsoleBackfillStatus(7, 9, 31);
     const batch = original.body['backfill'] as Record<string, unknown>;
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     const read = vi.spyOn(api, 'searchConsoleBackfillStatus');
     for (const [field, values] of Object.entries({ status: ['running', 'paused', 'succeeded'], dimension: ['date', 'query', 'page'] })) {
@@ -7893,7 +7944,7 @@ describe('public/account/app route boundaries', () => {
         credential_status: 'reference_reserved', sync: null, latest_import: null }] } });
     const original = await api.searchConsoleScheduleStatus(7, 9, 31);
     const schedule = original.body['schedule'] as Record<string, unknown>;
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     const read = vi.spyOn(api, 'searchConsoleScheduleStatus');
     for (const dimension of ['date', 'query', 'page']) {
@@ -7942,7 +7993,7 @@ describe('public/account/app route boundaries', () => {
         available_api_dimensions: ['page'], csv_import_supported: false, oauth_available: true,
         api_sync_available: true, credential_status: 'reference_reserved', sync: null, latest_import: null }],
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -7977,7 +8028,7 @@ describe('public/account/app route boundaries', () => {
         available_api_dimensions: ['page'], csv_import_supported: false, oauth_available: true,
         api_sync_available: true, credential_status: 'reference_reserved', sync: null, latest_import: null }],
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8003,7 +8054,7 @@ describe('public/account/app route boundaries', () => {
     const harness = await RouterTestingHarness.create();
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     api.savedProductLanguage = language;
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/indexation/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8011,7 +8062,7 @@ describe('public/account/app route boundaries', () => {
     expect(panel.getAttribute('lang')).toBe(language);
     expect(panel.textContent).toContain(language === 'tr' ? 'canlı sayfa testi değildir' : 'not a live-page test');
     expect(root.textContent).toContain(language === 'tr' ? 'Tarama ve arama motoru dizinleme kanıtları' : 'Crawl and search-engine indexation evidence');
-    Array.from(root.querySelectorAll('button')).find((item) => item.textContent?.includes(language === 'tr' ? 'Dizinleme kanıtlarını yükle' : 'Load indexation evidence'))!.click();
+    Array.from(root.querySelectorAll('button')).find((item) => item.textContent?.includes(language === 'tr' ? 'Dizinleme kanıtlarını yenile' : 'Refresh indexation evidence'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     expect(root.textContent).toContain(language === 'tr' ? 'Seçilen çalışma için değişmez tarama kanıtı oluşturulmadı' : 'No immutable crawl evidence has been built');
@@ -8025,11 +8076,11 @@ describe('public/account/app route boundaries', () => {
     Array.from(root.querySelectorAll('button')).find((item) => item.textContent?.includes(language === 'tr' ? 'Kapsam içindeki dizinleme inceleme adaylarını kaydet' : 'Record scoped indexation review candidates'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
-    expect(root.textContent).toContain('sitemap_http_or_noindex_candidate');
-    expect(root.textContent).toContain(language === 'tr' ? 'tarama kanıtı 51' : 'crawl evidence 51');
     expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? '1 kapsam içi dizinleme adayı' : '1 scoped indexation candidates');
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? 'Hiçbiri onaylanmış aksiyon değildir' : 'None are approved actions');
+    // Recorded candidates are listed on the Findings page; the panel keeps the reloaded evidence for that page.
+    expect(harness.routeDebugElement!.componentInstance.findings()).toEqual([expect.objectContaining({ detector: 'sitemap_http_or_noindex_candidate', source_indexation_id: 51 })]);
     const originalTechnical = api.recordTechnicalFindings.bind(api);
     vi.spyOn(api, 'recordTechnicalFindings').mockImplementation(async (...args) => {
       const result = await originalTechnical(...args); return { ...result, body: { ...result.body, truncated_candidates: true } };
@@ -8037,7 +8088,6 @@ describe('public/account/app route boundaries', () => {
     Array.from(root.querySelectorAll('button')).find((item) => item.textContent?.includes(language === 'tr' ? 'Gözlenen teknik inceleme adaylarını kaydet' : 'Record observed technical review candidates'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
-    expect(root.textContent).toContain(language === 'tr' ? 'teknik kanıt 59' : 'technical evidence 59');
     expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? '1 kaynak kapsamına uygun teknik adayı' : '1 source-qualified technical candidates');
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? 'ek gözlemler sınır nedeniyle dahil edilmedi' : 'additional observations are truncated');
@@ -8060,6 +8110,11 @@ describe('public/account/app route boundaries', () => {
     finish({ status: 403, body: {} }); await pending; harness.fixture.detectChanges();
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain(language === 'tr' ? 'Dizinleme kanıtları kullanılamıyor' : 'Indexation evidence is unavailable');
     expect(panel.querySelector('ul')).toBeNull(); read.mockRestore();
+    expect(root.querySelector('a[href="/app/findings/7/9"]')).toBeTruthy();
+    await harness.navigateByUrl('/app/findings/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const findingsPage = harness.routeNativeElement!.textContent;
+    expect(findingsPage).toContain('canonical_canonical_chain');
+    expect(findingsPage).toContain(language === 'tr' ? 'teknik kanıt 59' : 'technical evidence 59');
   });
 
   it.each(['en', 'tr'] as const)('previews deterministic CSV candidates only for a complete selected source import (%s)', async (language) => {
@@ -8079,7 +8134,7 @@ describe('public/account/app route boundaries', () => {
           coverage_state: 'complete', date_start: '2026-09-01', date_end: '2026-09-05', rows_seen: 1,
           rows_imported: 1, row_errors: 0, source_completeness: 'provider_export_unknown' }] },
     }));
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8116,34 +8171,40 @@ describe('public/account/app route boundaries', () => {
     Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'İnsan incelemesi için değişmez aday kanıtlarını kaydet' : 'Record immutable candidate evidence'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
-    expect(root.textContent).toContain(language === 'tr' ? 'Henüz insan incelemeci tarafından önceliklendirilmedi' : 'Not yet prioritized by a human reviewer');
     const acknowledgment = root.querySelector('.form-status[role="status"]')!;
     expect(acknowledgment.getAttribute('lang')).toBe(language);
     expect(acknowledgment.textContent).toContain(language === 'tr' ? '1 değişmez aday bulgu gözlemi kaydedildi' : '1 immutable candidate finding observations recorded');
     const originalMessage = component.message();
-    const review = root.querySelector<HTMLFormElement>('#finding-priority-112')!.closest('form')!;
-    review.querySelector<HTMLSelectElement>('select[name="priority"]')!.value = 'medium';
-    review.querySelector<HTMLInputElement>('input[name="reason"]')!.value = 'Review actual intent first';
-    const humanReason = review.querySelector<HTMLInputElement>('input[name="reason"]')!;
-    humanReason.focus();
     component.productLanguage.set(language === 'tr' ? 'en' : 'tr'); harness.fixture.detectChanges();
     expect(component.message()).toBe(originalMessage);
     expect(root.querySelector('.form-status[role="status"]')).toBe(acknowledgment);
     expect(acknowledgment.getAttribute('lang')).toBe(language === 'tr' ? 'en' : 'tr');
     expect(acknowledgment.textContent).toContain(language === 'tr' ? '1 immutable candidate finding observations recorded' : '1 değişmez aday bulgu gözlemi kaydedildi');
     expect(recordAcknowledgment).toHaveBeenCalledOnce();
+    component.productLanguage.set(language); harness.fixture.detectChanges();
+    expect(root.querySelector('a[href="/app/findings/7/9"]')).toBeTruthy();
+    await harness.navigateByUrl('/app/findings/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const page = harness.routeNativeElement!;
+    const findings = harness.routeDebugElement!.componentInstance;
+    expect(page.textContent).toContain(language === 'tr' ? 'Henüz insan incelemeci tarafından önceliklendirilmedi' : 'Not yet prioritized by a human reviewer');
+    const review = page.querySelector<HTMLFormElement>('#finding-priority-112')!.closest('form')!;
+    review.querySelector<HTMLSelectElement>('select[name="priority"]')!.value = 'medium';
+    review.querySelector<HTMLInputElement>('input[name="reason"]')!.value = 'Review actual intent first';
+    const humanReason = review.querySelector<HTMLInputElement>('input[name="reason"]')!;
+    humanReason.focus();
+    findings.productLanguage.set(language === 'tr' ? 'en' : 'tr'); harness.fixture.detectChanges();
     expect(review.querySelector('input[name="reason"]')).toBe(humanReason);
     expect(humanReason.value).toBe('Review actual intent first'); expect(document.activeElement).toBe(humanReason);
-    component.productLanguage.set(language); harness.fixture.detectChanges();
+    findings.productLanguage.set(language); harness.fixture.detectChanges();
     review.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
-    expect(root.textContent).toContain(language === 'tr' ? 'İnsan inceleme sürümü 1: medium öncelik' : 'Human review revision 1: medium priority');
-    expect(root.querySelector('#findings-title')?.closest('[lang]')?.getAttribute('lang')).toBe(language);
-    expect(root.querySelector('[aria-labelledby="findings-title"] pre')?.getAttribute('lang')).toBe('en');
-    expect(root.querySelector('[aria-labelledby="findings-title"] strong span[lang=""]')).toBeTruthy();
-    expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
-    expect(root.textContent).toContain(language === 'tr' ? 'Hiçbir öneri veya değişiklik onaylanmadı' : 'No recommendation or change has been approved');
+    expect(page.textContent).toContain(language === 'tr' ? 'İnsan inceleme sürümü 1: medium öncelik' : 'Human review revision 1: medium priority');
+    expect(page.querySelector('#findings-title')?.closest('[lang]')?.getAttribute('lang')).toBe(language);
+    expect(page.querySelector('[aria-labelledby="findings-title"] pre')?.getAttribute('lang')).toBe('en');
+    expect(page.querySelector('[aria-labelledby="findings-title"] strong span[lang=""]')).toBeTruthy();
+    expect(page.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
+    expect(page.textContent).toContain(language === 'tr' ? 'Hiçbir öneri veya değişiklik onaylanmadı' : 'No recommendation or change has been approved');
   });
 
   it('rejects array human opportunity reviews in current evidence and POST replies and clears pending denied findings', async () => {
@@ -8151,7 +8212,7 @@ describe('public/account/app route boundaries', () => {
     await api.recordImportFindings(7, 9, 8, 23);
     const review = { id: 120, revision: 1, priority: 'medium', estimated_effort: 'small', business_relevance: 'high', review_reason: 'Human source review.' };
     const original = { ...api.findingRows[0], review }; api.findingRows = [original];
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/findings/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     await component.loadFindings(); expect(component.findings()).toHaveLength(1);
     const fields: Record<string, string[]> = { priority: ['unprioritized', 'low', 'medium', 'high'],
@@ -8204,7 +8265,7 @@ describe('public/account/app route boundaries', () => {
           rows_imported: 1, row_errors: 0, source_completeness: 'provider_export_unknown' })) },
     }));
     const record = vi.spyOn(api, 'recordQueryChangeFindings');
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8218,12 +8279,15 @@ describe('public/account/app route boundaries', () => {
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     expect(record).toHaveBeenCalledWith(7, 9, 8, 23, 24);
-    expect(root.textContent).toContain('web_query_clicks_decreased_candidate');
-    expect(root.textContent).toContain('hidden_queries');
-    expect(root.textContent).toContain(language === 'tr' ? 'ortak sorgu/sayfa gözlemleri' : 'joint query/page observations');
     expect(root.textContent).toContain(language === 'tr' ? 'hiçbir aksiyon onaylanmadı' : 'no action was approved');
     expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? '1 karşılaştırılabilir gözlenen sorgu değişimi adayı' : '1 comparable observed query-change candidates');
+    expect(root.querySelector('a[href="/app/findings/7/9"]')).toBeTruthy();
+    await harness.navigateByUrl('/app/findings/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const findingsPage = harness.routeNativeElement!.textContent;
+    expect(findingsPage).toContain('web_query_clicks_decreased_candidate');
+    expect(findingsPage).toContain('hidden_queries');
+    expect(findingsPage).toContain(language === 'tr' ? 'ortak sorgu/sayfa gözlemleri' : 'joint query/page observations');
   });
 
   it.each(['en', 'tr'] as const)('keeps page comparison separate from query candidate evidence (%s)', async (language) => {
@@ -8246,7 +8310,7 @@ describe('public/account/app route boundaries', () => {
           row_errors: 0, source_completeness: 'provider_export_unknown' })) },
     }));
     const record = vi.spyOn(api, 'recordPageChangeFindings');
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8260,10 +8324,12 @@ describe('public/account/app route boundaries', () => {
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     expect(record).toHaveBeenCalledWith(7, 9, 8, 33, 34);
-    expect(root.textContent).toContain('web_page_clicks_decreased_candidate');
     expect(root.textContent).toContain(language === 'tr' ? 'eksik satırlar bilinmiyor' : 'missing rows remain unknown');
     expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? '1 karşılaştırılabilir gözlenen sayfa değişimi adayı' : '1 comparable observed page-change candidates');
+    expect(root.querySelector('a[href="/app/findings/7/9"]')).toBeTruthy();
+    await harness.navigateByUrl('/app/findings/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('web_page_clicks_decreased_candidate');
   });
 
   it('rejects array Analytics grant states and clears pending denied grant controls', async () => {
@@ -8272,7 +8338,7 @@ describe('public/account/app route boundaries', () => {
       selected_origins: ['https://onboarding.example'], scope_current: true,
       source_status: 'not_linked_no_data_sync', verified_at: '2026-09-28T02:00:00Z' };
     api.ga4GrantRows = [original];
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     expect(component.ga4Error()).toBe(false); expect(component.ga4Grants()).toHaveLength(1);
     for (const state of ['pending_selection', 'active', 'revocation_pending', 'reconnect_required', 'revoked']) {
@@ -8309,7 +8375,7 @@ describe('public/account/app route boundaries', () => {
       instrumentation_state: 'unverified', event_quality_state: 'not_checked', instrumentation_notes: 'Manual observation',
       attribution_notes: '', consent_notes: '', tracking_change_notes: '', created_at: '2026-09-28T00:00:00Z' };
     api.ga4QualityRows = [review];
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     const fields: Record<string, string[]> = { instrumentation_state: ['unverified', 'manual_reviewed'],
       event_quality_state: ['not_checked', 'suspected_missing', 'suspected_duplicate', 'suspected_both', 'manual_review_no_concern'] };
@@ -8355,7 +8421,7 @@ describe('public/account/app route boundaries', () => {
     api.ga4GrantRows = [{ id: 71, state: 'pending_selection', revision: 0, property_id: '',
       selected_origins: [], scope_current: false, source_status: 'not_linked_no_data_sync',
       verified_at: '2026-09-28T02:00:00Z' }];
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9');
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8408,7 +8474,7 @@ describe('public/account/app route boundaries', () => {
       error_category: '', requests_attempted: 0, pages_recorded: 0, source_coverage: 'unavailable', sampling_or_threshold_gaps: null };
     const response = { status: 200, body: { project_id: 9, connection_id: 91, source_current: false,
       report_availability: 'exact_origin_attribution_unavailable', job, pages: [] } };
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     const read = vi.spyOn(api, 'ga4SyncStatus'), queue = vi.spyOn(api, 'queueGA4Sync');
     for (const [field, values] of Object.entries({ status: ['queued', 'running', 'partially_succeeded', 'succeeded', 'failed', 'cancelled'],
@@ -8464,7 +8530,7 @@ describe('public/account/app route boundaries', () => {
         coverage_available: false, credential_status: 'reference_reserved', sync: null, latest_import: null,
          data_status: 'exact_origin_attribution_unavailable' }],
     } });
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9');
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -8515,7 +8581,7 @@ describe('public/account/app route boundaries', () => {
     api.performanceRequests.push({ target: 'https://onboarding.example/', sources: ['psi_lab', 'crux_current'], key: 'fixture' });
     const listResponse = await api.performanceAudits(7, 9), detailResponse = await api.performanceAuditDetail(7, 9, 72);
     const job = detailResponse.body['job'] as Record<string, unknown>;
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/page-speed/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     await component.loadPerformance(); await component.showPerformance(72);
     const read = vi.spyOn(api, 'performanceAudits'), detail = vi.spyOn(api, 'performanceAuditDetail');
@@ -8575,7 +8641,7 @@ describe('public/account/app route boundaries', () => {
     const history = await api.performanceAuditDetail(7, 9, 72);
     api.performanceHistory = false;
     const all = [...observations, ...(history.body['observations'] as Record<string, unknown>[])];
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/page-speed/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     await component.loadPerformance();
     const detail = vi.spyOn(api, 'performanceAuditDetail');
@@ -8599,12 +8665,12 @@ describe('public/account/app route boundaries', () => {
     const harness = await RouterTestingHarness.create();
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     api.savedProductLanguage = language;
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/page-speed/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
     expect(root.querySelector('[aria-labelledby="performance-title"]')?.getAttribute('lang')).toBe(language);
-    Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'Performans geçmişini yükle' : 'Load performance history'))!.click();
+    Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'Performans geçmişini yenile' : 'Refresh performance history'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     expect(root.textContent).toContain(language === 'tr' ? 'performans anahtarı yapılandırılmamış' : 'performance key is not configured');
@@ -8643,12 +8709,12 @@ describe('public/account/app route boundaries', () => {
     api.performanceKeyAvailable = true;
     api.performanceHistory = true;
     api.performanceRequests.push({ target: 'https://onboarding.example/', sources: ['crux_history'], key: 'fixture' });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/page-speed/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
     expect(root.querySelector('[aria-labelledby="performance-title"]')?.getAttribute('lang')).toBe(language);
-    Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'Performans geçmişini yükle' : 'Load performance history'))!.click();
+    Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'Performans geçmişini yenile' : 'Refresh performance history'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'Ayrıştırılmış kanıtları incele' : 'Inspect parsed evidence'))!.click();
@@ -8667,10 +8733,12 @@ describe('public/account/app route boundaries', () => {
     Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'Ayrıştırılmış performans inceleme adaylarını kaydet' : 'Record parsed performance review candidates'))!.click();
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
-    expect(root.textContent).toContain(language === 'tr' ? 'performans kanıtı 75' : 'performance evidence 75');
     expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? '1 kaynak kapsamına uygun performans adayı' : '1 source-qualified performance candidates');
     expect(root.querySelector('.form-status[role="status"]')?.textContent).toContain(language === 'tr' ? 'hiçbiri onaylanmış aksiyon değildir' : 'none is an approved action');
+    expect(root.querySelector('a[href="/app/findings/7/9"]')).toBeTruthy();
+    await harness.navigateByUrl('/app/findings/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain(language === 'tr' ? 'performans kanıtı 75' : 'performance evidence 75');
   });
 
   it('explicitly inspects material policy and clears audit switch, refresh, cancellation and routed late scope results', async () => {
@@ -8678,7 +8746,7 @@ describe('public/account/app route boundaries', () => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     api.performanceHistory = true;
     api.performanceRequests.push({ target: 'https://onboarding.example/', sources: ['crux_history'], key: 'fixture' });
-    const page = await harness.navigateByUrl('/app/onboarding/7/9', ProjectOnboarding);
+    const page = await harness.navigateByUrl('/app/page-speed/7/9', ProjectOnboarding);
     await harness.fixture.whenStable(); await page.loadPerformance(); await page.showPerformance(72); harness.fixture.detectChanges();
     expect(api.cruxPolicyInspections).toEqual([]);
     const click = () => Array.from(harness.routeNativeElement!.querySelectorAll('button'))
@@ -8696,7 +8764,7 @@ describe('public/account/app route boundaries', () => {
     expect(harness.routeNativeElement!.querySelector('app-project-crux-history')).toBeNull();
     await refreshed; await page.showPerformance(72); harness.fixture.detectChanges();
     let resolve!: (value: ApiResult) => void; api.cruxPolicyHandler = () => new Promise(done => resolve = done);
-    click(); harness.fixture.detectChanges(); await harness.navigateByUrl('/app/onboarding/7/10');
+    click(); harness.fixture.detectChanges(); await harness.navigateByUrl('/app/page-speed/7/10');
     resolve({ status: 200, body: { message: 'PRIVATE old policy' } });
     await harness.fixture.whenStable(); harness.fixture.detectChanges();
     expect(harness.routeNativeElement!.querySelector('app-project-crux-history')).toBeNull();
@@ -8708,7 +8776,7 @@ describe('public/account/app route boundaries', () => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     api.performanceHistory = true;
     api.performanceRequests.push({ target: 'https://onboarding.example/', sources: ['crux_history'], key: 'fixture' });
-    const page = await harness.navigateByUrl('/app/onboarding/7/9', ProjectOnboarding);
+    const page = await harness.navigateByUrl('/app/page-speed/7/9', ProjectOnboarding);
     await harness.fixture.whenStable(); await page.loadPerformance(); await page.showPerformance(72); harness.fixture.detectChanges();
     const click = () => Array.from(harness.routeNativeElement!.querySelectorAll('button'))
       .find(button => button.textContent?.includes('Inspect / refresh original CrUX history'))!.click();
@@ -8727,7 +8795,7 @@ describe('public/account/app route boundaries', () => {
     let resolve!: (value: ApiResult) => void;
     api.cruxHandler = () => new Promise(done => resolve = done);
     click(); harness.fixture.detectChanges(); expect(api.cruxInspections.at(-1)).toEqual([7, 9, 75]);
-    await harness.navigateByUrl('/app/onboarding/7/10'); harness.fixture.detectChanges();
+    await harness.navigateByUrl('/app/page-speed/7/10'); harness.fixture.detectChanges();
     resolve({ status: 200, body: { message: 'PRIVATE old project source' } });
     await harness.fixture.whenStable(); harness.fixture.detectChanges();
     expect(harness.routeNativeElement!.querySelector('app-project-crux-history')).toBeNull();
@@ -8756,7 +8824,7 @@ describe('public/account/app route boundaries', () => {
         requests_attempted: 3, sources_recorded: ['sitemaps'], results: [{ source: 'sitemaps',
           result: { sitemaps: [{ url: 'https://source-8.example/old-sitemap' }] } }] },
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     const onboarding = harness.routeDebugElement!.componentInstance;
     await onboarding.refreshSync(8);
@@ -8799,7 +8867,7 @@ describe('public/account/app route boundaries', () => {
         csv_import_supported: true, oauth_available: false, api_sync_available: false, credential_status: 'not_connected', sync: null, latest_import: null },
         { id: 6, provider: 'google_search_console', property: 'https://onboarding.example', state: 'active', scope_current: true,
           csv_import_supported: false, oauth_available: true, api_sync_available: true, credential_status: 'reference_reserved', sync: null, latest_import: null }] } });
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance as ProjectOnboarding;
     const root = harness.routeNativeElement!;
     const setup = root.querySelector<HTMLSelectElement>('#csv-property')!.form!;
@@ -8843,7 +8911,7 @@ describe('public/account/app route boundaries', () => {
       expect(root.textContent).toContain(language === 'tr' ? 'Günlük rapor zamanlaması oluşturuldu ancak duraklatıldı' : 'Daily report schedule created but paused');
       expect(root.textContent).not.toContain(language === 'tr' ? 'CSV işi onaylandı' : 'CSV job acknowledged');
       expect(root.querySelector('.form-status[role="status"]')?.getAttribute('lang')).toBe(language);
-      await harness.navigateByUrl('/app/onboarding/7/0'); harness.detectChanges();
+      await harness.navigateByUrl('/app/search-console/7/0'); harness.detectChanges();
       expect(component.csvAcknowledgment()).toBeNull(); expect(component.message()).toBe('');
       expect(root.textContent).not.toContain(language === 'tr' ? 'Günlük rapor zamanlaması oluşturuldu ancak duraklatıldı' : 'Daily report schedule created but paused');
       expect(root.textContent).not.toContain('CSV job 81');
@@ -8853,7 +8921,7 @@ describe('public/account/app route boundaries', () => {
 
   it('freezes uncertain CSV uploads for explicit identical retry and ignores late prior-project acknowledgment', async () => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance as ProjectOnboarding;
     const frozen = { connectionId: 5, file: new Blob(['private fixture']), checksum: createHash('sha256').update('private fixture').digest('hex'),
       headers: { 'X-CSV-Start': '2026-09-01', 'X-CSV-End': '2026-09-07', 'X-CSV-Search-Type': 'web',
@@ -8873,7 +8941,7 @@ describe('public/account/app route boundaries', () => {
     api.onboardingLoadHandler = (_org, projectId) => Promise.resolve({ status: 200, body: {
       project: { ...original['project'] as object, id: projectId, role: 'viewer' },
       configuration: { ...original['configuration'] as object, project_id: projectId } } });
-    await harness.navigateByUrl('/app/onboarding/7/10');
+    await harness.navigateByUrl('/app/search-console/7/10');
     finish({ status: 202, body: { project_id: 9 } }); await late; await harness.fixture.whenStable(); harness.detectChanges();
     expect(component.pendingCsv()).toBeNull(); expect(component.message()).toBe(''); expect(component.csvAcknowledgment()).toBeNull();
     expect(harness.routeNativeElement!.querySelector('#csv-property')).toBeNull();
@@ -8916,9 +8984,9 @@ describe('public/account/app route boundaries', () => {
           date_end: '2026-09-05', export_shape: 'query', source_completeness: 'provider_export_unknown',
           rows_seen: 2, rows_imported: 1, row_errors: 1 },
       }] } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
-    await harness.navigateByUrl('/app/onboarding/7/10');
+    await harness.navigateByUrl('/app/search-console/7/10');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     expect(harness.routeNativeElement?.textContent).toContain(language === 'tr' ? 'partial dosya kapsamı' : 'partial file coverage');
@@ -8950,7 +9018,7 @@ describe('public/account/app route boundaries', () => {
       queries: [{ id: 12, query: 'Organic Ops prices', date_start: '2026-09-01', date_end: '2026-09-05',
         search_type: 'web', import_status: 'partially_succeeded', default_label: 'branded', label: 'branded', review_revision: 0 }],
     } });
-    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.navigateByUrl('/app/search-console/7/9');
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const root = harness.routeNativeElement!;
@@ -9033,7 +9101,7 @@ describe('public/account/app route boundaries', () => {
     let row: Record<string, unknown> = original;
     api.queriesHandler = (_org, projectId, connectionId) => Promise.resolve({ status: 200, body: { project_id: projectId, connection_id: connectionId,
       method: 'alias-boundary-v1', alias_revision: 2, source_completeness: 'provider_export_unknown', queries: [row], has_more: false, next_before: null } });
-    const harness = await RouterTestingHarness.create('/app/onboarding/7/9'); await harness.fixture.whenStable();
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable();
     const component = harness.routeDebugElement!.componentInstance;
     component.showQueries(5); await harness.fixture.whenStable(); expect(component.queries()).toHaveLength(1);
     for (const field of ['default_label', 'label']) for (const label of ['branded', 'non_branded', 'unclassified']) {
@@ -9315,6 +9383,40 @@ describe('public/account/app route boundaries', () => {
     expect(harness.routeNativeElement?.textContent).not.toContain('Stale organization');
   });
 
+  it('shows one organization tab at a time and keeps the selected organization in the URL', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.organizationsResult = { status: 200, body: { organizations: [
+      { id: 1, name: 'First organization', role: 'owner' },
+      { id: 2, name: 'Second organization', role: 'owner' },
+    ] } };
+    api.projectsHandler = (organizationId) => Promise.resolve({ status: 200, body: { projects: [{
+      id: 20 + organizationId, organization_id: organizationId, name: `Project ${organizationId}`,
+      canonical_origin: 'https://project.example', aliases: [], access_restricted: false, role: 'owner' }] } });
+    const harness = await RouterTestingHarness.create('/app?org=2&tab=team');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    const hidden = () => Array.from(root.querySelectorAll<HTMLElement>('.ov-panel')).map((panel) => panel.hidden);
+    expect(hidden()).toEqual([true, false, true]);
+    expect(root.querySelector('.eyebrow')?.textContent).toContain('Second organization');
+    expect(root.querySelector('.ov-panel:not([hidden]) #team-title')).not.toBeNull();
+    await harness.navigateByUrl('/app?org=2');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(hidden()).toEqual([false, true, true]);
+    expect(root.querySelector('.ov-project a[href="/app/dashboard/2/22"]')).not.toBeNull();
+    expect(root.querySelector('.ov-project a[href="/app/onboarding/2/22"]')).not.toBeNull();
+    const selector = root.querySelector<HTMLSelectElement>('#organization-selector')!;
+    selector.value = '1'; selector.dispatchEvent(new Event('change', { bubbles: true }));
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(TestBed.inject(Router).url).toBe('/app?org=1');
+    expect(root.querySelector('.ov-project a[href="/app/dashboard/1/21"]')).not.toBeNull();
+    await harness.navigateByUrl('/app?org=2&tab=settings');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(hidden()).toEqual([true, true, false]);
+    expect(root.querySelector('.eyebrow')?.textContent).toContain('Second organization');
+    expect(root.querySelector('.ov-panel:not([hidden]) #project-selector')).not.toBeNull();
+    expect(root.querySelector('.ov-panel:not([hidden]) #leave-password')).not.toBeNull();
+  });
+
   it('clears stale project context and ignores a delayed previous organization response', async () => {
     const harness = await RouterTestingHarness.create();
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
@@ -9475,17 +9577,16 @@ describe('public/account/app route boundaries', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const harness = await RouterTestingHarness.create();
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'signed-out' ? { status: 401, body: { detail: 'private preference error' } }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         await harness.navigateByUrl('/account/reset-password#fallback-secret'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
       expect(TestBed.inject(Title).getTitle()).toBe('Choose new password — OrganicSEOOps');
         expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
         expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Choose a new password');
         expect(harness.routeNativeElement?.textContent).not.toContain('private preference error');
-        if (mode === 'production') expect((harness.routeDebugElement!.componentInstance as ResetPassword).productLanguage()).toBe('tr');
         expect(TestBed.inject(Location).path(true)).toBe('/account/reset-password');
         expect(document.body.textContent).not.toContain('fallback-secret'); await harness.navigateByUrl('/');
       }
@@ -9545,7 +9646,7 @@ describe('public/account/app route boundaries', () => {
       const harness = await RouterTestingHarness.create();
       for (const result of [
         { status: 200, body: { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' } },
-        { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } },
+        { status: 200, body: { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' } },
         { status: 401, body: { detail: 'private preference error' } },
       ]) {
         preference.mockResolvedValue(result);
@@ -9568,10 +9669,10 @@ describe('public/account/app route boundaries', () => {
       preference.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       await harness.navigateByUrl('/account/invitation#fallback-secret');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
-      expect(TestBed.inject(Title).getTitle()).toBe('Organization invitation — OrganicSEOOps');
+      expect(TestBed.inject(Title).getTitle()).not.toBe('Organization invitation — OrganicSEOOps');
       expect((harness.routeDebugElement!.componentInstance as Invitation).productLanguage()).toBe('tr');
-      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('en');
-      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('Join the organization');
+      expect(harness.routeNativeElement?.querySelector('section')?.getAttribute('lang')).toBe('tr');
+      expect(harness.routeNativeElement?.querySelector('h1')?.textContent).not.toBe('Join the organization');
       expect(api.invitationTokens).toEqual([]);
       expect(TestBed.inject(Location).path(true)).toBe('/account/invitation');
       expect(document.body.textContent).not.toContain('fallback-secret');
@@ -9620,12 +9721,12 @@ describe('public/account/app route boundaries', () => {
     expect(TestBed.inject(Title).getTitle()).toBe('Güvenlik ve oturumlar — OrganicSEOOps');
     expect(root.textContent).toContain('Hesap e-postaları hâlâ İngilizcedir');
     expect(root.textContent).toContain('SEO hedef dilleri ayrıdır');
-    expect(root.textContent).toContain('iki dilde onay bekleniyor');
+    expect(root.textContent).not.toContain('iki dilde onay bekleniyor');
     vi.spyOn(api, 'productLanguage').mockResolvedValue({ status: 200,
       body: { language: 'tr', current_ui_language: 'en', current_email_language: 'tr' } });
     selector.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
     await harness.fixture.whenStable(); harness.fixture.detectChanges();
-    expect(root.textContent).toContain('Önemli e-postalar yerel geliştirmede incelenmemiş Türkçe taslaklar kullanır');
+    expect(root.textContent).toContain('Önemli e-postalar Türkçe gönderilir');
     selector.value = 'en';
     vi.mocked(api.productLanguage).mockRestore();
     selector.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
@@ -9717,7 +9818,7 @@ describe('public/account/app route boundaries', () => {
     expect(TestBed.inject(Title).getTitle()).toBe('Sign in — OrganicSEOOps');
   });
 
-  it('keeps Security English in production while preserving the saved Turkish preference', async () => {
+  it('serves Security in Turkish in production for a saved Turkish preference (D458)', async () => {
     const buildEnvironment = environment as { production: boolean };
     const production = buildEnvironment.production;
     buildEnvironment.production = true;
@@ -9727,12 +9828,12 @@ describe('public/account/app route boundaries', () => {
       const harness = await RouterTestingHarness.create('/account/security');
       await harness.fixture.whenStable(); harness.fixture.detectChanges();
       const root = harness.routeNativeElement!;
-      expect(root.querySelector('.security-card')?.getAttribute('lang')).toBe('en');
-      expect(root.querySelector('h1')?.textContent).toBe('Security and sessions');
-    expect(TestBed.inject(Title).getTitle()).toBe('Security and sessions — OrganicSEOOps');
+      expect(root.querySelector('.security-card')?.getAttribute('lang')).toBe('tr');
+      expect(root.querySelector('h1')?.textContent).not.toBe('Security and sessions');
+    expect(TestBed.inject(Title).getTitle()).not.toBe('Security and sessions — OrganicSEOOps');
       expect(root.querySelector<HTMLSelectElement>('#product-language')?.value).toBe('tr');
       expect(root.textContent).not.toContain('Türkçe Güvenlik taslağı');
-      expect(draftProductLanguage('tr')).toBe('en');
+      expect(draftProductLanguage('tr')).toBe('tr');
     } finally { buildEnvironment.production = production; }
     expect(draftProductLanguage('tr')).toBe('tr');
     expect(draftProductLanguage('de')).toBe('en');

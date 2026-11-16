@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, DestroyRef, effect, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -82,7 +83,6 @@ const acquisitionTurkish: Record<string, string> = {
   "Excluded — full follow-up has not elapsed": "Dışlandı — tam takip süresi geçmedi",
   "Excluded — unknown paid tracking coverage": "Dışlandı — ücretli erişim takip kapsamı bilinmiyor",
   "Globally unassigned — no provable original trial start": "Küresel olarak atanmamış — kanıtlanabilir özgün deneme başlangıcı yok",
-  "Unreviewed Turkish acquisition-inspection interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.": "Yerel geliştirmede incelenmemiş Türkçe edinim inceleme arayüzü taslağı. İki dilli onay bekleniyor; tercih okunamıyorsa İngilizceye dönülür.",
   "Unavailable — no accepted source or consent contract": "Kullanılamıyor — kabul edilmiş kaynak veya rıza sözleşmesi yok",
   "Unavailable — publication policy is off": "Kullanılamıyor — yayın politikası kapalı",
   "Cleanup:": "Temizleme:",
@@ -104,14 +104,13 @@ const acquisitionTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="acquisition-title">
       <h1 id="acquisition-title">{{ t("Operational acquisition milestones") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish acquisition-inspection interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.") }}</p> }
-      <p><a routerLink="/account/security">{{ t("Return to security settings") }}</a></p>
+      <p class="back-link"><a routerLink="/account/security">{{ t("Return to security settings") }}</a></p>
       <p>{{ t("Platform-superadmin view only. Counts come from") }} <strong>{{ t("currently retained records") }}</strong>{{ t(", not a lifetime funnel or anonymous visitor tracking. Invited users are not self-service registrations. No conversion rates, attribution, customer identifiers or independently verified business-outcome claim is available.") }}</p>
       <p>{{ t("Human-action acceptance counts each organization once from retained approval history, even after progress, correction or dismissal. Multiple projects or reacceptance do not add another organization. Customer-history deletion can reduce counts. Acceptance is not site implementation or SEO improvement.") }}</p>
       <p>{{ t("Checkout receipt counts each prospectively acknowledged attempt once, including a later recheckout in the same organization. Ready transactions, inspection and old attempts are not receipts. Restricted billing receipts survive customer-content erasure. Browser acknowledgment does not prove provider-page loading, payment, paid access or first-ever conversion.") }}</p>
       <p>{{ t("Paid observations count each prospectively tracked organization once from immutable signed/reconciled history. The occurrence is the first committed active server observation, not provider activation time or current access. Renewal, recovery and recheckout do not add another organization; old or incomplete tracking remains unknown. Restricted billing history survives customer-content erasure. This is not a lifetime conversion rate.") }}</p>
       <p>{{ t("Useful bounded-audit declarations count each prospectively tracked organization once from an explicit customer acknowledgment over the exact supported audit and human-accepted next action. First server acknowledgment time is separate from original audit and action dates. Approval, operational completion and inspection alone are not usefulness. Old/null tracking remains unknown. Later progress, reprioritization, original-role loss or multiple projects do not add a count. Customer-history erasure can reduce this retained count. A subjective declaration is not a clean site, business-fact verification, implementation or SEO improvement; it supplies no consent-aware funnel or lifetime first-value rate.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading milestone availability.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading milestone availability.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <button type="button" (click)="load()">{{ t("Refresh retained-record counts") }}</button>
@@ -170,16 +169,12 @@ const acquisitionTurkish: Record<string, string> = {
       </section>
     </section>
   `,
-  styles: `
-    table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; border-bottom: 1px solid #b9cfd5; padding: 0.65rem; }
-  `,
 })
 export class Acquisition implements OnInit, OnDestroy {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? acquisitionTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(acquisitionTurkish, text) : text; }
   readonly loading = signal(true);
   readonly error = signal('');
   readonly milestones = signal<Milestone[]>([]);

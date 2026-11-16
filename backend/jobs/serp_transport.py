@@ -48,8 +48,17 @@ def collect_backlinks(target, credentials, *, checkpoint, before_send):
 
 
 @sensitive_variables()
+def collect_traffic(target, data, credentials, *, checkpoint, before_send):
+    task = {"targets": [target], "location_code": data["location_code"], "language_code": data["language_code"],
+        "item_types": ["organic"], "ignore_synonyms": False}
+    return _collect("/v3/dataforseo_labs/google/bulk_traffic_estimation/live", task, credentials,
+        checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables()
 def _collect(path, task, credentials, *, checkpoint, before_send):
-    if path not in {"/v3/serp/google/organic/live/advanced", "/v3/dataforseo_labs/google/keyword_suggestions/live", "/v3/backlinks/backlinks/live"}:
+    if path not in {"/v3/serp/google/organic/live/advanced", "/v3/dataforseo_labs/google/keyword_suggestions/live", "/v3/backlinks/backlinks/live",
+            "/v3/dataforseo_labs/google/bulk_traffic_estimation/live"}:
         raise SerpError("egress_denied")
     host = "api.dataforseo.com"
     body = json.dumps([task], ensure_ascii=False, allow_nan=False).encode()

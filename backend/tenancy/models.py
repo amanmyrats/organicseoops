@@ -1424,6 +1424,7 @@ class AuditEventType(models.TextChoices):
     PROVIDER_ACCOUNT_REVOKED = "provider_account.revoked", "Provider account revoked"
     PLATFORM_CREDENTIAL_UPDATED = "platform_credential.updated", "Platform credential updated"
     PLATFORM_CREDENTIAL_REVOKED = "platform_credential.revoked", "Platform credential revoked"
+    LEGAL_POLICY_PUBLISHED = "legal_policy.published", "Legal and retention policy version published"
     BILLING_CHECKOUT_RESERVED = "billing.checkout_reserved", "Checkout attempt reserved"
     BILLING_CHECKOUT_ATTEMPTED = "billing.checkout_attempted", "Checkout provider request attempted"
     BILLING_CHECKOUT_UNKNOWN = "billing.checkout_unknown", "Checkout outcome unknown"
@@ -1715,3 +1716,10 @@ class SupportRequestUpdate(models.Model):
             raise ValidationError("Support responses require a new immutable revision.")
         self.full_clean()
         return super().save(*args, **kwargs)
+
+
+from .legal_policy_models import LegalPolicyVersion  # noqa: E402,F401
+from .consent_models import AcquisitionAttribution, ConsentPolicyVersion, ConsentRecord  # noqa: E402,F401
+from .support_ops_models import (SupportAssignment, SupportInternalNote, SupportNotification,  # noqa: E402,F401
+                                 SupportOperationSettings)
+from .translation_models import TranslationEntry  # noqa: E402,F401

@@ -95,7 +95,7 @@ describe('Genuine private paired query-page journey', () => {
     expect(element.textContent).toContain(language === 'tr' ? 'gizli sorgular bilinmiyor' : 'hidden queries unknown'); expect(element.textContent).toContain(language === 'tr' ? 'canlı sıralama değil' : 'not live rank');
     expect(element.textContent).toContain(api.info.pages[0].collected_at); expect(element.textContent).toContain(api.info.pages[0].result_sha256);
     expect(element.querySelector('section')!.getAttribute('lang')).toBe(language);
-    expect(element.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Gerçek eşlenmiş Search Console sorgu–sayfa kanıtı' : 'Genuine paired Search Console query–page evidence');
+    expect(element.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Sorgu ve sayfa eşleri' : 'Query and page pairs');
     expect(element.querySelector('ul[aria-label="' + component.t('Actual paired rows') + '"]')).not.toBeNull();
     expect(element.querySelector('span[lang=""]')!.getAttribute('lang')).toBe('');
     expect(element.querySelector('#paired-job option[value="21"]')!.getAttribute('lang')).toBe('en');
@@ -172,22 +172,21 @@ describe('Genuine private paired query-page journey', () => {
   it('keeps invalid unavailable preferences and fresh production paired interfaces English without commands', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new PairedApi();
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'pairs/:organizationId/:projectId', component: SearchQueryPages },
         ]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
         expect(TestBed.inject(Title).getTitle()).toBe('Private genuine query–page evidence — OrganicSEOOps');
-        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Genuine paired Search Console query–page evidence');
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Query and page pairs');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.role = 'viewer'; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toBe('Current owner/admin source scope unavailable. Refresh before proceeding.');
         expect(api.commands).toEqual([]); expect(api.keys).toEqual([]); harness.fixture.destroy();

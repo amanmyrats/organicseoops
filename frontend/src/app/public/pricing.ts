@@ -28,7 +28,7 @@ const pricingTurkish: Record<string, string> = {
   selector: 'app-pricing',
   imports: [RouterLink],
   template: `
-    <article class="pricing-draft" [attr.lang]="language">
+    <article class="pricing-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/pricing" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/pricing" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -45,11 +45,6 @@ const pricingTurkish: Record<string, string> = {
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/help' : '/preview/help'">{{ t("Read help and methodology") }}</a></p>
       <p><a [routerLink]="language === 'tr' ? '/preview/tr/home' : '/'">{{ t("Return to the development home") }}</a></p>
     </article>
-  `,
-  styles: `
-    .pricing-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
   `,
 })
 export class Pricing implements OnDestroy {

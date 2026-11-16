@@ -1,0 +1,37 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Queue metadata only: no question text, requester identity or responses. Open content through the audited
+<a href="{% url 'admin:tenancy_supportrequest_scoped' %}">exact scoped inspection</a> with a categorical reason.
+Targets are business hours in {{ settings.timezone }}{% if settings.label %} — <strong>{{ settings.label }}</strong>{% endif %}.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+<p><a href="?{% if include_resolved %}{% else %}resolved=1{% endif %}">{% if include_resolved %}Hide resolved{% else %}Include resolved{% endif %}</a></p>
+<table>
+  <caption>Support queue (oldest first, at most 100)</caption>
+  <thead><tr><th scope="col">Request</th><th scope="col">Organization / project</th><th scope="col">Category</th><th scope="col">Status</th>
+    <th scope="col">Created</th><th scope="col">Response target</th><th scope="col">Assignee</th><th scope="col">Notes</th><th scope="col">Actions</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>#{{ row.id }}</td><td>{{ row.organization_id }} / {{ row.project_id }}</td><td>{{ row.category }}</td>
+      <td>{{ row.status }}{% if row.last_reply_at %}<br><small>last reply {{ row.last_reply_at|date:"Y-m-d H:i" }}</small>{% endif %}</td>
+      <td>{{ row.created_at|date:"Y-m-d H:i" }}</td>
+      <td>{{ row.due_at|date:"Y-m-d H:i" }}{% if row.overdue %} <strong>— overdue</strong>{% endif %}</td>
+      <td>{{ row.assignee|default:"unassigned" }}</td><td>{{ row.notes }}</td>
+      <td>{% if can_change %}
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="request_id" value="{{ row.id }}"><input type="hidden" name="expected_revision" value="{{ row.assignment_revision }}">
+          <label>Assign staff user ID <input name="assignee_id" inputmode="numeric" size="6" placeholder="blank = none"></label>
+          <button type="submit" name="action" value="assign">Save assignment</button>
+        </form>
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="request_id" value="{{ row.id }}">
+          <label>Internal note <textarea name="note" rows="2" maxlength="2000" required></textarea></label>
+          <button type="submit" name="action" value="note">Add internal note</button>
+        </form>
+      {% endif %}</td>
+    </tr>
+  {% empty %}<tr><td colspan="9">No open support requests.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}

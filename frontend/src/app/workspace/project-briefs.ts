@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, computed, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -19,8 +20,8 @@ type Draft = { version: string; topic: string; angle: string; title_options: str
   audience?: string; business_goal?: string; desired_action?: string; meta_description?: string };
 
 const projectBriefsTurkish: Record<string, string> = {
+  "Content briefs": "İçerik özetleri",
   "Private sourced content briefs": "Özel, kaynaklı içerik özetleri",
-  "Unreviewed Turkish brief interface draft in local development. Human drafts, sources and AI interpretations retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe içerik özeti arayüzü taslağı. İnsan taslakları, kaynaklar ve yapay zekâ yorumları özgün dillerini korur; iki dilli onay bekleniyor.",
   "Return to research and source evidence": "Araştırma ve kaynak kanıtlarına dönün",
   "Open the private content studio": "Özel içerik stüdyosunu açın",
   "Active project": "Etkin proje",
@@ -88,12 +89,11 @@ const projectBriefsTurkish: Record<string, string> = {
   imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="brief-title">
-      <h1 id="brief-title">{{ t("Private sourced content briefs") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish brief interface draft in local development. Human drafts, sources and AI interpretations retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/research', organizationId, projectId]">{{ t("Return to research and source evidence") }}</a></p>
+      <h1 id="brief-title">{{ t("Content briefs") }}</h1>
+      <p class="back-link"><a [routerLink]="['/app/research', organizationId, projectId]">{{ t("Return to research and source evidence") }}</a></p>
       <p><a [routerLink]="['/app/content', organizationId, projectId]">{{ t("Open the private content studio") }}</a></p>
       <p>{{ t("Active project") }} <span lang="">{{ projectName() }}</span>{{ t(". A brief requires completed source-linked research and a current accepted human action. Titles, angle, headings and questions are entered by a person; AI summaries and quotes remain") }} <strong>{{ t("unverified interpretations") }}</strong>{{ t(". Briefs never approve publication, generate fake business facts or change a website.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current project source and brief history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project source and brief history.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         @if (canCreate()) {
@@ -134,7 +134,7 @@ const projectBriefsTurkish: Record<string, string> = {
           <h2 id="brief-history-title">{{ t("Recent private draft history") }}</h2>
           <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh") }}</button>
           @if (!briefs().length) { <p>{{ t("No private sourced brief exists for this project.") }}</p> }
-          <ul>@for (brief of briefs(); track brief.id) {
+          <ul class="record-list">@for (brief of briefs(); track brief.id) {
             <li>{{ t("Brief") }} {{ brief.id }} · <span lang="en">{{ brief.created_at }}</span> {{ t("· research") }} {{ brief.research_job_id }} {{ t("· private SHA-256") }} <span lang="en">{{ brief.sha256 }}</span>
               <button type="button" [disabled]="busy()" (click)="open(brief.id)">{{ t("Inspect draft") }} {{ brief.id }}</button></li>
           }</ul>
@@ -172,12 +172,12 @@ const projectBriefsTurkish: Record<string, string> = {
       }
     </section>
   `,
-  styles: `label {display:block;margin-block:.7rem .2rem} textarea,select {max-width:100%;width:min(100%,42rem)} section {overflow-wrap:anywhere} button {margin:.6rem .6rem .6rem 0}`,
+  styles: `label {display:block;margin-block:.7rem .2rem} textarea,select {max-width:100%;width:min(100%,42rem)} section {overflow-wrap:anywhere} button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class ProjectBriefs implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? projectBriefsTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(projectBriefsTurkish, text) : text; }
   organizationId = 0;
   projectId = 0;
   private generation = 0;

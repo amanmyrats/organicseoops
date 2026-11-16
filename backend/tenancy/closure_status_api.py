@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from integrations.models import RepositoryConsent, RepositoryGrant, YandexOAuthGrant, BusinessProfileOAuthGrant, GA4OAuthGrant, GoogleOAuthGrant
 
+from .legal_policy import backup_expiry_bound, organization_closure_enabled, policy_reference
 from .api import _authenticated, _error, _response
 from .models import (AuditEvent, AuditEventType, MembershipRole, Organization,
                      OrganizationBillingCancellation, OrganizationDeletionRun, OrganizationMembership)
@@ -42,13 +43,13 @@ def organization_closure_status(request, organization_id):
     result = {"organization_id": organization.pk,
               "closed_at": organization.closed_at.isoformat() if organization.closed_at else None,
               "state": "closed" if organization.closed_at else "retention_cleanup" if deletion else "open",
-              "close_action_available": (settings.SELF_SERVICE_CLOSURE_ENABLED
+              "close_action_available": (organization_closure_enabled()
                                          and organization.closed_at is None and deletion is None),
               "deletion": ({"source": deletion.source, "state": deletion.state,
                             "eligible_at": deletion.eligible_at.isoformat(), "due_at": deletion.due_at.isoformat(),
                             "completed_at": deletion.completed_at.isoformat() if deletion.completed_at else None,
                             "error_category": deletion.last_error_category,
-                            "backup_latest_expiry_bound_at": (deletion.completed_at + timedelta(days=35)).isoformat()
+                            "backup_latest_expiry_bound_at": backup_expiry_bound(deletion.completed_at).isoformat()
                                                              if deletion.completed_at else None}
                            if deletion else None),
               "billing_cancellation": ({"state": cancellation.state,
@@ -76,6 +77,7 @@ def organization_closure_status(request, organization_id):
                       state=GA4OAuthGrant.State.REVOCATION_PENDING).order_by("pk").values_list("pk", flat=True)[:20]),
                   "business_profile": list(BusinessProfileOAuthGrant.objects.filter(organization=organization,
                       state="revocation_pending").order_by("pk").values_list("pk", flat=True)[:20])},
+              "policy_reference": policy_reference() or None,
               "limitations": "Already downloaded copies cannot be erased. Actual S3 version and backup expiry require hosted verification."}
     response = _response(result)
     response["X-Robots-Tag"] = "noindex, nofollow"

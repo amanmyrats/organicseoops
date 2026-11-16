@@ -71,8 +71,8 @@ describe('Independent own-project optional alert intent', () => {
     try {
       buildEnvironment.production = true;
       const production = TestBed.createComponent(ProjectAlertPreference); production.componentRef.setInput('language', 'tr'); production.detectChanges();
-      expect(production.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(production.nativeElement.textContent).toContain('Your optional project alert preference'); production.destroy();
+      expect(production.nativeElement.querySelector('section').getAttribute('lang')).toBe('tr');
+      expect(production.nativeElement.textContent).toContain(production.componentInstance.t('Your optional project alert preference')); production.destroy();
     } finally { buildEnvironment.production = previous; }
     expect(api.projectAlertPreference).toHaveBeenCalledTimes(reads);
   });

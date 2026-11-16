@@ -71,7 +71,7 @@ class TrialNoticeTests(TestCase):
         with override_settings(DEBUG=True):
             self.assertEqual(deliver_organization_notice(notice_id), NoticeState.SENT)
         self.assertEqual(mail.outbox[-1].to, [other.email])
-        self.assertIn("Türkçe taslak", mail.outbox[-1].subject)
+        self.assertNotIn("Türkçe taslak", mail.outbox[-1].subject)  # D458: no draft label
         self.assertIn(f"/app/billing/{self.organization.pk}", mail.outbox[-1].body)
         return mail.outbox[-1]
 

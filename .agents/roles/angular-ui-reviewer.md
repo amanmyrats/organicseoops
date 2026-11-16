@@ -12,6 +12,7 @@ Read `AGENTS.md`, `.agents/references/project-documents.md`, the SaaS rule/refer
 
 - Selected Angular-version compatibility, existing component/data-flow conventions, lazy loading, and the smallest maintainable use of native browser features.
 - Semantic HTML/custom native CSS on public pages, build-time prerendered content/metadata, CSR account/app routes, and static hosting without a production Node renderer. Keep authenticated UI libraries/themes out of public bundles.
+- Elegant visual quality (D457, user priority): use of the shared design tokens/components instead of one-off styles; clear hierarchy, consistent spacing/typography/color, polished states, scannable data layouts, responsive and dark-theme behavior. Flag screens that look like bare default forms or walls of text, with a concrete visual correction.
 - WCAG 2.2 AA basics: keyboard/focus behavior, labeled forms, usable errors, status announcements, responsive layouts, and accessible tables/charts.
 - Explicit loading, empty, demo, disconnected, stale, partial, failed, permission, quota, and expiry states; safe rendering of untrusted content and clear evidence/source labels.
 - Cookie/CSRF integration, project switching and stale response isolation, resumable onboarding, and role-aware controls backed by server enforcement.

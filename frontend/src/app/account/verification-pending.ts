@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, ViewChild } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -8,7 +9,6 @@ const verificationResendTurkish: Record<string, string> = {
   "Verify email": "E-postayı doğrula",
   "One step left": "Bir adım kaldı",
   "Check your email": "E-postanızı kontrol edin",
-  "Unreviewed Turkish verification-resend interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.": "Yerel geliştirmede incelenmemiş Türkçe doğrulama e-postasını yeniden isteme arayüzü taslağı. İki dilli onay bekleniyor; tercih okunamıyorsa İngilizceye dönülür.",
   "Use the verification link sent to": "Şuraya gönderilen doğrulama bağlantısını kullanın:",
   "your email address": "e-posta adresiniz",
   "Creating an account has not created an organization or trial.": "Hesap oluşturmak kuruluş veya deneme süresi oluşturmadı.",
@@ -29,7 +29,6 @@ const verificationResendTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="verify-title">
       <p class="eyebrow">{{ t("One step left") }}</p>
       <h1 id="verify-title">{{ t("Check your email") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish verification-resend interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.") }}</p> }
       <p>{{ t("Use the verification link sent to") }} @if (destination()) { <span lang="">{{ destination() }}</span> } @else { {{ t("your email address") }} }. {{ t("Creating an account has not created an organization or trial.") }}</p>
 
       @if (status()) {
@@ -50,7 +49,7 @@ export class VerificationPending implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? verificationResendTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(verificationResendTurkish, text) : text; }
   private readonly route = inject(ActivatedRoute);
   @ViewChild('statusMessage') private statusMessage?: ElementRef<HTMLElement>;
   readonly destination = signal(safeDestination(this.route.snapshot.queryParamMap.get('to')));

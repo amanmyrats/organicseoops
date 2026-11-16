@@ -2,7 +2,7 @@
 name: seo-reviewer
 description: Read-only review of SEO plans, data sources, crawling/indexation, content strategy, and outcome measurement.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 permissionMode: plan
 ---
 

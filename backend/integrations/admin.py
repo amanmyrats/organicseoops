@@ -3,6 +3,7 @@ from django.contrib import admin
 from tenancy.admin import InspectOnlyAdmin
 
 from .models import (
+    GA4StreamOriginMapping,
     BusinessProfileOAuthGrant,
     BusinessProfileOAuthIntent,
     GA4OAuthGrant,
@@ -200,5 +201,13 @@ class SyncCursorAdmin(InspectOnlyAdmin):
 
 
 from . import yandex_admin
+from . import bing_admin
 from . import serp_admin
 from . import repository_admin
+
+
+@admin.register(GA4StreamOriginMapping)
+class GA4StreamOriginMappingAdmin(InspectOnlyAdmin):
+    fields = ("organization", "project", "connection", "property_id", "stream_id", "origin", "state", "revision",
+              "confirmed_by", "confirmed_at", "revoked_by", "revoked_at", "revocation_reason")
+    list_display = ("id", "project_id", "property_id", "stream_id", "origin", "state")

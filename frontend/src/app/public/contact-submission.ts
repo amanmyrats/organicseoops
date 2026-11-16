@@ -46,11 +46,9 @@ const record = (value: unknown): Record<string, unknown> | null => value !== nul
     </section>
   `,
   styles: `
-    section { border-top: 1px solid #b9cfd5; padding-block: 1rem; }
     fieldset { display: grid; gap: .75rem; min-width: 0; }
-    input, select, textarea, button { font: inherit; max-width: 100%; }
     textarea { min-height: 8rem; }
-    button { margin-block: .5rem; }
+    button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }
   `,
 })
 export class ContactSubmission implements OnChanges, OnDestroy {

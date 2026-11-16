@@ -1,9 +1,11 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 
 type Grant = { id: number; revision: number; repository: string; repository_id: number; commit_sha: string; expires_at: string; source_current: boolean };
 type Dependency = { manifest: string; ecosystem: string; group: string; name: string; constraint: string };
@@ -72,14 +74,13 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="repository-analysis-title">
       <h1 id="repository-analysis-title">{{ t("Repository observations and check evidence") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a> ·
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a> ·
         <a [routerLink]="['/app/repositories', organizationId, projectId]">{{ t("Manage repository consent") }}</a></p>
       <p>{{ t("Choose declared dependencies from root package.json/pyproject.toml/requirements.txt, or recorded versions from root npm package-lock.json v2/v3, or select one Python source file at an authorized GitHub commit. A disposable offline environment parses the selected source. Optional OSV lookup checks supported exact versions. Installed files, lockfile/manifest consistency, reachability and whole-repository security remain unassessed. Observation and generation choices do not execute repository scripts or installers. Separately authorized repository check-script execution starts from an approved draft's review screen.") }}</p>
       <p>{{ t("Inventory reserves13 internal usage units for at most13 GitHub reads. Declared-pin advisory lookup reserves14 units; the single-lockfile mode reserves12 (11GitHub+1OSV). Selected Python analysis reserves10 plus the number of path segments, at most16 GitHub reads, with no OSV/model request. Optional patch generation reserves one additional model-request unit, at most17 total, with a separate model-cost estimate. Actual attempted requests consume units even if analysis fails or is cancelled. Raw manifests are temporary; only filtered structured results and source fingerprints are retained.") }}</p>
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error(), errorValue()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading private project access and analysis history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private project access and analysis history.") }}</p> }
       @if (page(); as data) {
         @if (!data.available) { <p>{{ t("Collection is disabled until the operator configures the reviewed isolated controller.") }}</p> }
         @if (data.available && data.can_manage && data.can_collect) {
@@ -114,10 +115,11 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
               <label for="agent-instruction">{{ t("Bounded patch instruction (up to1000 UTF8 bytes)") }}</label>
               <textarea lang="" id="agent-instruction" name="instruction" rows="3" maxlength="1000" required></textarea>
               <label for="agent-model">{{ t("Configured priced standard model") }}</label>
-              <select id="agent-model" name="model_id" required (change)="chooseModel($event)">
+              <select id="agent-model" name="model_id" required aria-describedby="agent-model-help" (change)="chooseModel($event)">
                 <option value="">{{ t("Choose a model") }}</option>
                 @for (model of models(); track model.id) { <option lang="" [value]="model.id">{{ model.name }}</option> }
               </select>
+              <p class="field-help" id="agent-model-help">{{ modelAdvice('codePatch') }}</p>
               <label for="agent-account">{{ t("Matching stored-key provider account") }}</label>
               <select id="agent-account" name="account_id" required>
                 <option value="">{{ t("Choose an account") }}</option>
@@ -149,7 +151,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
         <p>{{ t("Consent and provider access are rechecked before collection and delivery. Source status shown here is from the last refresh. Expired or revoked consent withholds results; renew consent and explicitly collect again when needed.") }}</p>
         @if (data.next_grant_before !== null) { <button type="button" [disabled]="busy()" (click)="load(before, data.next_grant_before)">{{ t("Older active consents") }}</button> }
         <h2>{{ t("Analysis history") }}</h2>
-        <ul>@for (job of data.jobs; track job.id) {
+        <ul class="record-list">@for (job of data.jobs; track job.id) {
           <li>{{ t("Analysis") }} {{ job.id }} · {{ job.status }} · <span lang="">{{ job.source.repository }}</span> · {{ job.created_at }}
             <p>{{ job.operation === 'reviewed_python_patch_publication' ? t("Explicit reviewed fresh branch and draft PR publication")
               : job.operation === 'reviewed_python_patch_checks' ? t("Explicit isolated repository check-script execution; inspect the command outcome separately from job completion")
@@ -165,7 +167,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
             }
             @if (job.publication; as publication) {
               <p>{{ t("Publication") }} {{ publication.state }}{{ t(". Attempted writes") }} {{ publication.attempted_writes }}{{ t("; uncertain writes") }} {{ publication.uncertain_writes }}{{ t(". Responses can be lost after remote effects. Writes are never replayed. An incomplete or cancelled job does not undo a branch/PR.") }}</p>
-              <ul>@for (row of publication.receipts; track row.operation) {
+              <ul class="record-list">@for (row of publication.receipts; track row.operation) {
                 <li>{{ row.operation }} · {{ row.status }}
                   @if (row.receipt; as receipt) {
                     @if (receipt.sha) { <span> {{ t("· SHA") }} {{ receipt.sha }}</span> }
@@ -204,7 +206,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
             @else {
               <p>{{ t("Parsed") }} {{ code.coverage.line_count }} {{ t("lines /") }} {{ code.coverage.node_count }} {{ t("syntax nodes. Observed patterns:") }} {{ code.coverage.observed_patterns }}{{ t("; retained") }} {{ code.coverage.retained_observations }}{{ t("; omitted") }} {{ code.coverage.omitted_observations }}.</p>
               @if (code.coverage.omitted_observations) { <p>{{ t("Only the first100 locations are retained; results are partial.") }}</p> }
-              <ul>@for (row of code.observations; track $index) { <li>{{ row.rule }} {{ t("· line") }} {{ row.line }}{{ t(", UTF8 byte column") }} {{ row.column }} {{ t("(one-based).") }}</li> }
+              <ul class="record-list">@for (row of code.observations; track $index) { <li>{{ row.rule }} {{ t("· line") }} {{ row.line }}{{ t(", UTF8 byte column") }} {{ row.column }} {{ t("(one-based).") }}</li> }
                 @empty { <li>{{ t("No listed call pattern was observed. This is not a passing security assessment.") }}</li> }</ul>
               <p>{{ t("These are literal call-syntax observations requiring human source review. Names may be shadowed; aliases/indirect calls and data/control flow are unassessed. No vulnerability, severity, exploitability, fix or approval is established. No repository code was executed.") }}</p>
             }
@@ -224,7 +226,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
             <ul>@for (file of check.original_files; track file.name) { <li>{{ t("Original") }} {{ file.name }} · {{ file.sha256 }}</li> }</ul>
             <ul>@for (file of check.candidate_files; track file.name) { <li>{{ t("Candidate") }} {{ file.name }} · {{ file.sha256 }}</li> }</ul>
             <p>{{ t("Raw output is not retained. Bounded log snapshot:") }} {{ check.output_state }} {{ t("· bytes") }} {{ check.output_bytes }} {{ t("· SHA256") }} {{ check.output_sha256 ?? t("unavailable") }}{{ t(". Log rotation or limits may leave output incomplete. Nonzero, timeout and resource limits remain failed or unavailable check outcomes.") }}</p>
-            <p><a [routerLink]="['/app/repository-patches', organizationId, projectId, check.patch_source.analysis_job_id]">{{ t("Return to the original diff and human review") }}</a></p>
+            <p class="back-link"><a [routerLink]="['/app/repository-patches', organizationId, projectId, check.patch_source.analysis_job_id]">{{ t("Return to the original diff and human review") }}</a></p>
           }
           @if (evidence.publication; as publication) {
             <h3>{{ t("Recorded reviewed branch and draft PR") }}</h3>
@@ -255,7 +257,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
             @else if (advisory.state === 'partial') { <p>{{ t("Coverage is partial. Unsupported declarations, package limits or truncated/provider-paginated results leave gaps.") }}</p> }
             @else { <p>{{ t("The returned batch is complete only for the queried supported pins. This is not a clean-repository or complete-security result.") }}</p> }
             <p>{{ t("Advisory IDs are provider-reported matches, with no severity/fix/installed-version/exploitability assertion. Review the source advisories before proposing changes.") }}</p>
-            <ul>@for (row of advisory.rows; track $index) {
+            <ul class="record-list">@for (row of advisory.rows; track $index) {
               <li>{{ row.ecosystem }} · {{ row.name }} · {{ job.operation === 'root_npm_lockfile_advisories' ? t("lockfile-reported version") : t("declared version") }} {{ row.version }}{{ t(". Returned IDs on this provider page:") }} {{ row.returned_count }}. {{ row.complete ? t("All returned IDs retained; no further provider page reported.") : t("Incomplete IDs; pagination or retention limit applies.") }}
                 <ul>@for (item of row.advisories; track item.id) { <li>{{ item.id }} {{ t("· provider record modified") }} {{ item.modified }}</li> }
                   @empty { <li>{{ row.complete ? t("No advisory match returned for this queried pin at collection time.") : t("No retained IDs; coverage is incomplete.") }}</li> }</ul>
@@ -268,7 +270,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before, grantBefore)">{{ t("Refresh current access and history") }}</button>
     </section>`,
-  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:48rem } li { margin-block:1rem } button { margin:.4rem } .table-scroll { overflow:auto } table { border-collapse:collapse } th,td { border:1px solid currentColor; padding:.5rem; text-align:start; vertical-align:top }`,
+  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:48rem } li { margin-block:1rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } `,
 })
 export class ProjectRepositoryAnalysis implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
@@ -276,7 +278,7 @@ export class ProjectRepositoryAnalysis implements OnInit {
   readonly errorValue = signal<string | number | undefined>(undefined);
   textLanguage(text: string) { return Object.hasOwn(repositoryAnalysisTurkish, text) ? this.uiLanguage() : 'en'; }
   t(text: string, value?: string | number) {
-    const copy = this.uiLanguage() === 'tr' ? repositoryAnalysisTurkish[text] ?? text : text;
+    const copy = this.uiLanguage() === 'tr' ? reviewedText(repositoryAnalysisTurkish, text) : text;
     return value === undefined ? copy : copy.replace('{value}', String(value));
   }
   @ViewChild('selectionForm') form?: ElementRef<HTMLFormElement>;
@@ -328,6 +330,7 @@ export class ProjectRepositoryAnalysis implements OnInit {
     const provider = this.models().find((model) => model.id === this.selectedModel())?.provider_id;
     return this.accounts().filter((account) => account.provider_id === provider);
   }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
   chooseModel(event: Event) {
     this.selectedModel.set(Number((event.target as HTMLSelectElement).value) || null);
     const input = this.form?.nativeElement.elements.namedItem('share_source');
@@ -620,7 +623,6 @@ export class ProjectRepositoryAnalysis implements OnInit {
 }
 
 const repositoryAnalysisTurkish: Readonly<Record<string, string>> = {
-  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
   "Return to project dashboard": "Proje panosuna dön",
   "unavailable": "kullanılamıyor",
   "Collection choice": "Toplama seçimi",

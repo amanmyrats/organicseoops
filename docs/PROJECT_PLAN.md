@@ -2,6 +2,8 @@
 
 Status: Canonical specification; D429 targets all planned local implementation/automated acceptance, with the current basic automated stage first and human/external gates separate. See the active ledger and checkpoint for delivery status.
 
+D465 (2026-11-16): the Semrush/Ahrefs improvement backlog (`TODO.md` CI-01…CI-27) extends this plan. Its scope, patterns, formulas and exclusions are in [COMPETITOR_REVIEW_SEMRUSH_AHREFS.md](COMPETITOR_REVIEW_SEMRUSH_AHREFS.md), and its run-sized tasks are in [RUNNER_PLAN.md](RUNNER_PLAN.md). The product principles in this plan still govern every item.
+
 This document preserves the complete agreed product and technical direction for OrganicSEOOps. It is the source of truth until a later, explicit decision updates it. Implementation documents may add detail, but they must not silently contradict this plan.
 
 ## 0. First Working Release — Frozen Scope (D426)
@@ -2833,7 +2835,9 @@ Public SaaS readiness is a cross-cutting launch requirement: the public journey,
 - Add public competitor analysis.
 - Add optional paid keyword/backlink providers.
 - Add keyword volume/difficulty research, scheduled engine/location/device rank tracking, optional competitor traffic estimates, and historical snapshots with coverage labels.
-- Add Bing Webmaster Tools and Yandex Webmaster connectors after core Google integrations, gated by supported capabilities and access.
+- Add Bing Webmaster Tools and Yandex Webmaster connectors after core Google integrations, gated by supported capabilities and access. D455 (2026-10-21): demand no longer blocks local code; Bing, WordPress and Meta connectors are coded credential-ready, with live verification separate.
+- D457 (2026-10-21): elegant, polished UI is a product requirement for all public and app screens through a shared native-CSS design system (P3A-09a); only live operations remain outside local coding.
+- D456 (2026-10-21): legal/retention policy, production Turkish review, consent, support operation, accessibility audit tooling and owner-confirmed GA4 stream→origin mapping are coded as configurable features with draft defaults; humans enter or approve the real values later.
 - Add social account analytics where API access permits.
 - Add supported local profile/review and location-specific visibility integrations.
 - Add authority-building and link-recovery opportunities with manual outreach.

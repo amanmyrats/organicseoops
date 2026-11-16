@@ -15,6 +15,7 @@ type Inventory = { id: number; crawl_run_id: number; observed_at: string; origin
 type Page = { project_id: number; method: string; can_manage: boolean; origins: string[]; inventories: Inventory[]; jobs: Import[]; next_before: number | null };
 
 const botLogsTurkish: Record<string, string> = {
+  "Search bot logs": "Arama botu günlükleri",
   "Private authorized bot-log observations": "Özel yetkilendirilmiş bot günlüğü gözlemleri",
   "Project evidence": "Proje kanıtları",
   "Ownership, sources and indexation": "Sahiplik, kaynaklar ve dizine ekleme",
@@ -78,23 +79,21 @@ const botLogsTurkish: Record<string, string> = {
   "Upload denied, invalid, allowance reached or response unknown. Refresh history before a new request; never automatically resend raw logs.": "Yükleme reddedildi, geçersiz, kullanım hakkına ulaşıldı veya yanıt bilinmiyor. Yeni istekten önce geçmişi yenileyin; ham günlükleri hiçbir zaman otomatik yeniden göndermeyin.",
   "Cancellation unavailable; refresh current status.": "İptal kullanılamıyor; güncel durumu yenileyin.",
   "Current indexation handoff unavailable; no state can be inferred from logs.": "Güncel dizine ekleme devri kullanılamıyor; günlüklerden durum çıkarılamaz.",
-  "Unreviewed Turkish bot-log interface draft in local development. Source names and paths retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe bot günlüğü arayüzü taslağı. Kaynak adları ve yollar özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-bot-logs', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="bot-log-title">
-      <h1 id="bot-log-title">{{ t("Private authorized bot-log observations") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish bot-log interface draft in local development. Source names and paths retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
+      <h1 id="bot-log-title">{{ t("Search bot logs") }}</h1>
+      <p class="page-context-links"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Ownership, sources and indexation") }}</a> ·
         <a [routerLink]="['/app/visibility-discoverability', organizationId, projectId]">{{ t("Discoverability proposals") }}</a></p>
       <p>{{ t("Partial customer-supplied request counts, not analytics visits, users or verified bot identities. Imports are separate observations: overlapping files must not be added as total traffic. Missing requests never prove that a URL was never visited. Bot requests and HTTP success never prove indexing, citations or training membership.") }}</p>
       <p>{{ t("OAI-SearchBot: search/retrieval. GPTBot: potential training. ChatGPT-User: user-triggered actions; robots may not apply and it is not search inclusion evidence.") }}
         <a href="https://developers.openai.com/api/docs/bots" target="_blank" rel="noopener noreferrer">{{ t("Official guidance, reviewed2026-10-01") }}</a>.</p>
       <p>{{ t("Only derived counts, HTTP statuses, first/last UTC times and existing inventory paths are stored. Raw logs, IPs, cookies, query/fragment values, referrers, full user agents and unmatched paths are discarded before job staging. Derived evidence follows customer retention/export/deletion: 90-day retained access after lapse, active deletion within30days after that or closure, then up to35days of backup rotation. Closure activation and legal release review remain unfinished.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current private logfile sources.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current private logfile sources.") }}</p> }
       @if (busy()) { <p role="status">{{ t("Submitting one minimized import request. No automatic resubmission.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
@@ -119,7 +118,7 @@ const botLogsTurkish: Record<string, string> = {
           </form>
         }
         <h2>{{ t("Separate import history (up to20 per page)") }}</h2>
-        <ul>@for (row of data.jobs; track row.id) {
+        <ul class="record-list">@for (row of data.jobs; track row.id) {
           <li><h3>{{ t("Import") }} <span lang="en">{{ row.id }}</span> · <span lang="en">{{ row.status }}</span></h3><p>{{ t("Created") }} <span lang="en">{{ row.created_at }}</span> {{ t("· updated") }} <span lang="en">{{ row.updated_at }}</span>.</p>
             @if (row.error_category) { <p>{{ t("Import unavailable:") }} <span lang="en">{{ row.error_category }}</span>{{ t(". Check role, origin and allowance before a fresh authorized request.") }}</p> }
             @if (!row.source_current) { <p>{{ t("Historical/stale or revoked source authority; private path evidence withheld.") }}</p> }
@@ -150,7 +149,7 @@ const botLogsTurkish: Record<string, string> = {
       @if (indexationReport()) { <details open><summary>{{ t("Separate current crawl and engine evidence (never inferred from logs)") }}</summary><pre><span lang="en">{{ indexationReport() }}</span></pre></details> }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh current authority and history") }}</button>
     </section>`,
-  styles: `section,li { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:46rem } li { margin-block:1rem } pre { white-space:pre-wrap } button { margin:.5rem .5rem .5rem 0 }`,
+  styles: `section,li { overflow-wrap:anywhere } form { display:grid; gap:.65rem; max-width:46rem } li { margin-block:1rem } pre { white-space:pre-wrap } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class BotLogs implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');

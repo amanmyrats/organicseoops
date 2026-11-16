@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -15,6 +16,7 @@ type History = { method: string; project_id: number; observations: Observation[]
   referrals: { status: string; visits: null; conversions: null; revenue: null; reason: string } };
 
 const visibilityHistoryTurkish: Record<string, string> = {
+  "AI answer history": "Yapay zekâ yanıt geçmişi",
   "Private comparable API observation history": "Özel karşılaştırılabilir API gözlem geçmişi",
   "Private like-for-like API observation history": "Özel aynı koşullu API gözlem geçmişi",
   "Project evidence": "Proje kanıtları",
@@ -63,22 +65,20 @@ const visibilityHistoryTurkish: Record<string, string> = {
   "Return to newest page": "En yeni sayfaya dönün",
   "Refresh this history page": "Bu geçmiş sayfasını yenileyin",
   "History unavailable or project access denied/revoked. Refresh to recheck the current scope.": "Geçmiş kullanılamıyor veya proje erişimi reddedildi/iptal edildi. Güncel kapsamı yeniden kontrol etmek için yenileyin.",
-  "Unreviewed Turkish API observation-history interface draft in local development. Original context fields and evidence retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe API gözlem geçmişi arayüzü taslağı. Özgün bağlam alanları ve kanıtlar özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-visibility-history', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="history-title">
-      <h1 id="history-title">{{ t("Private like-for-like API observation history") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish API observation-history interface draft in local development. Original context fields and evidence retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
+      <h1 id="history-title">{{ t("AI answer history") }}</h1>
+      <p class="page-context-links"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a> ·
         <a [routerLink]="['/app/visibility', organizationId, projectId]">{{ t("Prompt methodology") }}</a> ·
         <a [routerLink]="['/app/visibility-samples', organizationId, projectId]">{{ t("Samples and exact-methodology rates") }}</a> ·
         <a [routerLink]="['/app/visibility-discoverability', organizationId, projectId]">{{ t("Source-supported discoverability proposals") }}</a> ·
         <a [routerLink]="['/app/visibility-manual', organizationId, projectId]">{{ t("Separate human reports and denominators") }}</a></p>
       <p>{{ t("Native API samples are not consumer ChatGPT sessions, global share, visits or causal improvement. Changed prompt, model, account, token ceiling or entity-review context creates a different comparison group. History-page groups are not rate denominators. Inspect sample evidence for exact-methodology eligible IDs, numerators and denominators.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading private observation page.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private observation page.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (history(); as page) {
         <p>{{ t("Active project:") }} <span lang="">{{ name() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t(", project") }} <span lang="en">{{ projectId }}</span>).</p>
@@ -106,12 +106,12 @@ const visibilityHistoryTurkish: Record<string, string> = {
       }
       <button type="button" [disabled]="loading()" (click)="load(beforeId)">{{ t("Refresh this history page") }}</button>
     </section>`,
-  styles: `section,li { overflow-wrap:anywhere } li { margin-block:1rem } dt { font-weight:600 } dd { margin-block-end:.5rem } button { margin:.6rem .6rem .6rem 0 }`,
+  styles: `section,li { overflow-wrap:anywhere } li { margin-block:1rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class VisibilityHistory implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? visibilityHistoryTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(visibilityHistoryTurkish, text) : text; }
   organizationId = 0; projectId = 0; beforeId: number | null = null; private generation = 0;
   readonly history = signal<History | null>(null); readonly name = signal(''); readonly error = signal(''); readonly loading = signal(true);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {

@@ -87,6 +87,8 @@ def inspect_staff_support(*, request, organization_id, project_id, request_id, r
                     raise ValidationError("Refresh current support history before responding.")
                 update = SupportRequestUpdate.objects.create(request_id=request_id, staff=actor,
                     revision=before["revision"] + 1, status=command["status"], response=command["response"], request_key=command["request_key"])
+                from .support_ops import enqueue
+                enqueue(request_id=request_id, kind="customer_reply", update_id=update.pk)  # P03-03aj reply notice.
                 AuditEvent.objects.create(organization=project.organization, project=project, actor=actor,
                     event_type=AuditEventType.SUPPORT_REQUEST_UPDATED,
                     details={"request_id": request_id, "reason": reason,

@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, signal, computed, effect } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -47,12 +48,11 @@ function isObservation(value: unknown, project: number): value is Observation {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="local-visibility-title">
       <h1 id="local-visibility-title">{{ t("Manual local organic-link observations") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t('Unreviewed Turkish manual local-visibility interface draft in local development. Stored context/status values and other screens remain English; bilingual approval is pending.') }}</p> }
       <p>{{ t('Organization') }} {{ organizationId }} · {{ t('project') }} {{ projectId }}. <a routerLink="/app">{{ t("Return to workspace") }}</a> · <a [routerLink]="['/app/local', organizationId, projectId]">{{ t("Review actual business facts") }}</a></p>
       <p>{{ t("Customer-reported Google Search organic links only. A human ordinal among inspected links is not universal rank, Google Maps/local-pack position, Search Console average position or provider verification. No search is run here. Other engines/surfaces, API/GBP imports, automatic scheduling, screenshots/snippets/competitor inventories, AI and paid collection are unavailable.") }}</p>
       <p>{{ t("Requested location/language/device is not proof of applied context. Use only a coarse reported region, never a personal address, precise observer location, account identity, IP or cookie. Unknown applied context stays unknown; observations from different contexts are not aggregated or compared as like-for-like measurements.") }}</p>
       <p>{{ t("Independent customer reports follow private D098 export/closure/deletion: 90-day retained access after lapse, active deletion within 30 days of closure/retention expiry, backups up to 35 days after active deletion. Confirm your storage rights. Exported history is not verified rank evidence.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading this project's private observation history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading this project's private observation history.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (pending()) {
@@ -147,7 +147,7 @@ function isObservation(value: unknown, project: number): value is Observation {
 export class LocalVisibility implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? localVisibilityTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(localVisibilityTurkish, text) : text; }
   readonly devices = ['unknown', 'desktop', 'mobile']; readonly statuses = ['observed', 'not_seen_in_inspected_set', 'unavailable'];
   readonly context = signal<Context | null>(null); readonly editing = signal<Observation | null>(null);
   readonly historyRows = signal<Observation[]>([]); readonly historyMore = signal(false); readonly assessmentId = signal(0);
@@ -272,7 +272,6 @@ export class LocalVisibility implements OnInit {
 const localVisibilityTurkish: Record<string, string> = {
   "Private manual local organic observations": "Özel elle yerel organik gözlemler",
   "Manual local organic-link observations": "Elle yerel organik bağlantı gözlemleri",
-  "Unreviewed Turkish manual local-visibility interface draft in local development. Stored context/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe elle yerel görünürlük arayüzü taslağı. Kaydedilen bağlam/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Organization": "Kuruluş",
   "project": "proje",
   "Return to workspace": "Çalışma alanına dön",

@@ -50,3 +50,9 @@ celerybeat-schedule*
 
 # graphify knowledge graph (generated)
 graphify-out/
+
+# Local credentials (pem files, Apple/Android/API keys) - never commit
+/.credentials/
+
+# Unattended runner state (scripts/agent-runner.sh, D465)
+/.agent/

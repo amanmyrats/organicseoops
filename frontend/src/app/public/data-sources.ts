@@ -36,7 +36,7 @@ const sourcesTurkish: Record<string, string> = {
   selector: 'app-data-sources',
   imports: [RouterLink],
   template: `
-    <article class="sources-draft" [attr.lang]="language">
+    <article class="sources-draft public-article" [attr.lang]="language">
       <nav aria-label="Language / Dil">
         <a routerLink="/preview/data-sources" lang="en" [attr.aria-current]="language === 'en' ? 'page' : null">English</a>
         · <a routerLink="/preview/tr/data-sources" lang="tr" [attr.aria-current]="language === 'tr' ? 'page' : null">Türkçe (taslak)</a>
@@ -61,12 +61,8 @@ const sourcesTurkish: Record<string, string> = {
     </article>
   `,
   styles: `
-    .sources-draft { max-width: 52rem; margin-inline: auto; color: #182b36; overflow-wrap: anywhere; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-    caption { text-align: left; font-weight: 700; padding-block: 1rem; }
-    th, td { text-align: left; vertical-align: top; border-bottom: 1px solid #b9cfd5; padding: clamp(0.3rem, 1vw, 0.75rem); }
-    section { margin-top: 2rem; }
+    table { table-layout: fixed; }
+    th, td { padding: clamp(0.3rem, 1vw, 0.75rem); }
   `,
 })
 export class DataSources implements OnDestroy {

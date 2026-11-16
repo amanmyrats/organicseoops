@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -6,6 +7,7 @@ import { AccountApi, ApiResult } from '../account/account-api';
 import { safeUrl, same } from './authority-links';
 import { calendar, microseconds } from './utc-date';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 
 type Row = Record<string, unknown>;
 type Job = { id: number; status: string; created_at: string; updated_at: string; cancel_requested: boolean; estimate_units: number; error_category: string };
@@ -455,7 +457,6 @@ const competitorTurkish: Record<string, string> = {
   "Exact original synthesis command reconciled. No POST replayed; inspect evidence separately.": "Tam özgün sentez komutu uzlaştırıldı. POST tekrarlanmadı; kanıtı ayrı inceleyin.",
   "Exact synthesis lookup/current actor unavailable. Local uncertainty cleared; a stored job may exist. No replay.": "Tam sentez araması/güncel aktör kullanılamıyor. Yerel belirsizlik temizlendi; saklanan iş bulunabilir. Tekrar yoktur.",
   "Exact original pair/current private scope unavailable. Comparison cleared; missing is not zero. No collection or replay.": "Tam özgün çift/güncel özel kapsam kullanılamıyor. Karşılaştırma temizlendi; eksiklik sıfır değildir. Toplama veya tekrar yoktur.",
-  "Unreviewed Turkish competitor interface draft in local development. Original source text and protocol metadata retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe rakip arayüzü taslağı. Özgün kaynak metni ve protokol meta verileri özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
@@ -463,8 +464,7 @@ const competitorTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="competitor-title">
       <h1 id="competitor-title">{{ formats ? t("Selected competitor static content-element counts") : topics ? t("Topic hypotheses from one saved heading observation") : lighthouse ? t("Selected competitor Lighthouse lab sample") : dates ? t("Selected competitor page article date declarations") : destinations ? t("Selected competitor page same-origin references") : headings ? t("Selected competitor page literal headings") : page ? t("Selected competitor page metadata") : links ? t("Selected competitor root link categories") : schema ? t("Selected competitor schema type labels") : t("Selected competitor root observations") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish competitor interface draft in local development. Original source text and protocol metadata retain their original language; bilingual approval is pending.") }}</p> }
-      <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> · <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a>
+      <p class="page-context-links"><span class="page-context-ids">{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> ·</span> <a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Project evidence") }}</a>
         · <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Edit saved competitors") }}</a>
         · <a [routerLink]="[schema ? '/app/competitor-roots' : '/app/competitor-schema-roots', organizationId, projectId]">{{ schema ? t("Separate metadata observations") : t("Separate schema label observations") }}</a>
         @if (links || page) { · <a [routerLink]="['/app/competitor-roots', organizationId, projectId]">{{ t("Separate metadata observations") }}</a> }
@@ -483,7 +483,7 @@ const competitorTurkish: Record<string, string> = {
         <p>{{ t("Three independent declarations are required; they do not verify legal permission. One internal operation unit is reserved; attempted or uncertain collection consumes it, not a provider charge.") }} {{ destinations ? t("Raw HTML, robots, original href attributes, off-origin URLs, anchor text and schema bodies are not retained.") : t("Raw HTML, robots, href inventories and schema bodies are not retained.") }}</p>
       }
       <p>        {{ t("Minimized private evidence follows export/closure policy: 90-day retained access after lapse, active deletion within 30 days of closure/expiry, up to 35-day backup rotation after active deletion. Retained status history does not authorize new collection or current evidence use.") }}</p>
-      @if (busy()) { <p role="status">{{ t("Checking current scope and private state.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking current scope and private state.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
       <button type="button" (click)="load()" [disabled]="busy() || !!pending()">{{ t("Refresh saved competitors and private history") }}</button>
@@ -527,7 +527,7 @@ const competitorTurkish: Record<string, string> = {
         <h2>{{ t("Private retained job status") }}</h2>
         @if (!jobs().length) { <p>{{ t("No retained") }} {{ page ? t("competitor-page") : links ? t("link root") : schema ? t("schema root") : t("competitor-root") }} {{ t("jobs. Uncollected or unavailable is not a clean result.") }}</p> }
         @if (hasMore()) { <p>{{ t("Only the latest 20 jobs are shown.") }}</p> }
-        <ul>@for (job of jobs(); track job.id) { <li>{{ t("Job") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> {{ t("· created") }} <span lang="en">{{ job.created_at }}</span> {{ t("· updated") }} <span lang="en">{{ job.updated_at }}</span> · <span lang="en">{{ job.error_category }}</span>
+        <ul class="record-list">@for (job of jobs(); track job.id) { <li>{{ t("Job") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> {{ t("· created") }} <span lang="en">{{ job.created_at }}</span> {{ t("· updated") }} <span lang="en">{{ job.updated_at }}</span> · <span lang="en">{{ job.error_category }}</span>
           <button type="button" (click)="inspect(job.id)" [disabled]="busy() || !!pending()">{{ t("Inspect exact private job") }}</button>
           @if (dates && job.status === 'succeeded' && !job.cancel_requested) {
             <button type="button" (click)="inspectDateCandidates(job.id)" [disabled]="busy() || !!pending()">{{ t("Inspect saved date syntax candidates") }}</button>
@@ -653,11 +653,12 @@ const competitorTurkish: Record<string, string> = {
             <label><input type="checkbox" name="ai_processing" required [checked]="aiPermission()" (change)="editSynthesis('permission', $any($event.target).checked)" />
               {{ t("I separately have permission for AI processing of") }} {{ topics ? t("this minimized original observation") : t("this minimized original pair") }} {{ t("under the selected provider's policy.") }}</label>
             <label for="competitor-model">{{ t("Explicit model (eligibility checked by preview)") }}</label>
-            <select id="competitor-model" required [value]="modelId()" (change)="editSynthesis('model', $any($event.target).value)">
+            <select id="competitor-model" required aria-describedby="competitor-model-help" [value]="modelId()" (change)="editSynthesis('model', $any($event.target).value)">
               <option value="0">{{ t("Choose model") }}</option>@for (model of models(); track model.id) {
                 <option lang="" [value]="model.id" [disabled]="!model.price_known || model.access_tier === 'unknown'">{{ model.name }} · {{ model.access_tier }}</option>
               }
             </select>
+            <p class="field-help" id="competitor-model-help">{{ modelAdvice('synthesis') }}</p>
             <label for="competitor-account">{{ t("Matching provider account") }}</label>
             <select id="competitor-account" required [value]="accountId()" (change)="editSynthesis('account', $any($event.target).value)">
               <option value="0">{{ t("Choose account") }}</option>@for (account of matchingAccounts(); track account.id) { <option lang="" [value]="account.id">{{ account.label }} · {{ account.source }}</option> }
@@ -684,7 +685,7 @@ const competitorTurkish: Record<string, string> = {
           }
           @if (!synthesisJobs().length) { <p>{{ t("No retained synthesis jobs; missing notes or metering are unknown, not zero.") }}</p> }
           @if (synthesisHasMore()) { <p>{{ t("Only the latest 20 synthesis jobs are shown.") }}</p> }
-          <ul>@for (job of synthesisJobs(); track job.id) { <li>{{ t("Synthesis job") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · <span lang="en">{{ job.updated_at }}</span> · <span lang="en">{{ job.error_category }}</span>
+          <ul class="record-list">@for (job of synthesisJobs(); track job.id) { <li>{{ t("Synthesis job") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · <span lang="en">{{ job.updated_at }}</span> · <span lang="en">{{ job.error_category }}</span>
             <button type="button" (click)="inspectSynthesis(job.id)" [disabled]="busy() || !!pending()">{{ t("Inspect original synthesis job") }}</button>
             @if (['queued', 'running'].includes(job.status) && !job.cancel_requested) {
               <button type="button" (click)="cancelSynthesis(job.id)" [disabled]="busy() || !!pending()">{{ t("Request synthesis cancellation") }}</button>
@@ -785,7 +786,8 @@ export class CompetitorRoots implements OnInit {
   readonly documentTitle = signal('Private selected competitor root observations');
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? competitorTurkish[text] ?? text : text; }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(competitorTurkish, text) : text; }
   protected schema = false;
   protected links = false;
   protected page = false;
@@ -1251,7 +1253,7 @@ export class CompetitorRoots implements OnInit {
       || typeof c['model_identifier'] !== 'string' || !c['model_identifier'] || c['model_identifier'].length > 160 || !dated(c['model_revision'])
       || c['credential_revision'] !== '' && !dated(c['credential_revision'])
       || typeof c['model_access_tier'] !== 'string' || !['standard', 'free'].includes(c['model_access_tier']) || input['allow_free'] !== (c['model_access_tier'] === 'free')
-      || (c['provider_kind'] === 'openai' ? c['provider_base_url'] !== '' : c['provider_kind'] !== 'openai_compatible'
+      || (['openai', 'anthropic'].includes(String(c['provider_kind'])) ? c['provider_base_url'] !== '' : c['provider_kind'] !== 'openai_compatible'
         || typeof c['provider_base_url'] !== 'string' || !safeUrl(c['provider_base_url']))
       || !['input_price_usd_per_million', 'output_price_usd_per_million', 'estimated_max_cost_usd'].every(key => money(c[key]))
       || Number(c['estimated_max_cost_usd']) > Number(input['max_cost_usd'])

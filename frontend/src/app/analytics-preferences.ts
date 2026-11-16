@@ -1,3 +1,4 @@
+import { reviewedText } from './translation-review';
 import { Component, inject, input } from '@angular/core';
 import { AnalyticsConsent } from './analytics-consent';
 
@@ -40,23 +41,24 @@ const analyticsTurkish: Record<string, string> = {
       <summary>{{ t("Analytics preferences") }}</summary>
       @for (copy of explanations; track $index) { <p>{{ copy[language() === 'tr' ? 1 : 0] }}</p> }
       <div class="choices">
-        <button type="button" (click)="consent.choose(false)">{{ t("Reject optional analytics") }}</button>
-        <button type="button" (click)="consent.choose(true)">{{ t("Allow optional analytics") }}</button>
-        <button type="button" (click)="consent.reset()">{{ t("Reset choice") }}</button>
+        <button type="button" class="secondary-button button-small" (click)="consent.choose(false)">{{ t("Reject optional analytics") }}</button>
+        <button type="button" class="secondary-button button-small" (click)="consent.choose(true)">{{ t("Allow optional analytics") }}</button>
+        <button type="button" class="ghost-button button-small" (click)="consent.reset()">{{ t("Reset choice") }}</button>
       </div>
-      <p role="status">{{ t(consent.status()) }}</p>
+      <p role="status" class="quiet-status">{{ t(consent.status()) }}</p>
     </details>
   `,
   styles: `
-    details { margin-block: 1rem; }
-    summary { cursor: pointer; }
-    .choices { display: flex; flex-wrap: wrap; gap: 0.75rem; }
-    button { padding: 0.6rem 0.8rem; font: inherit; }
+    details { max-width: 48rem; margin: 0; background: transparent; }
+    p { font-size: var(--text-sm); }
+    .choices { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+    .choices button + button { margin-left: 0; }
+    .quiet-status { color: var(--color-text-muted); font-weight: var(--weight-semibold); }
   `,
 })
 export class AnalyticsPreferences {
   readonly explanations = analyticsExplanations;
   readonly consent = inject(AnalyticsConsent);
   readonly language = input<'en' | 'tr'>('en');
-  t(text: string) { return this.language() === 'tr' ? analyticsTurkish[text] ?? text : text; }
+  t(text: string) { return this.language() === 'tr' ? reviewedText(analyticsTurkish, text) : text; }
 }

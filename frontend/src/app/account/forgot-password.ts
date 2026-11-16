@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, OnInit, signal, ViewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -8,7 +9,6 @@ const recoveryTurkish: Record<string, string> = {
   "Reset password": "Parolayı sıfırla",
   "Account recovery": "Hesap kurtarma",
   "Reset your password": "Parolanızı sıfırlayın",
-  "Unreviewed Turkish password-recovery interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.": "Yerel geliştirmede incelenmemiş Türkçe parola kurtarma arayüzü taslağı. İki dilli onay bekleniyor; tercih okunamıyorsa İngilizceye dönülür.",
   "Enter your email address. If recovery is available, we will send a link that expires in one hour.": "E-posta adresinizi girin. Kurtarma kullanılabiliyorsa bir saat sonra süresi dolan bir bağlantı göndereceğiz.",
   "Email address": "E-posta adresi",
   "Requesting…": "İstek gönderiliyor…",
@@ -26,7 +26,6 @@ const recoveryTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="account-card" aria-labelledby="recovery-title">
       <p class="eyebrow">{{ t("Account recovery") }}</p>
       <h1 id="recovery-title">{{ t("Reset your password") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish password-recovery interface draft in local development. Bilingual approval is pending; unavailable preference reads fall back to English.") }}</p> }
       <p>{{ t("Enter your email address. If recovery is available, we will send a link that expires in one hour.") }}</p>
 
       @if (message()) {
@@ -50,7 +49,7 @@ export class ForgotPassword implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   private readonly destroyRef = inject(DestroyRef);
-  t(text: string) { return this.uiLanguage() === 'tr' ? recoveryTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(recoveryTurkish, text) : text; }
   @ViewChild('status') private status?: ElementRef<HTMLElement>;
   readonly message = signal('');
   readonly error = signal('');

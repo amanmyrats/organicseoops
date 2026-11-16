@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { DOCUMENT, JsonPipe } from '@angular/common';
 import { Component, DestroyRef, ElementRef, inject, OnInit, signal, computed, effect } from '@angular/core';
@@ -41,12 +42,11 @@ function statusFrom(value: Record<string, unknown>, org: number, project: number
   selector: 'app-business-profile', imports: [RouterLink, JsonPipe],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="gbp-title">
-      <h1 id="gbp-title">{{ t("Private Google Business Profile reader") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t('Unreviewed Turkish response-only Business Profile interface draft in local development. Stored provider/status values and other screens remain English; bilingual approval is pending.') }}</p> }
+      <h1 id="gbp-title">{{ t("Google Business Profile") }}</h1>
       <p>{{ t('Organization') }} {{ organizationId }} · {{ t('project') }} {{ projectId }} <span lang="">{{ projectName() }}</span></p>
       <p><a [routerLink]="['/app/local', organizationId, projectId]">{{ t("Review customer business facts") }}</a> ·
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Project configuration and ownership") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Checking current project authority.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking current project authority.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (status(); as source) {
@@ -119,12 +119,12 @@ function statusFrom(value: Record<string, unknown>, org: number, project: number
       }
       <button type="button" (click)="load()" [disabled]="busy()">{{ t("Refresh source/status (clears content)") }}</button>
     </section>`,
-  styles: `label {display:block;margin-block:.6rem .2rem} input:not([type=checkbox]),select {max-width:100%;width:min(100%,42rem)} pre {white-space:pre-wrap;overflow-wrap:anywhere} section {overflow-wrap:anywhere} button {margin:.6rem .6rem .6rem 0}`,
+  styles: `label {display:block;margin-block:.6rem .2rem} input:not([type=checkbox]),select {max-width:100%;width:min(100%,42rem)} pre {white-space:pre-wrap;overflow-wrap:anywhere} section {overflow-wrap:anywhere} button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class BusinessProfile implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? businessProfileTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(businessProfileTurkish, text) : text; }
   private readonly document = inject(DOCUMENT); private readonly destroy = inject(DestroyRef);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   private generation = 0; private expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -250,8 +250,8 @@ export class BusinessProfile implements OnInit {
 }
 
 const businessProfileTurkish: Record<string, string> = {
+  "Google Business Profile": "Google İşletme Profili",
   "Private Google Business Profile reader": "Özel Google İşletme Profili okuyucusu",
-  "Unreviewed Turkish response-only Business Profile interface draft in local development. Stored provider/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe yalnızca yanıt sunan İşletme Profili arayüzü taslağı. Kaydedilen sağlayıcı/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Organization": "Kuruluş",
   "project": "proje",
   "Review customer business facts": "Müşteri işletme bilgilerini incele",

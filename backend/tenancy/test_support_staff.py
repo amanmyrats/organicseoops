@@ -161,17 +161,16 @@ class SupportStaffTests(TransactionTestCase):
             part = snapshot.parts.get(source__model="tenancy.SupportRequestUpdate")
             with ZipFile(BytesIO(read_private_artifact(part.storage_key))) as archive:
                 self.assertEqual(json.loads(archive.read("data"))[0]["response"], row.response)
-        with project_artifact_barrier(self.organization.pk, shared=True), transaction.atomic():
-            Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
-            run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-            delete_customer_database_records(run=run)
-            self.assertFalse(SupportRequestUpdate.objects.exists())
-            self.assertFalse(AuditEvent.objects.filter(event_type__startswith="support.").exists())
-            transaction.set_rollback(True)
         Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
         request = RequestFactory().post("/api/account/close/"); request.user = self.owner
         with patch("tenancy.services.did_recently_authenticate", return_value=True): close_personal_access(actor=self.owner, request=request)
         self.assertFalse(SupportRequestUpdate.objects.filter(request_id=self.request_id).exists())
+        # Customer erasure last: it takes its own exclusive artifact admission, outside any caller transaction.
+        Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=timezone.now())
+        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
+        delete_customer_database_records(run=run)
+        self.assertFalse(SupportRequestUpdate.objects.exists())
+        self.assertFalse(AuditEvent.objects.filter(event_type__startswith="support.").exists())
 
     def test_genuine_response_history_cap_complete_ordered_reread_and_date_corruption(self):
         self.update()

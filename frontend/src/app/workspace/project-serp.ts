@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -30,12 +31,11 @@ const text = (value: unknown): value is string => typeof value === 'string';
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="serp-title">
       <h1 id="serp-title">{{ t("Search-result observations and schedules") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project dashboard") }}</a></p>
       <p>{{ t("DataForSEO Google organic observations are separate from webmaster average position. Each paid request observes returned top-ten organic results for one query, location, language and device. This is not a universal or personalized rank. A missing match means not observed here, not unranked.") }}</p>
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading current private project access and history.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current private project access and history.") }}</p> }
       @if (page(); as data) {
         <p>{{ t("Successful tracking history starts") }} {{ data.history_started_at ?? t("with the first successful observation") }}{{ t(". This live endpoint cannot backfill earlier dates. Missed slots remain gaps.") }}</p>
         @if (data.capabilities; as capability) {
@@ -69,7 +69,7 @@ const text = (value: unknown): value is string => typeof value === 'string';
           } @else { <p>{{ t("Paid collection requires current manager access and an active organization allowance. Historical evidence remains available to readers.") }}</p> }
         } @else { <p>{{ t("The platform operator must configure encrypted provider credentials, reviewed capabilities, pricing and a monthly exposure budget in the protected staff interface.") }}</p> }
         <h2>{{ t("Observation history") }}</h2>
-        <ul>@for (job of data.jobs; track job.id) {
+        <ul class="record-list">@for (job of data.jobs; track job.id) {
           <li>{{ t("Observation") }} {{ job.id }} · {{ job.status }} · <span lang="">{{ job.selection.query }}</span> · {{ job.selection.engine }} {{ t("· location") }} {{ job.selection.location_code }}
             · {{ job.selection.language_code }} · {{ job.selection.device }} · {{ job.created_at }}
             <p>{{ t("Request key") }} {{ job.request_key }}. {{ job.attempted ? t("Provider request attempted") : t("No recorded paid attempt") }}{{ t(". Provider-reported cost USD") }}{{ job.reported_cost_usd ?? t("unknown") }}. {{ job.error_category }}
@@ -84,7 +84,7 @@ const text = (value: unknown): value is string => typeof value === 'string';
         } @empty { <li>{{ t("No observations on this page.") }}</li> }</ul>
         @if (data.next_before !== null) { <button type="button" [disabled]="busy()" (click)="load(data.next_before, scheduleBefore)">{{ t("Older observations") }}</button> }
         <h2>{{ t("Finite schedules") }}</h2>
-        <ul>@for (schedule of data.schedules; track schedule.id) {
+        <ul class="record-list">@for (schedule of data.schedules; track schedule.id) {
           <li>{{ t("Schedule") }} {{ schedule.id }} · <span lang="">{{ schedule.sample.query }}</span> · {{ schedule.sample.engine }} · {{ schedule.sample.location_code }}
             · {{ schedule.sample.language_code }} · {{ schedule.sample.device }} · {{ schedule.sample.origin }}
             <p>{{ schedule.enabled ? t("Enabled") : t("Paused") }}{{ t("; expires") }} {{ schedule.expires_at }}{{ t("; next slot") }} {{ schedule.next_run_at ?? t("not enabled") }}{{ t("; queued") }} {{ schedule.queued_occurrences }}/{{ schedule.policy.max_occurrences }}{{ t("; missed") }} {{ schedule.skipped_occurrences }}{{ t(". Total estimated exposure USD") }}{{ schedule.policy.total_max_cost_usd }}. {{ schedule.blocked_reason || schedule.last_error_category }}</p>
@@ -116,20 +116,20 @@ const text = (value: unknown): value is string => typeof value === 'string';
       @if (candidates(); as data) {
         <p>{{ t("Inspected") }} {{ data.inspected_jobs }} {{ t("of at most100 successful observations from the last90 days.") }} {{ data.history_truncated ? t("Older records are excluded.") : '' }}
           {{ t("Domains appear for at least two distinct tracked queries within the same dimensions. This is not market share or proof of competition. Review source observations before adding a competitor in project configuration; this screen adds none automatically.") }}</p>
-        <ul>@for (item of data.candidates; track $index) {
+        <ul class="record-list">@for (item of data.candidates; track $index) {
           <li>{{ item.domain }} · {{ item.engine }} · {{ item.location_code }} · {{ item.language_code }} · {{ item.device }} · {{ item.origin }}{{ t(". Queries:") }} <span lang="">{{ item.queries.join('; ') }}</span>{{ t(". Source observation IDs:") }} {{ item.job_ids.join(', ') }}.</li>
         } @empty { <li>{{ t("No supported overlap candidates in this bounded sample.") }}</li> }</ul>
         @if (data.has_more) { <p>{{ t("Only the first20 candidates are shown.") }}</p> }
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before, scheduleBefore)">{{ t("Refresh current access and history") }}</button>
     </section>`,
-  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:48rem } fieldset { display:grid; gap:.5rem } li { margin-block:1rem } button { margin:.4rem } .table-scroll { overflow:auto } table { border-collapse:collapse } th,td { border:1px solid currentColor; padding:.5rem; text-align:start; vertical-align:top }`,
+  styles: `section { overflow-wrap:anywhere } form { display:grid; gap:.6rem; max-width:48rem } fieldset { display:grid; gap:.5rem } li { margin-block:1rem } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } `,
 })
 export class ProjectSerp implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   textLanguage(text: string) { return Object.hasOwn(serpTurkish, text) ? this.uiLanguage() : 'en'; }
-  t(text: string) { return this.uiLanguage() === 'tr' ? serpTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(serpTurkish, text) : text; }
   @ViewChild('selectionForm') form?: ElementRef<HTMLFormElement>;
   organizationId = 0; projectId = 0; before: number | null = null; scheduleBefore: number | null = null;
   private generation = 0;
@@ -286,7 +286,6 @@ export class ProjectSerp implements OnInit {
 }
 
 const serpTurkish: Readonly<Record<string, string>> = {
-  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
   "Return to project dashboard": "Proje panosuna dön",
   "Search-result observations and schedules": "Arama sonucu gözlemleri ve zamanlamalar",
   "DataForSEO Google organic observations are separate from webmaster average position. Each paid request observes returned top-ten organic results for one query, location, language and device. This is not a universal or personalized rank. A missing match means not observed here, not unranked.": "DataForSEO Google organik gözlemleri, webmaster ortalama konumundan ayrıdır. Her ücretli istek tek sorgu, konum, dil ve cihaz için dönen ilk on organik sonucu gözlemler. Bu evrensel veya kişiselleştirilmiş sıralama değildir. Eşleşmenin eksik olması sıralamasızlık değil, burada gözlenmemiş olmasıdır.",

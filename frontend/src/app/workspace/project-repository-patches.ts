@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -24,15 +25,14 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
   selector: 'app-project-repository-patches', imports: [RouterLink],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="patch-title">
-      <h1 id="patch-title">{{ t("Private repository patch review") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish interface draft in local development. Bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t("Return to repository observations") }}</a> ·
+      <h1 id="patch-title">{{ t("Repository patch review") }}</h1>
+      <p class="back-link"><a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t("Return to repository observations") }}</a> ·
         <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Project actions") }}</a></p>
       <p>{{ t("Store a human-supplied proposal for the exact selected Python source. Repository checks are unrun and patch applicability is unverified. Approval records a human decision for manual handoff. A separately authorized isolated check-script request records its own evidence in repository history. PR creation and deployment require separate authority.") }}</p>
       <p>{{ t("Each draft identifies its origin. Human-supplied diff applicability is unverified. Isolated single-turn agent drafts match the selected source context in memory; that match does not prove a correct or safe fix. Neither origin supplies repository-check evidence.") }}</p>
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message(), noticeValue()) }}</p> }
-      @if (busy()) { <p role="status">{{ t("Loading or recording a private patch decision.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Loading or recording a private patch decision.") }}</p> }
       @if (page(); as data) {
         <p>{{ t("Analysis") }} {{ jobId }} {{ t("· commit") }} <span lang="">{{ data.source.commit_sha }}</span> · <span lang="">{{ data.source.source_path }}</span> {{ t("· source SHA256") }} {{ data.source.source_sha256 }}.</p>
         @if (data.can_manage) {
@@ -53,7 +53,7 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
           </form>
         }
         <h2>{{ t("Patch history") }}</h2>
-        <ul>@for (event of events(); track event.id) {
+        <ul class="record-list">@for (event of events(); track event.id) {
           <li>{{ t("Record") }} {{ event.id }} · {{ event.kind }} {{ t("· actor") }} {{ event.actor_id }} · {{ event.created_at }}.
             <p><span lang="">{{ event.reason }}</span> {{ t("· checks:") }} {{ event.checks }}.</p>
             @if (event.kind === 'draft') {
@@ -77,7 +77,7 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
             <span lang="">{{ review.reason }}</span>{{ t(". Reviewer currently authorized:") }} {{ review.reviewer_current ? t("yes") : t("no") }}.</p>
         } @else { <p>{{ t("Awaiting human review.") }}</p> }
         <button type="button" [disabled]="busy()" (click)="download(selected.draft.id)">{{ t("Refresh source authority and download diff") }}</button>
-        @if (page()?.can_manage && page()?.execution_available && selected.review?.decision === 'approved_for_manual_handoff' && selected.review?.reviewer_current) {
+        @if (page()?.can_manage && page()?.execution_available && selected.review?.decision === 'approved_for_manual_handoff' && selected.review.reviewer_current) {
           <form #checkForm (submit)="runChecks($event)">
             <h3>{{ t("Explicitly run this repository's Python check script") }}</h3>
             <label for="repository-check-entry">{{ t("Exact repository Python check-script path") }}</label>
@@ -93,7 +93,7 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
           <p>{{ t("Repository check execution is disabled until the operator configures its separately reviewed sandbox image and execution gate.") }}</p>
         }
         <p><a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t("Inspect separate check-job outcomes and source fingerprints in repository history") }}</a>{{ t(". Original draft/review records retain their historical checks-unrun acknowledgement.") }}</p>
-        @if (page()?.can_review && page()?.publication_available && selected.review?.decision === 'approved_for_manual_handoff' && selected.review?.reviewer_current) {
+        @if (page()?.can_review && page()?.publication_available && selected.review?.decision === 'approved_for_manual_handoff' && selected.review.reviewer_current) {
           <form #publicationForm (submit)="publish($event)">
             <h3>{{ t("Create one fresh branch and draft pull request") }}</h3>
             <label for="publication-check-job">{{ t("Completed exact-diff repository check job ID") }}</label>
@@ -138,7 +138,7 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
       <p>{{ t("Resubmitting the same unchanged decision reuses its request key. Source changes or revoked access withhold the diff. Text stays private; hiding or leaving this screen clears the displayed diff and form fields.") }}</p>
       <button type="button" [disabled]="busy()" (click)="load()">{{ t("Refresh source and newest history") }}</button>
     </section>`,
-  styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.6rem;max-width:52rem}pre{white-space:pre-wrap;max-height:32rem;overflow:auto;border:1px solid currentColor;padding:1rem}button{margin:.4rem}li{margin-block:1rem}`,
+  styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.6rem;max-width:52rem}pre{white-space:pre-wrap;max-height:32rem}button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }li{margin-block:1rem}`,
 })
 export class ProjectRepositoryPatches implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
@@ -146,7 +146,7 @@ export class ProjectRepositoryPatches implements OnInit {
   readonly noticeValue = signal<string | number | undefined>(undefined);
   textLanguage(text: string) { return Object.hasOwn(repositoryPatchesTurkish, text) ? this.uiLanguage() : 'en'; }
   t(text: string, value?: string | number) {
-    const copy = this.uiLanguage() === 'tr' ? repositoryPatchesTurkish[text] ?? text : text;
+    const copy = this.uiLanguage() === 'tr' ? reviewedText(repositoryPatchesTurkish, text) : text;
     return value === undefined ? copy : copy.replace('{value}', String(value));
   }
   @ViewChild('draftForm') draftForm?: ElementRef<HTMLFormElement>;
@@ -402,7 +402,7 @@ export class ProjectRepositoryPatches implements OnInit {
 }
 
 const repositoryPatchesTurkish: Readonly<Record<string, string>> = {
-  "Unreviewed Turkish interface draft in local development. Bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.",
+  "Repository patch review": "Depo yaması incelemesi",
   "Current project technical finding ID": "Güncel proje teknik bulgu kimliği",
   "Analysis": "Analiz",
   "Draft": "Taslak",

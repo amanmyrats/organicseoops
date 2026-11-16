@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -37,12 +38,11 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="keywords-title">
       <h1 id="keywords-title">{{ t('External keyword discovery and estimates') }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t('Unreviewed Turkish interface draft. Bilingual approval is pending.') }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t('Return to project dashboard') }}</a></p>
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t('Return to project dashboard') }}</a></p>
       <p>{{ t('DataForSEO Labs Google suggestions use a full-text match on the selected seed words. This is a bounded provider database sample, separate from Search Console queries, clicks and Analytics sessions. Suggestions are unapproved research inputs, not automatic keyword or content decisions.') }}</p>
       <p>{{ t('Monthly search volume and USD CPC are provider estimates. Organic keyword difficulty uses DataForSEO’s logarithmic 0–100 score; Ads competition is a separate 0–1 advertising metric. Neither is a universal score, ranking probability or measured project outcome. Device scope and difficulty update time are unavailable.') }}</p>
       <p><a [href]="definition" target="_blank" rel="noopener noreferrer">{{ t('Provider metric definitions (opens a new tab)') }}</a></p>
-      @if (loading()) { <p role="status">{{ t('Loading private keyword access and snapshots.') }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t('Loading private keyword access and snapshots.') }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (page(); as data) {
@@ -68,7 +68,7 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
           } @else { <p>{{ t('New paid collection requires current manager access and an active organization allowance. Historical snapshots remain available to project readers.') }}</p> }
         } @else { <p>{{ t('Keyword collection is disabled until the operator separately reviews Labs access, market/language codes, first20-row pricing and retention/export terms in protected staff configuration. SERP availability does not enable this capability.') }}</p> }
         <h2>{{ t('Dated keyword snapshots') }}</h2>
-        <ul>@for (job of data.jobs; track job.id) {
+        <ul class="record-list">@for (job of data.jobs; track job.id) {
           <li>{{ t('Snapshot') }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · <span lang="">{{ job.selection.seed }}</span> · {{ job.created_at }}
             <p>{{ t('Market/language:') }} <span lang="">{{ job.source.location_label }} ({{ job.selection.location_code }}) · {{ job.source.language_label }} ({{ job.selection.language_code }})</span>.
               {{ t('Request key:') }} <span lang="">{{ job.request_key }}</span>.
@@ -102,7 +102,7 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
           </table></div>
           <h3>{{ t('Only the provider-returned monthly estimates') }}</h3>
           <p>{{ t('Months are individual estimates from this snapshot, not backfilled project measurements or a comparable before/after series. Do not silently compare changed providers, methods, markets, languages or source definitions. No causal trend, traffic or backlink profile is inferred.') }}</p>
-          <ul>@for (row of evidence.rows; track row.keyword) { <li><span lang="">{{ row.keyword }}</span>:
+          <ul class="record-list">@for (row of evidence.rows; track row.keyword) { <li><span lang="">{{ row.keyword }}</span>:
             @if (row.monthly_searches?.length) { <ul>@for (month of row.monthly_searches; track month.year + '-' + month.month) { <li>{{ month.year }}-{{ month.month }}: {{ month.search_volume ?? t('unavailable') }}</li> }</ul> }
             @else { {{ t('Monthly history unavailable; no zero is inferred.') }} }
           </li> }</ul>
@@ -111,13 +111,13 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t('Refresh current access and history') }}</button>
     </section>`,
-  styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.65rem;max-width:50rem}button{margin:.4rem}li{margin-block:.8rem}.table-scroll{overflow:auto}table{border-collapse:collapse}th,td{border:1px solid currentColor;padding:.5rem;text-align:start;vertical-align:top}`,
+  styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.65rem;max-width:50rem}button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }li{margin-block:.8rem}`,
 })
 export class ProjectKeywords implements OnInit {
   readonly definition = DEFINITION;
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? keywordTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(keywordTurkish, text) : text; }
   @ViewChild('selectionForm') form?: ElementRef<HTMLFormElement>;
   organizationId = 0; projectId = 0; before: number | null = null;
   private generation = 0;
@@ -260,7 +260,6 @@ export class ProjectKeywords implements OnInit {
 
 const keywordTurkish: Readonly<Record<string, string>> = {
   'External keyword discovery and estimates': 'Harici anahtar kelime keşfi ve tahminleri',
-  'Unreviewed Turkish interface draft. Bilingual approval is pending.': 'İncelenmemiş Türkçe arayüz taslağı. İki dilde onay bekleniyor.',
   'Return to project dashboard': 'Proje panosuna dön',
   'DataForSEO Labs Google suggestions use a full-text match on the selected seed words. This is a bounded provider database sample, separate from Search Console queries, clicks and Analytics sessions. Suggestions are unapproved research inputs, not automatic keyword or content decisions.': 'DataForSEO Labs Google önerileri, seçilen başlangıç sözcüklerinde tam metin eşleştirmesi kullanır. Bu, Search Console sorguları, tıklamaları ve Analytics oturumlarından ayrı, sınırlı bir sağlayıcı veritabanı örneklemidir. Öneriler onaylanmamış araştırma girdileridir; otomatik anahtar kelime veya içerik kararı değildir.',
   'Monthly search volume and USD CPC are provider estimates. Organic keyword difficulty uses DataForSEO’s logarithmic 0–100 score; Ads competition is a separate 0–1 advertising metric. Neither is a universal score, ranking probability or measured project outcome. Device scope and difficulty update time are unavailable.': 'Aylık arama hacmi ve USD cinsinden tıklama başına maliyet sağlayıcı tahminleridir. Organik anahtar kelime zorluğu DataForSEO’nun logaritmik 0–100 puanını kullanır; Ads rekabeti ayrı bir 0–1 reklam ölçümüdür. Hiçbiri evrensel puan, sıralama olasılığı veya ölçülmüş proje sonucu değildir. Cihaz kapsamı ve zorluk verisinin güncellenme zamanı kullanılamıyor.',

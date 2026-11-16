@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -11,6 +12,7 @@ const sourceLabels = {
   unavailable: 'Connection unavailable', scope_unavailable: 'Current exact project scope unavailable',
   authorization_unavailable: 'Current selected source authorization unavailable',
   exact_origin_attribution_unavailable: 'GA4 exact-origin attribution unavailable; no project reporting evidence',
+  owner_confirmed_stream_mapping: 'GA4 landing pages attributed via an owner-confirmed stream mapping',
 };
 const statusLabels = { idle: 'Idle', running: 'Running', waiting_provider: 'Waiting for provider',
   succeeded: 'Recorded sync succeeded within its bounded coverage', partially_succeeded: 'Partially succeeded',
@@ -20,7 +22,7 @@ const categories = ['', 'quota_limited', 'partial_coverage', 'handler_failed', '
   'source_revoked', 'cancelled', 'malformed_response', 'unclassified_failure'];
 type Sync = { status: keyof typeof statusLabels; quota_state: string; last_attempt_at: string | null;
   last_success_at: string | null; fresh_through: string | null; error_category: string };
-type Row = { connection_id: number; provider: 'google_search_console' | 'google_analytics_4' | 'yandex_webmaster';
+type Row = { connection_id: number; provider: 'google_search_console' | 'google_analytics_4' | 'yandex_webmaster' | 'bing_webmaster';
   connection_state: 'active' | 'disconnected' | 'unavailable'; source_state: keyof typeof sourceLabels; sync: Sync | null };
 type Health = { method_version: string; scope: string; project_id: number; assessed_at: string; rows: Row[]; has_more: boolean };
 
@@ -32,13 +34,13 @@ type Health = { method_version: string; scope: string; project_id: number; asses
       <p>{{ t("Inspect retained connection and sync records. Dates and status do not establish current provider readiness, complete collection, stale integrations or a confirmed SEO regression.") }}</p>
       <p>{{ t("Inspection does not send alerts, save alert consent, reconnect sources, retry synchronization or start paid analysis.") }}</p>
       <button type="button" [disabled]="busy()" (click)="inspect()">{{ t("Inspect / refresh integration metadata") }}</button>
-      @if (busy()) { <p role="status">{{ t("Checking this project's integration metadata.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking this project's integration metadata.") }}</p> }
       @if (error()) { <p role="alert">{{ t("Integration metadata is unavailable for this project. No synchronization or alert was requested.") }}</p> }
       @if (health(); as result) {
         <p>{{ t("Server assessment") }} {{ result.assessed_at }} (UTC).</p>
         @if (!result.rows.length) { <p role="status">{{ t("No retained connections in this view. Missing evidence is not a healthy-integration or zero-outcome result.") }}</p> }
-        <ul>@for (row of result.rows; track row.connection_id) {
-          <li>{{ t("Connection") }} {{ row.connection_id }} · <span lang="en">{{ row.provider === 'google_search_console' ? 'Google Search Console' : row.provider === 'yandex_webmaster' ? 'Yandex Webmaster' : 'Google Analytics 4' }}</span> · {{ t("stored connection state") }} <span lang="en">{{ row.connection_state }}</span>.
+        <ul class="record-list">@for (row of result.rows; track row.connection_id) {
+          <li>{{ t("Connection") }} {{ row.connection_id }} · <span lang="en">{{ row.provider === 'google_search_console' ? 'Google Search Console' : row.provider === 'yandex_webmaster' ? 'Yandex Webmaster' : row.provider === 'bing_webmaster' ? 'Bing Webmaster Tools' : 'Google Analytics 4' }}</span> · {{ t("stored connection state") }} <span lang="en">{{ row.connection_state }}</span>.
             <p>{{ sourceLabel(row.source_state) }}.</p>
             @if (row.sync; as sync) {
               <p>{{ statusLabel(sync.status) }}. {{ t("Recorded quota state:") }} <span lang="en">{{ sync.quota_state }}</span>.</p>
@@ -55,7 +57,7 @@ type Health = { method_version: string; scope: string; project_id: number; asses
         @if (result.has_more) { <p>{{ t("Only the first 50 retained connections by identifier are shown; additional connections exist.") }}</p> }
       }
     </section>`,
-  styles: `section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     li { margin-block: 0.6rem; overflow-wrap: anywhere; }`,
 })
 export class ProjectIntegrationHealth implements OnChanges, OnDestroy {
@@ -63,7 +65,7 @@ export class ProjectIntegrationHealth implements OnChanges, OnDestroy {
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? integrationHealthTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(integrationHealthTurkish, text) : text; }
   readonly health = signal<Health | null>(null);
   readonly busy = signal(false);
   readonly error = signal(false);
@@ -106,15 +108,15 @@ function readHealth(body: Record<string, unknown>, project: number): Health | nu
     if (!row || typeof row !== 'object' || Array.isArray(row)
         || Object.keys(row).sort().join(',') !== 'connection_id,connection_state,provider,source_state,sync'
         || !Number.isSafeInteger(row.connection_id) || row.connection_id <= previous
-        || !['google_search_console', 'google_analytics_4', 'yandex_webmaster'].includes(row.provider)
+        || !['google_search_console', 'google_analytics_4', 'yandex_webmaster', 'bing_webmaster'].includes(row.provider)
         || !['active', 'disconnected', 'unavailable'].includes(row.connection_state)
         || typeof row.source_state !== 'string' || !Object.hasOwn(sourceLabels, row.source_state)) return null;
     previous = row.connection_id;
     if (row.provider === 'google_analytics_4') {
-      if (row.source_state !== 'exact_origin_attribution_unavailable' || row.sync !== null) return null;
+      if (!['exact_origin_attribution_unavailable', 'owner_confirmed_stream_mapping'].includes(row.source_state) || row.sync !== null) return null;
       continue;
     }
-    if (row.source_state === 'exact_origin_attribution_unavailable'
+    if (['exact_origin_attribution_unavailable', 'owner_confirmed_stream_mapping'].includes(row.source_state)
         || row.connection_state !== 'active' && ![row.connection_state, 'reconnect_required'].includes(row.source_state)
         || row.connection_state === 'active' && ['disconnected', 'unavailable'].includes(row.source_state)
         || row.source_state === 'csv_only' && row.sync !== null) return null;
@@ -168,6 +170,7 @@ const integrationHealthTurkish: Readonly<Record<string, string>> = {
   "Current exact project scope unavailable": "Güncel tam proje kapsamı kullanılamıyor",
   "Current selected source authorization unavailable": "Güncel seçili kaynak yetkilendirmesi kullanılamıyor",
   "GA4 exact-origin attribution unavailable; no project reporting evidence": "GA4 tam kaynak kökeni ilişkilendirmesi kullanılamıyor; proje raporlama kanıtı yok",
+  "GA4 landing pages attributed via an owner-confirmed stream mapping": "GA4 açılış sayfaları, sahibin onayladığı akış eşlemesiyle ilişkilendirildi",
   "Idle": "Boşta",
   "Running": "Çalışıyor",
   "Waiting for provider": "Sağlayıcı bekleniyor",

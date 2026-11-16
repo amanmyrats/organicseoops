@@ -4,6 +4,7 @@ from .repository_patches_api import project_repository_patches
 from .serp_api import project_serp, project_serp_overlap
 from .keyword_discovery_api import project_keywords
 from .backlink_index_api import project_backlinks
+from .traffic_estimate_api import project_traffic
 
 from .competitor_date_candidate_api import project_competitor_date_candidates
 from .competitor_api import project_competitor_date_candidate_comparison, project_competitor_headings_structure
@@ -71,6 +72,8 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/repository-analysis/<int:job_id>/patches/<int:draft_id>/", project_repository_patches, name="project-repository-patch"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/", project_backlinks, name="project-backlinks"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/jobs/<int:job_id>/", project_backlinks, name="project-backlink-job"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/", project_traffic, name="project-traffic-estimates"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/jobs/<int:job_id>/", project_traffic, name="project-traffic-estimate-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keywords/", project_keywords, name="project-keywords"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keywords/jobs/<int:job_id>/", project_keywords, name="project-keyword-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/serp/", project_serp, name="project-serp"),

@@ -1134,7 +1134,7 @@ class TenancyTests(TransactionTestCase):
         invitation = OrganizationInvitation.objects.get(pk=created.json()["invitation"]["id"])
         self.assertEqual(invitation.email, invited.email)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("Kuruluş daveti (Türkçe taslak)", mail.outbox[0].subject)
+        self.assertIn("Kuruluş daveti", mail.outbox[0].subject); self.assertNotIn("taslak", mail.outbox[0].subject)  # D458
         self.assertIn(self.organization.name, mail.outbox[0].body)
         self.assertEqual(mail.outbox[0].to, [invited.email])
         token = mail.outbox[0].body.rsplit("#", 1)[1]

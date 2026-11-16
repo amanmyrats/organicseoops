@@ -180,7 +180,7 @@ class GA4BrowserViewsTests(TestCase):
         self.assertEqual(self.post(foreign, path, payload).status_code, 404)
         response = self.post(owner, path, payload)
         self.assertEqual(response.status_code, 409, response.content)
-        self.assertIn("exact HTTPS origin", response.json()["errors"][0]["message"])
+        self.assertIn("Confirm which GA4 web stream serves only this verified origin", response.json()["errors"][0]["message"])  # P06-05c
         self.assertEqual(self.post(owner, path, payload).status_code, 409)
         from jobs.models import JobRun
         self.assertFalse(JobRun.objects.filter(handler="sync_ga4_landing").exists())

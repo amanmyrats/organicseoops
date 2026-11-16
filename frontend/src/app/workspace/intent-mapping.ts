@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -38,11 +39,10 @@ function isReview(value: unknown): value is Review {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="intent-title">
       <h1 id="intent-title">{{ t("Review intent and preferred pages") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish intent-mapping interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a routerLink="/app">{{ t("Return to workspace") }}</a></p>
+      <p class="back-link"><a routerLink="/app">{{ t("Return to workspace") }}</a></p>
       <p><a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Review human-approved action progress and manual change history") }}</a></p>
       <p>{{ t("Queries come from source-limited, complete Search Console CSV findings.") }} <strong>{{ t("These separate exports do not show which page appeared for a query or prove cannibalization.") }}</strong> {{ t("Your chosen page and intent are a human mapping, not a ranking or conversion observation.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Loading current project source and mapping reviews.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project source and mapping reviews.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <p>{{ t("Configured market:") }} <span lang="">{{ market() }}</span>{{ market() ? '' : t('not set') }}. {{ t("Selected SEO languages:") }} <span lang="en">{{ languages().join(', ') }}</span>{{ languages().length ? '' : t('not set') }}.</p>
@@ -148,7 +148,7 @@ function isReview(value: unknown): value is Review {
 export class IntentMapping implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? intentTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(intentTurkish, text) : text; }
   readonly intentKinds = ['unknown', 'informational', 'commercial', 'navigational', 'transactional', 'local', 'mixed'];
   readonly pageKinds = ['unmapped', 'existing_unverified', 'proposed'];
   readonly actionKinds = ['unselected', 'keep', 'refresh', 'merge', 'redirect', 'retire', 'create'];
@@ -361,7 +361,6 @@ export class IntentMapping implements OnInit {
 const intentTurkish: Readonly<Record<string, string>> = {
   "Source-aware intent mapping": "Kaynakları dikkate alan niyet eşlemesi",
   "Review intent and preferred pages": "Niyet ve tercih edilen sayfaları incele",
-  "Unreviewed Turkish intent-mapping interface draft in local development. Stored source/status values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe niyet eşleme arayüzü taslağı. Kayıtlı kaynak/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilli onay bekleniyor.",
   "Return to workspace": "Çalışma alanına dön",
   "Review human-approved action progress and manual change history": "İnsan tarafından onaylanmış eylem ilerlemesini ve elle tutulan değişiklik geçmişini incele",
   "Queries come from source-limited, complete Search Console CSV findings.": "Sorgular, kaynakla sınırlı ve tam Search Console CSV bulgularından gelir.",

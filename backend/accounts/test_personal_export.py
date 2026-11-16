@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from hashlib import sha256
 from tempfile import TemporaryFile
 from unittest.mock import patch
@@ -131,6 +132,14 @@ class PersonalExportTests(TestCase):
             self.assertEqual(client.post(close_url, '{"acknowledge_restricted_identity_retention":true}',
                 content_type="application/json", secure=True, **headers).status_code, 503)
         with override_settings(SELF_SERVICE_ACCOUNT_CLOSURE_ENABLED=True):
+            # P02-06c: closure also needs a published legal policy that enables it.
+            self.assertEqual(client.post(close_url, '{"acknowledge_restricted_identity_retention":true}',
+                content_type="application/json", secure=True, **headers).status_code, 503)
+            from tenancy.legal_policy import publish
+            from tenancy.legal_policy_models import LegalPolicyVersion
+            publish(policy_id=LegalPolicyVersion.objects.create(version=1, created_by=user, legal_entity_name="Example Ltd",
+                legal_contact_email="legal@example.com", confirmation_reference="counsel-2026-10",
+                effective_at=timezone.now() - timedelta(minutes=1), account_closure_enabled=True).pk, actor=user)
             self.assertFalse(client.get("/api/account/closure-status/", secure=True).json()["action_available"])
             self.assertEqual(client.post(close_url, '{"acknowledge_restricted_identity_retention":true}',
                 content_type="application/json", secure=True, **headers).status_code, 409)

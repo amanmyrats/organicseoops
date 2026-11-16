@@ -96,7 +96,7 @@ describe('Dedicated YouTube staff settings', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
       for (const body of [{}, { language: ['tr'], current_ui_language: 'en', current_email_language: 'en' },
-        { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' }]) {
+        { language: 'tr', current_ui_language: 'de', current_email_language: 'tr' }]) {
         api.productLanguage.mockResolvedValue({ status: 200, body });
         const fixture = TestBed.createComponent(YouTubeSettings); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
         expect(fixture.componentInstance.productLanguage()).toBe('en');
@@ -109,9 +109,9 @@ describe('Dedicated YouTube staff settings', () => {
       api.productLanguage.mockResolvedValue({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } });
       const fixture = TestBed.createComponent(YouTubeSettings); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
       expect(fixture.componentInstance.productLanguage()).toBe('tr');
-      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(fixture.nativeElement.querySelector('h2').textContent).toBe('Dedicated YouTube public-search key');
-      expect(fixture.nativeElement.textContent).toContain('Check staff permissions and current MFA.'); fixture.destroy();
+      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('tr');
+      expect(fixture.nativeElement.querySelector('h2').textContent).not.toBe('Dedicated YouTube public-search key');
+      expect(fixture.nativeElement.textContent).toContain(fixture.componentInstance.t('YouTube settings unavailable. Check staff permissions and current MFA.')); fixture.destroy();
     } finally { buildEnvironment.production = production; }
   });
 });

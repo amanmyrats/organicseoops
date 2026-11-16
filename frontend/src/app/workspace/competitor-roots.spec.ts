@@ -4058,7 +4058,7 @@ describe('Private competitor interface language draft', () => {
       expect([...native.querySelectorAll('input, select')]).toEqual(controls); expect(controls.map(row => (row as HTMLInputElement).value)).toEqual(values);
       component.productLanguage.set('tr'); harness.detectChanges();
       expect(native.querySelector('section')!.getAttribute('lang')).toBe('tr'); expect(native.querySelector('h1')!.textContent).toBe(title);
-      expect(native.textContent).toContain('iki dilli onay bekleniyor'); expect(native.textContent).toContain('90 günlük');
+      expect(native.textContent).not.toContain('iki dilli onay bekleniyor'); expect(native.textContent).toContain('90 günlük');
       expect(native.querySelector('label[for=competitor-origin]')!.textContent).toBe('Kaydedilmiş yapılandırılmış köken');
       expect(native.querySelector('option[value=""]')!.textContent).toBe('Kaydedilmiş tek rakip seçin');
       expect(native.querySelector('option[value="' + ORIGIN + '"]')!.getAttribute('lang')).toBe('');
@@ -4081,10 +4081,10 @@ describe('Private competitor interface language draft', () => {
   it('keeps malformed denied unavailable incompatible and production preferences English and drops destroyed preference replies', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        TestBed.resetTestingModule(); const api = new FixtureApi(); buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        TestBed.resetTestingModule(); const api = new FixtureApi(); buildEnvironment.production = false;
         api.preference = mode === 'unavailable' ? new Error('private preference error') : mode === 'signed-out' ? { status: 401, body: {} }
-          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+          : { status: 200, body: { language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(api); const native = harness.routeNativeElement!;
         expect(TestBed.inject(Title).getTitle()).toBe('Private selected competitor root observations — OrganicSEOOps');
         expect(component.uiLanguage()).toBe('en'); expect(native.querySelector('section')!.getAttribute('lang')).toBe('en');

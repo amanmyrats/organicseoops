@@ -90,7 +90,7 @@ class CruxDigestDeliveryTests(TransactionTestCase):
         smtp.assert_called_once()
         subject, body, sender, addresses = smtp.call_args.args
         self.assertEqual(addresses, [self.owner.email])
-        self.assertIn("Türkçe taslak", subject)
+        self.assertNotIn("Türkçe taslak", subject)  # D458: no draft label
         for text in ('İsteğe bağlı belirgin CrUX adayları', '3 metrik-dönem adayı', '%20', '500ms LCP', '50ms INP', '0.05 CLS', 'istatistiksel anlamlılık bilinmiyor', 'yeni analiz çalıştırılmadı'):
             self.assertIn(text, subject + body)
         self.assertIn(f"/app/reports/{self.project.organization_id}/{self.project.pk}", body)
@@ -99,7 +99,7 @@ class CruxDigestDeliveryTests(TransactionTestCase):
         row.refresh_from_db()
         self.assertEqual((row.source_metadata, row.source_fingerprint), original_source)
 
-    @override_settings(DEBUG=False)
+    @override_settings(DEBUG=False, TURKISH_PRODUCTION_SURFACES=frozenset())  # D458: English only when the email surface is off
     def test_default_off_sql_source_scope_and_concurrent_once_only_transport(self):
         get_user_model().objects.filter(pk=self.owner.pk).update(product_language="tr")
         with override_settings(CRUX_ALERT_DELIVERY_ENABLED=False), self.assertNumQueries(0), \
@@ -228,8 +228,16 @@ class CruxDigestDeliveryTests(TransactionTestCase):
         original = delivery._message
         for index, change in enumerate(changes):
             row_id = self.reserve()
+            # A later collection needs artifact admission outside any transaction, so it lands before the send
+            # (as another worker would commit it); every other change happens after the message renders.
+            early = index == 6
+            if early:
+                change()
             def changed(*args):
-                result = original(*args); change(); return result
+                result = original(*args)
+                if not early:
+                    change()
+                return result
             with self.subTest(index=index), patch("jobs.crux_digest_delivery._message", side_effect=changed), \
                     patch("jobs.crux_digest_delivery.send_mail", side_effect=AssertionError("SMTP")):
                 self.assertEqual(self.send(row_id), "skipped")
@@ -295,14 +303,6 @@ class CruxDigestDeliveryTests(TransactionTestCase):
             self.assertNotIn(self.owner.email, json.dumps(exported, cls=DjangoJSONEncoder))
         # The reused parser fixture also owns an unrelated running lab job/reservation; finish it honestly.
         self.assertTrue(_finish(self.job.pk, error="fixture_cleanup"))
-        with project_artifact_barrier(self.organization.pk, shared=True), transaction.atomic():
-            Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=self.assessed)
-            run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-            delete_customer_database_records(run=run)
-            self.assertFalse(ProjectCruxAlertDelivery.objects.filter(project=self.project).exists())
-            self.assertFalse(ProjectCruxEpisodeClaim.objects.filter(project=self.project).exists())
-            self.assertTrue(Project.objects.filter(pk=other_project.pk).exists())
-            transaction.set_rollback(True)
         Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=self.assessed)
         request = RequestFactory().post("/api/account/close/"); request.user = self.owner
         with patch("tenancy.services.did_recently_authenticate", return_value=True):
@@ -311,3 +311,9 @@ class CruxDigestDeliveryTests(TransactionTestCase):
         self.assertFalse(ProjectCruxEpisodeClaim.objects.filter(recipient=self.owner).exists())
         self.assertTrue(ProjectCruxAlertDelivery.objects.filter(pk=other_id).exists())
         self.assertEqual(ProjectCruxEpisodeClaim.objects.filter(recipient=other).count(), 3)
+        # Customer erasure last: it takes its own exclusive artifact admission, outside any caller transaction.
+        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
+        delete_customer_database_records(run=run)
+        self.assertFalse(ProjectCruxAlertDelivery.objects.filter(project=self.project).exists())
+        self.assertFalse(ProjectCruxEpisodeClaim.objects.filter(project=self.project).exists())
+        self.assertTrue(Project.objects.filter(pk=other_project.pk).exists())

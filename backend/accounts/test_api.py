@@ -104,7 +104,7 @@ class AccountApiTests(TestCase):
         self.assertEqual((event.organization_id, event.project_id, event.invitation_id), (None, None, None))
         self.assertRegex(event.request_id, r"^[a-f0-9]{32}$")
 
-    def test_product_language_is_private_per_user_and_does_not_claim_turkish_copy(self):
+    def test_product_language_is_private_per_user_and_reports_served_turkish_surfaces(self):
         self.assertEqual(self.client.get(self.product_language_url, secure=True).status_code, 401)
         person = self.create_verified_user()
         other = self.create_verified_user("other-language@example.com")
@@ -115,14 +115,18 @@ class AccountApiTests(TestCase):
             self.assertEqual(self.request("post", self.product_language_url, data).status_code, 400)
         result = self.request("post", self.product_language_url, {"language": "tr"})
         self.assertEqual(result.status_code, 200)
-        self.assertEqual(result.json(), {"language": "tr", "current_ui_language": "en", "current_email_language": "en"})
+        # D458: agent-authored Turkish is served for the app and email surfaces (on by default).
+        self.assertEqual(result.json(), {"language": "tr", "current_ui_language": "tr", "current_email_language": "tr"})
+        with override_settings(TURKISH_PRODUCTION_SURFACES=frozenset()):
+            self.assertEqual(self.client.get(self.product_language_url, secure=True).json(),
+                {"language": "tr", "current_ui_language": "en", "current_email_language": "en"})
         self.assertEqual(result["Cache-Control"], "private, no-store")
         person.refresh_from_db()
         other.refresh_from_db()
         self.assertEqual((person.product_language, other.product_language), ("tr", "en"))
         with override_settings(DEBUG=True):
             draft = self.client.get(self.product_language_url, secure=True)
-        self.assertEqual(draft.json(), {"language": "tr", "current_ui_language": "en", "current_email_language": "tr"})
+        self.assertEqual(draft.json(), {"language": "tr", "current_ui_language": "tr", "current_email_language": "tr"})
         self.assertEqual(draft["Cache-Control"], "private, no-store")
 
     def test_registration_requires_csrf_and_valid_password_then_stays_unverified(self):

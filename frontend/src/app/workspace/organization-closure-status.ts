@@ -121,7 +121,6 @@ const organizationClosureTurkish: Record<string, string> = {
   "Provider grant revocation confirmed. Check remaining closure status and sources.": "Sağlayıcı yetkisinin kaldırılması doğrulandı. Kalan kapatma durumunu ve kaynakları kontrol edin.",
   "Remote revocation remains unconfirmed; the stored encrypted token remains pending for review.": "Uzak erişimin kaldırılması hâlâ doğrulanmadı; saklanan şifreli belirteç inceleme için beklemede kalır.",
   "Remote revocation outcome unavailable. Review current status before retrying.": "Uzak erişimi kaldırma sonucu kullanılamıyor. Yeniden denemeden önce güncel durumu inceleyin.",
-  "Unreviewed Turkish organization-closure interface draft in local development. Stored source/state values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe kuruluş kapatma arayüzü taslağı. Saklanan kaynak/durum değerleri ve diğer ekranlar İngilizce kalır; iki dilde onay bekleniyor."
 };
 
 @Component({
@@ -130,9 +129,8 @@ const organizationClosureTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="closure-status-title">
       <h1 id="closure-status-title">{{ t("Organization") }} {{ organizationId }} {{ t("retention and closure status") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish organization-closure interface draft in local development. Stored source/state values and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a routerLink="/app">{{ t("Return to organization selection") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Checking current closure permissions and status.") }}</p> }
+      <p class="back-link"><a routerLink="/app">{{ t("Return to organization selection") }}</a></p>
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking current closure permissions and status.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (!loading() && !error() && status(); as record) {
@@ -230,8 +228,7 @@ const organizationClosureTurkish: Record<string, string> = {
     </section>
   `,
   styles: `
-    dt { font-weight: 700; }
-    dd { margin: 0 0 0.65rem; overflow-wrap: anywhere; }
+    dd { overflow-wrap: anywhere; }
   `,
 })
 export class OrganizationClosureStatus implements OnInit {

@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -15,7 +16,7 @@ type Preference = { channel: 'email'; source_family: 'crux_material'; frequency:
       <p>{{ t("This setting belongs only to you in this project, independently of weekly summaries, operational alerts and optional analytics. It does not change required account, security or billing notices.") }}</p>
       <p>{{ t("Saving optional intent does not directly schedule or send mail, collect sources or run paid analysis. Daily intent is not daily sending or confirmation of your current eligibility or live email readiness. Optional discovery uses newest genuine observed sources collected in the previous completed UTC day, after your independent intent, with current verified primary email, project access, suppression, entitlement and related metric-period deduplication checks. Older days are not replayed.") }}</p>
       <p>{{ t("Material candidates require a worsening p75 grade and both at least 20% relative increase and an absolute increase of 500 ms LCP, 50 ms INP or 0.05 unitless CLS. These are product heuristics, not provider noise floors or statistical significance. Original weekly 28-day windows overlap; eligible-day and sample counts remain unknown. Candidates are not confirmed SEO regressions or causal outcomes.") }}</p>
-      @if (busy()) { <p role="status">{{ t("Checking your own CrUX intent.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking your own CrUX intent.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (saved(); as preference) {
         <p>{{ t("Saved CrUX email frequency:") }} <span lang="en">{{ preference.frequency }}</span>.</p>
@@ -38,11 +39,11 @@ type Preference = { channel: 'email'; source_family: 'crux_material'; frequency:
       <h3>{{ t("Your retained CrUX transport history") }}</h3>
       <p>{{ t("Inspect only your own CrUX records in this project. History is not current eligibility, recipient delivery or reading, a confirmed regression or an SEO outcome. Unknown sends are not replayed.") }}</p>
       <button type="button" [disabled]="busy() || historyBusy() || !saved()" (click)="inspectHistory()">{{ t("Inspect / refresh my CrUX history") }}</button>
-      @if (historyBusy()) { <p role="status">{{ t("Checking your retained CrUX transport history.") }}</p> }
+      @if (historyBusy()) { <p role="status" class="is-loading">{{ t("Checking your retained CrUX transport history.") }}</p> }
       @if (historyError()) { <p role="alert">{{ t("Your retained CrUX transport history is unavailable. No send or retry was requested.") }}</p> }
       @if (history(); as retained) {
         @if (!retained.rows.length) { <p role="status">{{ t("No retained own CrUX records. This does not establish delivery or a zero SEO outcome.") }}</p> }
-        <ul>@for (row of retained.rows; track row.id) {
+        <ul class="record-list">@for (row of retained.rows; track row.id) {
           <li>{{ t("Record") }} {{ row.id }} · {{ t("completed collection-coverage day") }} {{ row.day_start }} {{ t("(UTC), not source-period occurrence time") }} · {{ stateLabel(row.state) }}.
             {{ t("Created") }} {{ row.created_at }} (UTC).
             @if (row.attempted_at) { {{ t("Attempt recorded") }} {{ row.attempted_at }} (UTC). }
@@ -53,7 +54,7 @@ type Preference = { channel: 'email'; source_family: 'crux_material'; frequency:
       }
     </section>
   `,
-  styles: `section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     form { display: grid; gap: 0.6rem; max-width: 36rem; } p, label, li { overflow-wrap: anywhere; } li { margin-block: 0.6rem; }`,
 })
 export class ProjectCruxAlertPreference implements OnChanges, OnDestroy {
@@ -61,7 +62,7 @@ export class ProjectCruxAlertPreference implements OnChanges, OnDestroy {
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? cruxAlertTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(cruxAlertTurkish, text) : text; }
   readonly choice = signal<Frequency>('off');
   readonly saved = signal<Preference | null>(null);
   readonly busy = signal(false);

@@ -81,7 +81,7 @@ def _message(delivery, project, recipient):
     counts = delivery.source_metadata["source_counts"]
     link = f"{settings.FRONTEND_ORIGIN}/app/reports/{project.organization_id}/{project.pk}"
     if product_email_language(recipient) == "tr":
-        return ("[OrganicSEOOps] İsteğe bağlı haftalık rapor özeti (Türkçe taslak)",
+        return ("[OrganicSEOOps] İsteğe bağlı haftalık rapor özeti",
                 f"Saklanan bir proje raporu, {delivery.week_start:%Y-%m-%d} tarihinde başlayan tamamlanmış UTC haftasında oluşturuldu. "
                 f"Rapor {counts['findings']} seçilmiş bulgu, {counts['actions']} insan eylem kaydı ve "
                 f"{counts['outcomes']} gözlenen sayfa sonucu kaydı içerir. Bunlar seçilmiş kaynak kayıtlarıdır; tam sağlayıcı "

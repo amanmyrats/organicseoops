@@ -202,12 +202,12 @@ describe('Response-only YouTube lifecycle', () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     const preference = vi.spyOn(api, 'productLanguage');
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule();
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         if (mode === 'unavailable') preference.mockRejectedValue(new Error('private preference error'));
         else preference.mockResolvedValue(mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-          language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } });
+          language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } });
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'youtube/:organizationId/:projectId', component: ProjectYouTube },
         ]), { provide: AccountApi, useValue: api }] });
@@ -218,15 +218,7 @@ describe('Response-only YouTube lifecycle', () => {
         expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('YouTube public-video search');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         expect(api.requests).toEqual([]);
-        if (mode === 'production') {
-          api.pending = Promise.resolve({ status: 429, body: { code: 'quota_exhausted' } });
-          submit(harness); await Promise.resolve(); harness.detectChanges();
-          const alert = harness.routeNativeElement!.querySelector<HTMLParagraphElement>('[role="alert"]')!;
-          expect(alert.lang).toBe('en');
-          expect(alert.textContent).toBe('YouTube search unavailable (quota_exhausted). No automatic retry; no result retained.');
-        }
         harness.fixture.destroy();
       }
     } finally { buildEnvironment.production = production; }

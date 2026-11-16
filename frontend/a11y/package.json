@@ -1,0 +1,13 @@
+{
+  "name": "organicseoops-a11y-audit",
+  "private": true,
+  "type": "module",
+  "description": "P08-06d Playwright + axe-core accessibility audit; kept outside the app lockfile. Written, not run (D437).",
+  "scripts": {
+    "audit": "playwright test --config playwright.config.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.2",
+    "@playwright/test": "1.55.0"
+  }
+}

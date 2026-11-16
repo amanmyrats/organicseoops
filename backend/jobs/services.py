@@ -102,6 +102,11 @@ def _backlink_index_observation(data):
     validate_input(data)
 
 
+def _traffic_estimate(data):
+    from .traffic_estimate import validate_input
+    validate_input(data)
+
+
 def _external_keyword_discovery(data):
     from .keyword_discovery import validate_input
     validate_input(data)
@@ -114,6 +119,11 @@ def _serp_observation(data):
 
 def _yandex_sync(data):
     from integrations.yandex_sync import validate_input
+    return validate_input(data)
+
+
+def _bing_sync(data):
+    from integrations.bing_sync import validate_input
     return validate_input(data)
 
 
@@ -192,8 +202,10 @@ HANDLERS = {
     "collect_serp": _serp_observation,
     "discover_external_keywords": _external_keyword_discovery,
     "collect_backlink_index": _backlink_index_observation,
+    "estimate_organic_traffic": _traffic_estimate,
     "sync_yandex_webmaster": _yandex_sync,
     "import_yandex_webmaster_csv": _yandex_csv,
+    "sync_bing_webmaster": _bing_sync,
     "classify_competitor_heading_topics": _competitor_topics,
     "collect_competitor_lighthouse": _competitor_lab,
     "collect_competitor_page_formats": _competitor_page,
@@ -233,8 +245,10 @@ METHOD_VERSIONS = {
     "collect_serp": "dataforseo-google-top10-v1",
     "discover_external_keywords": "dataforseo-google-keyword-suggestions-v1",
     "collect_backlink_index": "dataforseo-backlink-host-sample-v1",
+    "estimate_organic_traffic": "dataforseo-labs-traffic-estimate-v1",
     "sync_yandex_webmaster": "yandex-site-history-v1",
     "import_yandex_webmaster_csv": "yandex-query-url-csv-v1",
+    "sync_bing_webmaster": "bing-webmaster-stats-v1",
     "classify_competitor_heading_topics": "competitor-heading-topics-v1",
     "collect_competitor_lighthouse": "competitor-lighthouse-collect-v1",
     "collect_competitor_page_formats": "competitor-page-elements-collect-v1",
@@ -281,6 +295,8 @@ def _usage_request(handler, data, config):
         return "repository_analysis", maximum_requests(data)
     if handler == "collect_backlink_index":
         return "dataforseo_backlinks", 1
+    if handler == "estimate_organic_traffic":
+        return "dataforseo_traffic", 1
     if handler == "discover_external_keywords":
         return "dataforseo_keywords", 1
     if handler == "collect_serp":
@@ -295,7 +311,7 @@ def _usage_request(handler, data, config):
         return "diagnostic", 0
     if handler == "verify_project_origin":
         return "passive_security", 0
-    if handler in {"import_search_console_csv", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster"}:
+    if handler in {"import_search_console_csv", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster"}:
         return "source_import", 1
     if handler == "discover_topics":
         return "topic_discovery", len(data["feeds"]) + int(data["connection_id"] is not None) + int(data.get("news") is not None)
@@ -317,7 +333,7 @@ def _usage_request(handler, data, config):
 
 
 def _required_action(handler):
-    return (Action.MANAGE_PROJECT if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+    return (Action.MANAGE_PROJECT if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
             else Action.LAUNCH_JOB)
 
 
@@ -572,6 +588,9 @@ def dispatch_pending(job_id, *, stale_after=None):
             elif job.handler == "analyze_repository":
                 from .tasks import analyze_repository_task
                 task, queue = analyze_repository_task, "repository"
+            elif job.handler == "estimate_organic_traffic":
+                from .tasks import estimate_organic_traffic_task
+                task, queue = estimate_organic_traffic_task, "default"
             elif job.handler == "collect_backlink_index":
                 from .tasks import collect_backlink_index_task
                 task, queue = collect_backlink_index_task, "default"
@@ -584,6 +603,9 @@ def dispatch_pending(job_id, *, stale_after=None):
             elif job.handler == "sync_yandex_webmaster":
                 from .tasks import sync_yandex_task
                 task, queue = sync_yandex_task, "default"
+            elif job.handler == "sync_bing_webmaster":
+                from .tasks import sync_bing_task
+                task, queue = sync_bing_task, "default"
             elif job.handler == "import_bot_logs":
                 task, queue = execute_bot_log_import_task, "default"
             else:
@@ -613,6 +635,9 @@ def execute_job(job_id):
     if JobRun.objects.filter(pk=job_id, handler="analyze_repository").exists():
         from .repository_analysis import execute_analysis
         return execute_analysis(job_id)
+    if JobRun.objects.filter(pk=job_id, handler="estimate_organic_traffic").exists():
+        from .traffic_estimate import execute_estimate
+        return execute_estimate(job_id)
     if JobRun.objects.filter(pk=job_id, handler="collect_backlink_index").exists():
         from .backlink_index import execute_snapshot
         return execute_snapshot(job_id)
@@ -681,6 +706,9 @@ def execute_job(job_id):
         return execute_static_link_collection(job_id)
     if JobRun.objects.filter(pk=job_id, handler="sync_yandex_webmaster").exists():
         from integrations.yandex_sync import execute_sync
+        return execute_sync(job_id)
+    if JobRun.objects.filter(pk=job_id, handler="sync_bing_webmaster").exists():
+        from integrations.bing_sync import execute_sync
         return execute_sync(job_id)
     if JobRun.objects.filter(pk=job_id, handler="import_yandex_webmaster_csv").exists():
         from integrations.yandex_webmaster import execute_import
@@ -806,6 +834,8 @@ def retry_job(*, job, actor, idempotency_key):
             raise ValidationError("Only failed, cancelled or partial jobs can be retried.")
         if current.handler == "analyze_repository":
             raise ValidationError("Repository analysis requires a fresh explicit source selection; cleanup must finish before another attempt.")
+        if current.handler == "estimate_organic_traffic":
+            raise ValidationError("Traffic estimates need a fresh explicit paid selection; unknown requests cannot be retried.")
         if current.handler == "collect_backlink_index":
             raise ValidationError("Backlink collection needs a fresh explicit paid selection; unknown requests cannot be retried.")
         if current.handler == "discover_external_keywords":
@@ -814,6 +844,8 @@ def retry_job(*, job, actor, idempotency_key):
             raise ValidationError("Paid SERP observations require a fresh explicit selection; unknown outcomes are never retried automatically.")
         if current.handler == "sync_yandex_webmaster":
             raise ValidationError("Yandex sync requires a fresh explicit source/window selection.")
+        if current.handler == "sync_bing_webmaster":
+            raise ValidationError("Bing sync requires a fresh explicit source/window selection.")
         if current.handler in {"import_search_console_csv", "import_bot_logs", "import_yandex_webmaster_csv"}:
             raise ValidationError("Source imports require a new source upload instead of generic retry.")
         if current.handler == "discover_topics":

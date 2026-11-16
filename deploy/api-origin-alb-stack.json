@@ -6,11 +6,14 @@
     "PublicSubnetA": { "Type": "AWS::EC2::Subnet::Id" },
     "PublicSubnetB": { "Type": "AWS::EC2::Subnet::Id" },
     "ApiInstanceId": { "Type": "String", "Default": "", "AllowedPattern": "^(i-[0-9a-f]{8,17})?$" },
+    "SecondApiInstanceId": { "Type": "String", "Default": "", "AllowedPattern": "^(i-[0-9a-f]{8,17})?$",
+      "Description": "P15-02: optional second stateless API host; requires managed data services, never a second Beat" },
     "ApiOriginCertificateArn": { "Type": "String" },
     "CloudFrontOriginPrefixListId": { "Type": "String" }
   },
   "Conditions": {
-    "HasApiInstance": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "ApiInstanceId" }, ""] }] }
+    "HasApiInstance": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "ApiInstanceId" }, ""] }] },
+    "HasSecondApiInstance": { "Fn::And": [{ "Condition": "HasApiInstance" }, { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "SecondApiInstanceId" }, ""] }] }] }
   },
   "Resources": {
     "ApiHostSecurityGroup": {
@@ -59,7 +62,9 @@
         "HealthCheckPath": "/api/health/", "HealthCheckProtocol": "HTTP",
         "Matcher": { "HttpCode": "200" },
         "Targets": { "Fn::If": [
-          "HasApiInstance", [{ "Id": { "Ref": "ApiInstanceId" }, "Port": 80 }], { "Ref": "AWS::NoValue" }
+          "HasApiInstance", { "Fn::If": ["HasSecondApiInstance",
+            [{ "Id": { "Ref": "ApiInstanceId" }, "Port": 80 }, { "Id": { "Ref": "SecondApiInstanceId" }, "Port": 80 }],
+            [{ "Id": { "Ref": "ApiInstanceId" }, "Port": 80 }]] }, { "Ref": "AWS::NoValue" }
         ] }
       }
     },

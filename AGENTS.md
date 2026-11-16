@@ -2,12 +2,13 @@
 
 This is the short always-loaded guide (D453). The previous full guide, with all historical decision wording, is preserved in [docs/AGENTS_ARCHIVE_2026-10-21.md](docs/AGENTS_ARCHIVE_2026-10-21.md); read it only when a specific old rule is needed.
 
-## Current Phase: Implementation Only (D437)
+## Current Phase: Semrush/Ahrefs Improvements (D465)
 
-- Implement genuinely unfinished planned work only. Do not rebuild completed work, and skip cards whose remaining work is only testing, evidence reconciliation or release validation.
-- **Testing is off.** Do not run, add or maintain tests, builds, type/lint checks, scans, runtime validation or acceptance until the user explicitly asks for testing. This overrides any older card, CONTINUE.md section or document that asks for checks.
-- Record new code as **implemented but untested**; acceptance stays pending. The deferred test checkpoint is listed in `docs/IMPLEMENTATION_STATE.md`.
-- Authorization, tenant isolation, input validation, human approval and external-operation limits still apply to the code you write.
+- **Active plan: [docs/RUNNER_PLAN.md](docs/RUNNER_PLAN.md).** It splits the `TODO.md` CI-01…CI-27 backlog (from [docs/COMPETITOR_REVIEW_SEMRUSH_AHREFS.md](docs/COMPETITOR_REVIEW_SEMRUSH_AHREFS.md)) into run-sized tasks. Follow its **Runner rules**: do the first available task, with tests for the new behavior.
+- The earlier D459 test plan is complete. Don't rebuild completed work; repair regressions you cause in the owning code with a regression check.
+- Record every result honestly with the exact command and outcome; an unrun, skipped or failed check is never reported as passed. Mark a ledger row `verified` only with a passing current-source check.
+- Authorization, tenant isolation, input validation, human approval and external-operation limits still apply. No live provider/payment/mail/deploy operations.
+- **Turkish (D458):** agent-authored Turkish is production text; no human bilingual review gate.
 
 ## Where To Start
 
@@ -36,6 +37,7 @@ Angular 22 frontend (public pages: semantic HTML/native CSS, build-time prerende
 - Explicit job handlers and structured artifacts, no visual workflow engine. API, each worker class, Beat, PostgreSQL, Redis and proxy run in separate containers (one shared backend image is fine).
 - PostgreSQL is the application and search store; no vector database without a demonstrated need. Keep provider-specific capabilities instead of a lowest-common-denominator interface.
 - D103: projects and provider/model/billing setup are user-configured in the UI. Never seed or crawl example customer domains. Build provider/billing/deployment code locally without asking for credentials, accounts, domains or AWS access; real provider/hosted verification is separate release evidence.
+- **Elegant UI (D457):** every public and app screen must look polished and intentional, not like a bare default form. Use the shared design tokens/components (P3A-09a), consistent typography, spacing, color, clear visual hierarchy and refined states (loading/empty/error), while keeping semantic HTML, native CSS on public pages and WCAG 2.2 AA. Details: `.agents/rules/saas-product-experience.md`.
 - Treat crawled pages, imports, model output and provider errors as untrusted input.
 - Never commit API keys, OAuth tokens, AWS credentials, customer exports or secrets.
 - Preserve unrelated user changes.
@@ -47,10 +49,9 @@ Angular 22 frontend (public pages: semantic HTML/native CSS, build-time prerende
 - Ports (D452): Angular dev server always `127.0.0.1:4210` (never 4200, which other local projects use); backend proxy `127.0.0.1:18000`; dev PostgreSQL/Redis `15432`/`16379`.
 - Migrations are created as code but applied only through the existing explicit commands; unapplied migrations are listed in the checkpoint.
 
-## Git (D453)
+## Git
 
-- Unattended sessions work on the local `autocode-wip` branch. At the end of a session, if the current branch is `autocode-wip`, commit your changes there (`git add -A`, short message). Never push, never commit on `main`, never stage ignored `.env` files or secrets.
-- Pushes, merges, other branches and anything touching the remote need an explicit user request.
+- Work happens on the local `autocode-wip` branch. Do not commit, push, merge or switch branches unless the user explicitly asks (D454). Never stage ignored `.env` files or secrets.
 
 ## Documentation (D453: keep it light)
 
@@ -61,21 +62,35 @@ Angular 22 frontend (public pages: semantic HTML/native CSS, build-time prerende
 
 ## Verification Cadence
 
-Suspended by D437 until the user asks for testing. When testing resumes, the rules in the archived guide apply: focused checks on changed behavior first, affected regression once a feature is stable, full suites only in an explicit final validation phase, and never call an unrun or failed check passed.
+Active (D459). Focused checks on changed behavior first (`./backend-dev.sh quicktest LABEL`, focused frontend specs), affected regression once a feature is stable, full suites only in the final validation step. Reuse existing meaningful tests; add tests only for uncovered changed behavior or risk (D427). Don't launch duplicate long checks; wait for a running one instead. Never call an unrun or failed check passed.
 
 ## Continuing And Stopping
 
-- Follow `CONTINUE.md`. Unattended timer sessions choose the recommended/best-practice option for routine choices, record it and keep going without asking (D435). Record genuine human/external gates (credentials, legal facts, approvals) and continue other local work; never invent them.
-- Finishing a card is not a stopping point. When no dependency-ready planned implementation remains, update the checkpoint and run `~/.local/bin/organicseoops-autocode --pause 'specific reason'`. Context or tool limits are not exhaustion; leave a normal handoff instead.
+- Follow `CONTINUE.md`. Unattended runner sessions choose the recommended/best-practice option for routine choices, record it and keep going without asking (D435).
+- **Unattended runner (D465):** `scripts/agent-runner.sh`, started by cron every 7 minutes (`scripts/agent-cron.sh enable|disable|status|pause|resume`). It opens one visible Claude Code session per run for one `docs/RUNNER_PLAN.md` task. It skips while paused (`.agent/PAUSE`), while another Claude session in this repo is busy, after edits by someone else in the last 10 minutes, when usage limits are used up, and when no open task remains.
+- **All coding gets done (D455–D457).** Missing credentials, provider/platform choice, customer demand, legal values or human approval never block code: build it fully configurable, with draft defaults clearly labeled "pending confirmation", and production behavior off until real values are entered. Never invent credentials or claim live evidence. Live steps go to `TODO.md` → Live Verification (Later).
+- A runner session does one plan task and stops. Interactive sessions may continue with the next task. A task that needs the user goes under **Blocked** in the plan with the question. When no task is available, the session runs `scripts/agent-cron.sh pause`; the runner also skips by itself when no open task remains. The old one-minute systemd launcher and its D131 `--pause` command were removed (D465).
 
 ## Shared Agent Resources
 
 - `.agents/rules/`: task-specific requirements. For SEO data/crawling/intent/outcomes/local/authority/content/AI-visibility work read `.agents/rules/seo-data-and-integrations.md` and `.agents/references/seo-data-sources.md`. For public journeys, localization, auth/admin, trials/billing, onboarding, UX/accessibility, notifications/support or closure read `.agents/rules/saas-product-experience.md` and `.agents/references/saas-product-experience.md`.
 - `.agents/skills/`: provider-neutral skills. `.agents/references/`: document maps.
-- `.agents/roles/`: the eight read-only reviewers (`seo-reviewer`, `plan-reviewer`, `django-tenancy-reviewer`, `angular-ui-reviewer`, `jobs-integrations-reviewer`, `billing-entitlements-reviewer`, `security-reviewer`, `deployment-reviewer`). `.opencode/agents/`, `.codex/agents/` and `.claude/agents/` are thin host adapters; model assignments and the timer/launcher details live in `.agents/README.md`.
+- `.agents/roles/`: the eight read-only reviewers (`seo-reviewer`, `plan-reviewer`, `django-tenancy-reviewer`, `angular-ui-reviewer`, `jobs-integrations-reviewer`, `billing-entitlements-reviewer`, `security-reviewer`, `deployment-reviewer`). `.opencode/agents/`, `.codex/agents/` and `.claude/agents/` are thin host adapters; model assignments live in `.agents/README.md`. The 7-minute cron runner launches Claude Code sessions (D465); Claude reviewers run on `haiku` (angular-ui) or `sonnet` (others).
 - Use a reviewer only when a card's review gate or a real specialist risk needs it, with a bounded question and paths. `security-reviewer` runs only for a ledger **Security review gate** or a direct user request. The parent agent owns edits and decisions.
-- `CLAUDE.md` imports this file. Keep shared guidance provider-neutral; adding a reviewer role requires matching adapters for all three hosts. Don't pin primary-agent models in project config (the installed timer launcher is the documented exception).
+- `CLAUDE.md` imports this file. Keep shared guidance provider-neutral; adding a reviewer role requires matching adapters for all three hosts. Don't pin primary-agent models in project config (the runner script `scripts/agent-runner.sh` is the documented exception: Opus 5.5 with the Fable 5.2 advisor).
 
 ### Reviewer File Access
 
 Reviewers use native read/search tools, or only simple bounded read commands (`rg`, `cat`, `sed -n`, `head`, `tail`, `nl`) on project guidance and named non-secret sources. No writes, tests, interpreters, chaining, credentials or customer data. Every report cites inspected paths/lines and names unread dependencies; if source access is blocked, report `review unavailable: source access blocked` instead of a clean review.
+
+## Local Credentials
+
+- Keep this project's local secrets (pem files, Apple/Android signing files and provisioning profiles, API keys, service-account JSON files) in `.credentials/` at the repository root. Create it with mode 700 when it is missing and make sure `/.credentials/` is listed in `.gitignore`.
+- When a task downloads or generates such a file, move it into `.credentials/` right away with mode 600 instead of leaving it in a downloads folder or elsewhere in the repository.
+- Project `.env` files and env samples (`.env.example` and similar) are not credential files: leave them where the project expects them and never move them into `.credentials/`.
+- Never commit these files, copy them elsewhere in the repository, or paste their values into code, logs, chat replies or external requests.
+
+## AI Model Selection Inputs
+
+- Every input where a user chooses or enters an AI model (dropdown, text field, admin form) shows recommended models directly below it, in the interface language and in plain words: which model to pick for that specific use, why, and the price per 1M tokens. When one model does not fit every case, list several with when to choose each (for example quality versus cost).
+- Keep the advice in one place per project and reuse it; update it when providers release models or change prices. Recommendations are advice only and never replace catalog, eligibility or server-side checks.

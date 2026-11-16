@@ -13,7 +13,8 @@
     "build": "ng build --configuration production && node checks/public-metadata.mjs",
     "test": "ng test --watch=false",
     "check:static": "node --test checks/*.test.mjs",
-    "check": "npm test && npm run build && npm run check:static"
+    "check": "npm test && npm run build && npm run check:static",
+    "audit:a11y": "npm --prefix a11y install --no-audit --no-fund && npm --prefix a11y exec playwright install chromium && npm --prefix a11y run audit"
   },
   "dependencies": {
     "@angular/common": "22.2.2",

@@ -39,7 +39,7 @@ class LinkApi {
       requested_url: this.unsafe ? 'javascript:evil()' : URL };
     const handoff = { ...recovery(project), action_revision: this.changedRecovery ? 3 : 2, target_evidence: destination };
     return { status: 200, body: { organization_id: org, project_id: this.foreign ? 999 : project, policy: 'authority-human-link-v1',
-      can_review: this.canReview, targets: this.canReview && this.current ? [destination] : [],
+      can_review: this.canReview, index_candidates: [], targets: this.canReview && this.current ? [destination] : [],
       recovery_actions: this.canReview && this.current ? [handoff] : [], assignees: this.canReview ? this.assignees.map((id) => ({ id })) : [],
       candidates_has_more: false, has_more: false, source_basis: 'actual_own_target_http_and_separate_page_action_no_external_report',
       sending: 'unavailable', independent_external_verification: 'unavailable', lost_unlinked_links: 'not_established',
@@ -137,9 +137,9 @@ describe('Private literal human link and separate own-target recovery journey', 
     const { harness, component } = await screen({ status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } }); const storage = vi.spyOn(Storage.prototype, 'setItem');
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Özel insan bağlantı ve kurtarma incelemesi — OrganicSEOOps' : 'Private human link and recovery review — OrganicSEOOps');
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
-    expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'İnsan bağlantı bildirimleri ve ayrı hedef kurtarma incelemesi' : 'Human link reports and separate destination recovery review');
+    expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Bağlantı raporları ve kurtarma' : 'Link reports and recovery');
     expect(harness.routeNativeElement!.querySelector('ul')!.getAttribute('aria-label')).toBe(component.t('Latest human link reviews'));
-    expect(harness.routeNativeElement!.textContent).toContain(language === 'tr' ? 'iki dilli onay bekleniyor' : 'No automatic fetch, AI draft, link creation or sending');
+    expect(harness.routeNativeElement!.textContent).not.toContain('iki dilli onay bekleniyor'); if (language === 'en') expect(harness.routeNativeElement!.textContent).toContain('No automatic fetch, AI draft, link creation or sending');
     await submit(harness, fillDraft(harness, 'review_target_recovery', false)); expect(api.commands).toEqual([]);
     const relative = fillDraft(harness); (relative.elements.namedItem('href') as HTMLInputElement).value = '/target';
     await submit(harness, relative); expect(api.commands).toEqual([]); expect(component.error()).toContain('literal independent evidence');
@@ -263,22 +263,21 @@ describe('Private literal human link and separate own-target recovery journey', 
   it('keeps invalid unavailable preferences and fresh production human-link interfaces English without commands', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
         TestBed.resetTestingModule(); api = new LinkApi();
         TestBed.configureTestingModule({ providers: [provideRouter([
           { path: 'links/:organizationId/:projectId', component: AuthorityLinks },
         ]), { provide: AccountApi, useValue: api }] });
-        buildEnvironment.production = mode === 'production';
+        buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { harness, component } = await screen(preference);
         expect(TestBed.inject(Title).getTitle()).toBe('Private human link and recovery review — OrganicSEOOps');
         expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe('en');
-        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Human link reports and separate destination recovery review');
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Link reports and recovery');
         expect(harness.routeNativeElement!.textContent).not.toContain('private preference error');
         expect(harness.routeNativeElement!.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.foreign = true; await component.load(); harness.detectChanges();
         expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toBe('Link history or current project/session authority is unavailable.');
         expect(api.commands).toEqual([]); expect(api.queries).toEqual([]); harness.fixture.destroy();

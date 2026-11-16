@@ -58,7 +58,7 @@ class CustomerInventoryTests(TransactionTestCase):
 
     def test_every_current_model_has_one_checked_ownership_class(self):
         available = {model._meta.label for model in apps.get_models()
-                     if model._meta.app_label in {"accounts", "tenancy", "jobs", "integrations", "providers"}}
+                     if model._meta.app_label in {"accounts", "tenancy", "jobs", "integrations", "providers", "publishing"}}
         groups = [set(CUSTOMER), set(RESTRICTED), set(SECRETS), GLOBAL]
         self.assertEqual(available, set.union(*groups))
         self.assertEqual(sum(len(group) for group in groups), len(available))

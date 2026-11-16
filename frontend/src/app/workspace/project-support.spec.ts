@@ -70,10 +70,11 @@ describe('Own private support requests', () => {
     const buildEnvironment = environment as { production: boolean }, previous = buildEnvironment.production;
     try {
       buildEnvironment.production = true; fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
-      expect(fixture.nativeElement.textContent).toContain('Your private project support requests');
-      expect(select.options[1].textContent).toBe('account billing');
-      expect(fixture.nativeElement.querySelector('h3 span')?.textContent).toBe('received');
+      // D458: production follows the saved language.
+      expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe(language);
+      expect(fixture.nativeElement.textContent).toContain(component.t('Your private project support requests'));
+      expect(select.options[1].textContent).toBe(component.t('account billing'));
+      expect(fixture.nativeElement.querySelector('h3 span')?.textContent).toBe(language === 'tr' ? 'Alındı' : 'received');
       expect(component.detail()?.question).toBe('A plain question');
     } finally { buildEnvironment.production = previous; }
   });

@@ -373,7 +373,7 @@ class RedirectChainPriorityTests(PriorityChecks, TransactionTestCase):
 
 
 @override_settings(STORAGES=TEST_STORAGES, ARTIFACT_ALLOWED_CONTENT_TYPES=frozenset({"text/csv"}))
-class OrdinaryPriorityDigestTests(TestCase):
+class OrdinaryPriorityDigestTests(TransactionTestCase):  # artifact admission must precede any outer transaction
     setUp = ordinary_fixtures.FindingEvidenceTests.setUp
 
     def test_ordinary_review_stays_blank_and_cannot_claim_a_passive_digest(self):

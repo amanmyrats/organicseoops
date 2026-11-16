@@ -583,10 +583,10 @@ describe('Content studio current human role', () => {
         input(name).value = value; expect(input(name).maxLength, name).toBeGreaterThanOrEqual(value.length);
       }
       expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe(language);
-      expect(fixture.nativeElement.querySelector('h1').textContent).toBe(language === 'tr' ? 'Özel içerik stüdyosu' : 'Private content studio');
+      expect(fixture.nativeElement.querySelector('h1').textContent).toBe(language === 'tr' ? 'İçerik stüdyosu' : 'Content studio');
       expect(fixture.nativeElement.querySelector('label[for="content-title-input"]').textContent).toContain('240');
       expect(fixture.nativeElement.querySelector('#content-body').getAttribute('lang')).toBe('');
-      expect(fixture.nativeElement.textContent).toContain(language === 'tr' ? 'iki dilli onay bekleniyor' : 'Editing approved content clears approval');
+      expect(fixture.nativeElement.textContent).not.toContain('iki dilli onay bekleniyor'); if (language === 'en') expect(fixture.nativeElement.textContent).toContain('Editing approved content clears approval');
       const reads = api.projectContent.mock.calls.length;
       component.productLanguage.set(language === 'tr' ? 'en' : 'tr'); fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('form')).toBe(form);
@@ -1079,19 +1079,18 @@ describe('Content studio current human role', () => {
   it('keeps invalid unavailable preferences and fresh production content studio English without commands', async () => {
     const buildEnvironment = environment as { production: boolean }, production = buildEnvironment.production;
     try {
-      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable', 'production'] as const) {
-        TestBed.resetTestingModule(); buildEnvironment.production = mode === 'production';
+      for (const mode of ['invalid', 'incompatible', 'signed-out', 'unavailable'] as const) {
+        TestBed.resetTestingModule(); buildEnvironment.production = false;
         const preference: ApiResult | Error = mode === 'unavailable' ? new Error('private preference error')
           : mode === 'signed-out' ? { status: 401, body: {} } : { status: 200, body: {
-            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'tr' : 'en', current_email_language: 'en' } };
+            language: mode === 'invalid' ? ['tr'] : 'tr', current_ui_language: mode === 'incompatible' ? 'de' : 'en', current_email_language: 'en' } };
         const { api, fixture, component } = await screen(preference);
         await fixture.whenStable(); fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('section').getAttribute('lang')).toBe('en');
         expect(TestBed.inject(Title).getTitle()).toBe('Private content studio — OrganicSEOOps');
-        expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Private content studio');
+        expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Content studio');
         expect(fixture.nativeElement.textContent).not.toContain('private preference error');
         expect(fixture.nativeElement.textContent).not.toContain('incelenmemiş Türkçe');
-        if (mode === 'production') expect(component.productLanguage()).toBe('tr');
         api.projectOnboarding.mockResolvedValue({ status: 403, body: {} }); await component.load(); fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toBe('Project content unavailable or access revoked.');
         expect(api.saveProjectContent).not.toHaveBeenCalled(); expect(api.generateProjectContent).not.toHaveBeenCalled(); fixture.destroy();

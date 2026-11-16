@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -77,7 +78,6 @@ const visibilityPromptsTurkish: Record<string, string> = {
   "Methodology history unavailable; refresh current context.": "Metodoloji geçmişi kullanılamıyor; güncel bağlamı yenileyin.",
   "Immutable human methodology saved. No sample collected, no model selected and no usage consumed.": "Değiştirilemez insan metodolojisi kaydedildi. Örnek toplanmadı, model seçilmedi ve kullanım tüketilmedi.",
   "Review not confirmed. Reload latest revision/current intent; check neutral/branded wording, role and budgets.": "İnceleme doğrulanmadı. Son revizyonu/güncel niyeti yeniden yükleyin; tarafsız/markalı ifadeleri, rolü ve bütçeleri kontrol edin.",
-  "Unreviewed Turkish prompt-methodology interface draft in local development. Human prompts and source context retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe istem metodolojisi arayüzü taslağı. İnsan istemleri ve kaynak bağlamı özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
@@ -85,8 +85,7 @@ const visibilityPromptsTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="visibility-title">
       <h1 id="visibility-title">{{ t("API-text visibility prompt methodology") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish prompt-methodology interface draft in local development. Human prompts and source context retain their original language; bilingual approval is pending.") }}</p> }
-      <p><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
+      <p class="back-link"><a [routerLink]="['/app/dashboard', organizationId, projectId]">{{ t("Return to project evidence") }}</a> ·
         <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Review genuine customer intents") }}</a> ·
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Configure brands, market and SEO languages") }}</a></p>
       <p>{{ t("Native OpenAI Responses API text-only methodology; not consumer ChatGPT observations or global AI visibility. Saving a set never calls a provider, selects a model, reserves usage or schedules work.") }}
@@ -96,13 +95,13 @@ const visibilityPromptsTurkish: Record<string, string> = {
       <p>{{ t("Future samples use one unchanged human-authored prompt per explicit user request, a user-selected standard-access model/account and one internal unit. Repeat only manually, at least 24 hours per set/prompt; no automatic schedule/fallback/retry. No tools, retrieval or citation measurement. Device/location controls are unsupported; requested market/language are human context, not guaranteed applied provider settings. A later sample cannot establish visits or global consumer-chat coverage.") }}</p>
       <p>{{ t("Private prompts and future answers follow the organization's customer export/retention/deletion/backup policy. Provider store:false is not Zero Data Retention; provider abuse monitoring can retain content up to 30 days with legal/safety exceptions, and prompt caches may retain application state up to 24 hours. Keep secrets, personal data and customer exports out of prompts. Actual account terms/privacy and provider readiness remain unverified.") }}
         <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener noreferrer">{{ t("Provider data controls") }}</a>.</p>
-      @if (loading()) { <p role="status">{{ t("Loading current project methodology.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project methodology.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
       @if (ready()) {
         <p>{{ t("Active project:") }} <span lang="">{{ name() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t("). Requested market:") }} <span lang="">{{ market() }}</span>{{ t(". Configured brand aliases:") }} <span [attr.lang]="brands().length ? '' : uiLanguage()">{{ brands().join(', ') || t("not configured") }}</span>{{ t(". Human review is not measured demand or certified neutrality.") }}</p>
         <h2>{{ t("Reviewed prompt sets") }}</h2>
-        <ul>@for (row of sets(); track row.set_id) {
+        <ul class="record-list">@for (row of sets(); track row.set_id) {
           <li><span lang="">{{ row.label }}</span> · <span lang="en">{{ row.language }}</span> {{ t("· revision") }} <span lang="en">{{ row.revision }}</span> · {{ row.source_current ? t("current source context") : t("source/methodology changed") }}
             <button type="button" [disabled]="busy()" (click)="open(row.set_id)">{{ t("Inspect history for") }} <span lang="">{{ row.label }}</span></button></li>
         } @empty { <li>{{ t("No reviewed methodology. No sample/measurement exists.") }}</li> }</ul>
@@ -154,12 +153,12 @@ const visibilityPromptsTurkish: Record<string, string> = {
       }
       <button type="button" [disabled]="busy()" (click)="load()">{{ t("Refresh current project methodology") }}</button>
     </section>`,
-  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]),textarea,select { width:min(100%,42rem); max-width:100% } fieldset { min-width:0 } pre { white-space:pre-wrap } section,li { overflow-wrap:anywhere } button { margin:.6rem .6rem .6rem 0 }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]),textarea,select { width:min(100%,42rem); max-width:100% } fieldset { min-width:0 } pre { white-space:pre-wrap } section,li { overflow-wrap:anywhere } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class VisibilityPrompts implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? visibilityPromptsTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(visibilityPromptsTurkish, text) : text; }
   organizationId = 0; projectId = 0; private generation = 0;
   readonly loading = signal(true); readonly ready = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
   readonly name = signal(''); readonly market = signal(''); readonly brands = signal<string[]>([]); readonly languages = signal<string[]>([]);

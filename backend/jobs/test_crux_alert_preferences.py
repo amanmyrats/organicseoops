@@ -1,4 +1,3 @@
-from tenancy.customer_artifact_barrier import project_artifact_barrier
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from unittest.mock import patch
@@ -128,19 +127,17 @@ class CruxAlertPreferenceTests(TransactionTestCase):
             model_label="jobs.ProjectCruxAlertPreference", after_id=0, through_id=row.pk)
         self.assertEqual([item["user_id"] for item in exported["rows"]], [self.owner.pk])
         self.assertEqual(exported["rows"][0]["frequency"], "daily")
-        with project_artifact_barrier(self.org.pk, shared=True), transaction.atomic():
-            Organization.objects.filter(pk=self.org.pk).update(is_suspended=True, closed_at=timezone.now())
-            run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.org))
-            delete_customer_database_records(run=run)
-            self.assertFalse(ProjectCruxAlertPreference.objects.filter(project_id=self.project.pk).exists())
-            self.assertTrue(ProjectCruxAlertPreference.objects.filter(project=other_project).exists())
-            transaction.set_rollback(True)
         Organization.objects.filter(pk=self.org.pk).update(is_suspended=True, closed_at=timezone.now())
         request = RequestFactory().post("/api/account/close/"); request.user = self.owner
         with patch("tenancy.services.did_recently_authenticate", return_value=True):
             close_personal_access(actor=self.owner, request=request)
         self.assertFalse(ProjectCruxAlertPreference.objects.filter(user=self.owner).exists())
         self.assertTrue(ProjectCruxAlertPreference.objects.filter(user=self.other).exists())
+        # Erasure takes the exclusive artifact barrier itself, so it runs outside any caller transaction.
+        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.org))
+        delete_customer_database_records(run=run)
+        self.assertFalse(ProjectCruxAlertPreference.objects.filter(project_id=self.project.pk).exists())
+        self.assertTrue(ProjectCruxAlertPreference.objects.filter(project=other_project).exists())
 
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "crux-intent-race"}})

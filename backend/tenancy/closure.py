@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from integrations.models import RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant, IntegrationConnection
+from integrations.models import BingWebmasterGrant, BingWebmasterIntent, RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant, IntegrationConnection
 from jobs.models import (JobCancellation, JobRun, JobSchedule, JobStatus,
                          ProjectReportShare, UsageReservation)
 from providers.models import AIProviderAccount, AIProviderSecret, OrganizationPerformanceKey
@@ -63,6 +63,20 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
         if YandexOAuthIntent.objects.filter(organization=organization, status="consumed",
                 yandexoauthgrant__isnull=True, user_reported_revoked_at__isnull=True).exists():
             raise ValidationError("Resolve unknown Yandex token exchanges in the project before closing.")
+        if BingWebmasterGrant.objects.filter(organization=organization, refresh_started_at__isnull=False).exists():
+            raise ValidationError("Resolve unknown Bing token refreshes in the project before closing.")
+        if BingWebmasterIntent.objects.filter(organization=organization, status="consumed",
+                bingwebmastergrant__isnull=True, user_reported_revoked_at__isnull=True).exists():
+            raise ValidationError("Resolve unknown Bing token exchanges in the project before closing.")
+        from publishing.models import WordPressPublication
+        if WordPressPublication.objects.filter(organization=organization, state="sending").exists():
+            raise ValidationError("Wait for the in-flight WordPress publication to finish before closing.")
+        from publishing.meta_models import SocialSchedule
+        if SocialSchedule.objects.filter(organization=organization, state="sending").exists():
+            raise ValidationError("Wait for the in-flight Meta schedule request to finish before closing.")
+        from publishing.site_api_models import SiteApiPublication
+        if SiteApiPublication.objects.filter(organization=organization, state="sending").exists():
+            raise ValidationError("Wait for the in-flight website draft request to finish before closing.")
         now = timezone.now()
         PaddleCheckoutAttempt.objects.filter(organization=organization,
             state=PaddleCheckoutAttempt.State.RESERVED).update(state=PaddleCheckoutAttempt.State.REJECTED)
@@ -84,6 +98,21 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
                 state=IntegrationConnection.State.DISCONNECTED, updated_at=now)
         BusinessProfileOAuthIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)
         YandexOAuthIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now, encrypted_verifier="")
+        BingWebmasterIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)
+        # Bing has no remote revocation endpoint: credentials are deleted locally at closure.
+        from integrations.bing_auth import delete_organization_credentials as delete_bing_credentials
+        delete_bing_credentials(organization, kind="bing_webmaster_deleted_at_closure")
+        # No network inside closure: WordPress application passwords are deleted locally; the customer removes them in WordPress.
+        from publishing.wordpress import delete_organization_connections as delete_wordpress_connections
+        delete_wordpress_connections(organization, evidence="closed_local_delete_only")
+        # Meta tokens are deleted locally; posts already scheduled at Meta stay there until the customer removes them.
+        from publishing.meta import delete_organization_connections as delete_meta_connections
+        from publishing.meta_models import MetaIntent
+        MetaIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)
+        delete_meta_connections(organization, evidence="closed_local_delete_only")
+        # Staff-assigned website connectors stop serving the organization; queued drafts are cancelled.
+        from publishing.site_api import revoke_organization_assignments
+        revoke_organization_assignments(organization, reason="organization_closed")
         RepositoryConsent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now, encrypted_verifier="")
         for model in (GoogleOAuthGrant, GA4OAuthGrant, BusinessProfileOAuthGrant, YandexOAuthGrant, RepositoryGrant):
             model.objects.filter(organization=organization).exclude(state__in=[

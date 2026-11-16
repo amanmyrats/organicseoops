@@ -1,10 +1,14 @@
 FROM python:3.13.15-alpine3.24@sha256:1a63a53928ce53d2b0baf08092a703f4840ac5dfbd61fd48802dbf48e08c801e AS builder
 
 # pip validates the target environment without becoming a runtime dependency.
-COPY requirements.txt /tmp/requirements.txt
+# Development images opt in to test-only packages; production builds leave this false (D460).
+ARG INSTALL_DEV_REQUIREMENTS=false
+COPY requirements.txt requirements-dev.txt /tmp/
 RUN python -m pip install --no-cache-dir pip==26.2.1 \
     && python -m venv --without-pip /opt/venv \
     && python -m pip --python /opt/venv install --no-cache-dir -r /tmp/requirements.txt \
+    && if [ "$INSTALL_DEV_REQUIREMENTS" = "true" ]; then \
+        python -m pip --python /opt/venv install --no-cache-dir -r /tmp/requirements-dev.txt; fi \
     && python -m pip --python /opt/venv check
 
 FROM python:3.13.15-alpine3.24@sha256:1a63a53928ce53d2b0baf08092a703f4840ac5dfbd61fd48802dbf48e08c801e
@@ -28,6 +32,7 @@ COPY tenancy/ ./tenancy/
 COPY jobs/ ./jobs/
 COPY providers/ ./providers/
 COPY integrations/ ./integrations/
+COPY publishing/ ./publishing/
 # Static collection needs settings, not a database or a runtime secret.
 # These environment values exist only for this build command.
 RUN DJANGO_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(50))')" \

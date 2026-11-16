@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -16,7 +17,7 @@ type History = { method_version: string; project_id: number; scope: string; rows
       <h2 id="summary-preference-title">{{ t("Your optional project summary preference") }}</h2>
       <p>{{ t("This setting belongs only to you in this project. Saving a preference does not directly schedule or send mail.") }}</p>
       <p>{{ t("Optional summaries use selected private reports from the previous completed UTC report-creation week, not proof of SEO changes that week. No older-week backlog or paid analysis is started to fill a summary. Access, verified primary email, suppression and entitlement are checked at delivery. This setting does not change required account, security or billing notices.") }}</p>
-      @if (busy()) { <p role="status">{{ t("Checking your current summary preference.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking your current summary preference.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (revision() !== null) {
         <p>{{ t("Saved email frequency:") }} <span lang="en">{{ savedFrequency() }}</span>.</p>
@@ -39,11 +40,11 @@ type History = { method_version: string; project_id: number; scope: string; rows
       <h3>{{ t("Your retained weekly transport history") }}</h3>
       <p>{{ t("Inspect only your own records in this project. History is not current eligibility, recipient delivery or reading, or an SEO outcome. Unknown sends are not replayed.") }}</p>
       <button type="button" [disabled]="busy() || historyBusy() || revision() === null" (click)="inspectHistory()">{{ t("Inspect / refresh my weekly history") }}</button>
-      @if (historyBusy()) { <p role="status">{{ t("Checking your retained weekly transport history.") }}</p> }
+      @if (historyBusy()) { <p role="status" class="is-loading">{{ t("Checking your retained weekly transport history.") }}</p> }
       @if (historyError()) { <p role="alert">{{ t("Your retained weekly transport history is unavailable. No send or retry was requested.") }}</p> }
       @if (history(); as retained) {
         @if (!retained.rows.length) { <p role="status">{{ t("No retained own weekly records. This does not establish delivery or a zero SEO outcome.") }}</p> }
-        <ul>@for (row of retained.rows; track row.id) {
+        <ul class="record-list">@for (row of retained.rows; track row.id) {
           <li>{{ t("Record") }} {{ row.id }} · {{ t("completed report-creation week starting") }} {{ row.week_start }} (UTC) · {{ stateLabel(row.state) }}.
             {{ t("Created") }} {{ row.created_at }} (UTC).
             @if (row.attempted_at) { {{ t("Attempt recorded") }} {{ row.attempted_at }} (UTC). }
@@ -54,7 +55,7 @@ type History = { method_version: string; project_id: number; scope: string; rows
       }
     </section>
   `,
-  styles: `section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     form { display: grid; gap: 0.6rem; max-width: 36rem; }
     li { margin-block: 0.6rem; overflow-wrap: anywhere; }`,
 })
@@ -63,7 +64,7 @@ export class ProjectSummaryPreference implements OnChanges, OnDestroy {
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? summaryTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(summaryTurkish, text) : text; }
   readonly choice = signal<Frequency>('off');
   readonly savedFrequency = signal<Frequency>('off');
   readonly revision = signal<number | null>(null);

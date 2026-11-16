@@ -1,8 +1,10 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, computed, DestroyRef, effect, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 import { AccountApi, AIRoutingPolicyInfo, readAIRoutingPolicy } from '../account/account-api';
 
 type ModelChoice = { id: number; provider_id: number; name: string; identifier: string; max_output_tokens: number | null;
@@ -22,7 +24,6 @@ type AIJob = { id: number; project_id: number; status: string; error_category: s
   routing_source: 'explicit' | 'project' | 'system'; fallback_index: number; usage: AIUsageInfo | null };
 
 const aiTextTurkish: Record<string, string> = {
-  "Unreviewed Turkish AI-text interface draft in local development. Stored status, provider and routing values remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe yapay zekâ metin arayüzü taslağı. Kayıtlı durum, sağlayıcı ve yönlendirme değerleri İngilizce kalır; iki dilli onay bekleniyor.",
   "AI text job": "Yapay zekâ metin işi",
   "AI text": "Yapay zekâ metni",
   "Select a model for this project": "Bu proje için bir model seçin",
@@ -134,11 +135,10 @@ const aiTextTurkish: Record<string, string> = {
     <section [attr.lang]="uiLanguage()" class="workspace-shell" aria-labelledby="ai-text-title">
       <p class="eyebrow">{{ t("AI text") }}</p>
       <h1 id="ai-text-title">{{ t("Select a model for this project") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish AI-text interface draft in local development. Stored status, provider and routing values remain English; bilingual approval is pending.") }}</p> }
       <a routerLink="/app">{{ t("Return to project context") }}</a>
       @if (error()) { <p role="alert" class="form-status error">{{ t(error()) }}</p> }
       @if (message()) { <p role="status">{{ t(message()) }}</p> }
-      @if (loading()) { <p role="status">{{ t("Loading project and available models.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading project and available models.") }}</p> }
       @else if (projectName()) {
         <p class="scope-summary"><strong>{{ t("Active project") }}</strong> <span lang="">{{ projectName() }}</span> ({{ t("organization") }} {{ organizationId }})</p>
         <p>{{ t("Each request reserves at most one trial/internal unit and up to 256 output tokens. Model price evidence is operator-entered; the request's estimated USD ceiling is not a provider-reported actual charge. Missing credentials, unverified price or access tier, or an exhausted trial stops the request. A default exists only after authorized staff or project settings select one.") }}</p>
@@ -154,7 +154,7 @@ const aiTextTurkish: Record<string, string> = {
           } @else {
             <form (submit)="submit($event)">
               <label for="ai-model">{{ t("Model") }}</label>
-              <select id="ai-model" name="model_id" required (change)="selectModel($event)">
+              <select id="ai-model" name="model_id" required aria-describedby="ai-model-help" (change)="selectModel($event)">
                 <option value="">{{ t("Choose a model") }}</option>
                 @if (effectivePolicy()) { <option value="default">{{ t("Use") }} {{ effectivePolicy()!.project_id === null ? t('system') : t('project') }} {{ t("default") }}</option> }
                 @for (model of models(); track model.id) {
@@ -164,6 +164,7 @@ const aiTextTurkish: Record<string, string> = {
                   </option>
                 }
               </select>
+              <p class="field-help" id="ai-model-help">{{ modelAdvice('shortText') }}</p>
               <label for="ai-account">{{ t("Credential account") }}</label>
               <select id="ai-account" name="account_id" [required]="selectedModel() !== null" [disabled]="selectedModel() === null">
                 <option value="">{{ t("Choose an account") }}</option>
@@ -237,7 +238,7 @@ const aiTextTurkish: Record<string, string> = {
           <button type="button" (click)="loadHistory()" [disabled]="busy()">{{ t("Refresh recent requests") }}</button>
           @if (historyFailed()) { <p role="alert">{{ t("Recent requests are unavailable. Retry the refresh.") }}</p> }
           @else if (!history().length) { <p>{{ t("No AI requests have been recorded for this project.") }}</p> }
-          <ul>
+          <ul class="record-list">
             @for (entry of history(); track entry.id) {
               <li>{{ t("Job") }} {{ entry.id }} — <span lang="en">{{ entry.status }}</span>; {{ t("provider request") }} <span lang="en">{{ entry.request_status }}</span>;
                 {{ entry.attempted_units }} {{ t("attempted unit;") }}
@@ -284,7 +285,7 @@ const aiTextTurkish: Record<string, string> = {
 export class AIText implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? aiTextTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(aiTextTurkish, text) : text; }
   readonly loading = signal(true);
   readonly busy = signal(false);
   readonly projectName = signal('');
@@ -368,6 +369,7 @@ export class AIText implements OnInit {
   selectedModelTier() { return this.models().find((row) => row.id === this.selectedModel())?.access_tier ?? 'unknown'; }
   selectedPrivacyPolicy() { return this.models().find((row) => row.id === this.selectedModel())?.privacy_policy_url ?? ''; }
   selectModel(event: Event) { this.selectedModel.set(Number((event.target as HTMLSelectElement).value) || null); }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
 
   private async load(generation: number) {
     const orgId = this.organizationId;

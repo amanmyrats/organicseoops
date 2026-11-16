@@ -722,7 +722,7 @@ def _deliver_invitation(organization, invitation, token):
     subject = "[OrganicSEOOps] Organization invitation"
     body = f"You were invited to {organization.name}. Open this link to accept: {link}"
     if product_email_language(recipient) == "tr":
-        subject = "[OrganicSEOOps] Kuruluş daveti (Türkçe taslak)"
+        subject = "[OrganicSEOOps] Kuruluş daveti"
         body = f"{organization.name} kuruluşuna davet edildiniz. Kabul etmek için bu bağlantıyı açın: {link}"
     try:
         send_mail(

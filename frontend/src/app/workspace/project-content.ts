@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
+import { ModelUse, modelRecommendation } from '../model-recommendations';
 
 type Revision = { id: number; item_id: number; project_id: number; revision: number; brief_id: number;
   title: string; body: string; meta_description: string; kind: string; state: string; reason: string;
@@ -33,8 +34,8 @@ const transitions: Record<string, string[]> = {
 };
 
 const projectContentTurkish: Record<string, string> = {
+  "Content studio": "İçerik stüdyosu",
   "Private content studio": "Özel içerik stüdyosu",
-  "Unreviewed Turkish content studio interface draft in local development. Human text, sources and AI drafts retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe içerik stüdyosu arayüzü taslağı. İnsan metinleri, kaynaklar ve yapay zekâ taslakları özgün dillerini korur; iki dilli onay bekleniyor.",
   "Active project": "Etkin proje",
   ". Plain text only: markup is displayed as text and never executed. Saving, approval and archival never change a live page. Editing approved content clears approval and requires fresh review.": ". Yalnızca düz metin: işaretleme metin olarak gösterilir ve hiçbir zaman çalıştırılmaz. Kaydetme, onay ve arşivleme canlı bir sayfayı değiştirmez. Onaylanmış içeriği düzenlemek onayı kaldırır ve yeni inceleme gerektirir.",
   "Inspect sourced briefs": "Kaynaklı içerik özetlerini inceleyin",
@@ -168,13 +169,12 @@ const projectContentTurkish: Record<string, string> = {
   selector: 'app-project-content', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="content-title">
-      <h1 id="content-title">{{ t("Private content studio") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish content studio interface draft in local development. Human text, sources and AI drafts retain their original language; bilingual approval is pending.") }}</p> }
+      <h1 id="content-title">{{ t("Content studio") }}</h1>
       <p>{{ t("Active project") }} <span lang="">{{ projectName() }}</span>{{ t(". Plain text only: markup is displayed as text and never executed. Saving, approval and archival never change a live page. Editing approved content clears approval and requires fresh review.") }}</p>
       <p><a [routerLink]="['/app/briefs', organizationId, projectId]">{{ t("Inspect sourced briefs") }}</a> ·
         <a [routerLink]="['/app/research', organizationId, projectId]">{{ t("Inspect research evidence") }}</a> ·
         <a [routerLink]="['/app/content-lifecycle', organizationId, projectId]">{{ t("Review existing-content expertise, facts and lifecycle proposals") }}</a></p>
-      @if (loading()) { <p role="status">{{ t("Loading current project content.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current project content.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()" tabindex="-1" id="content-error">{{ t(error()) }}</p><button (click)="load()" type="button">{{ t("Reload current project") }}</button> }
       @if (saveError()) { <p role="alert" [attr.lang]="t(saveError()) === saveError() ? 'en' : uiLanguage()" tabindex="-1" id="content-save-error">{{ t(saveError()) }}</p> }
       @if (!loading() && !error()) {
@@ -182,7 +182,7 @@ const projectContentTurkish: Record<string, string> = {
           <h2 id="content-inventory-title">{{ t("Content records") }}</h2>
           <button type="button" (click)="newItem()" [disabled]="busy()">{{ t("Start another content record") }}</button>
           @if (!items().length) { <p>{{ t("No content record exists in this inventory page. Start from a private sourced brief.") }}</p> }
-          <ul>@for (row of items(); track row.item_id) {
+          <ul class="record-list">@for (row of items(); track row.item_id) {
             <li><span lang="">{{ row.title }}</span> · <span lang="en">{{ row.kind }}</span> · <span lang="en">{{ row.state }}</span> {{ t("· revision") }} {{ row.revision }}
               <button type="button" (click)="open(row.item_id)" [disabled]="busy()">{{ t("Inspect record") }} <span lang="en">{{ row.item_id }}</span></button></li>
           }</ul>
@@ -258,10 +258,11 @@ const projectContentTurkish: Record<string, string> = {
                 }
               </select>
               <label for="generation-model">{{ t("Your selected structured-output model") }}</label>
-              <select lang="" id="generation-model" name="model_id" required (change)="selectedModel.set(+$any($event.target).value)">
+              <select lang="" id="generation-model" name="model_id" required aria-describedby="generation-model-help" (change)="selectedModel.set(+$any($event.target).value)">
                 <option value="" [attr.lang]="uiLanguage()">{{ t("Choose model; prices and capabilities are checked by the server") }}</option>
                 @for (model of models(); track model.id) { <option lang="" [value]="model.id" [disabled]="!model.price_known || model.access_tier === 'unknown'">{{ model.name }} · {{ model.access_tier }} · {{ model.price_known ? t("operator price recorded") : t("price unavailable") }}</option> }
               </select>
+              <p class="field-help" id="generation-model-help">{{ modelAdvice('drafting') }}</p>
               <label for="generation-account">{{ t("Scoped provider account") }}</label>
               <select lang="" id="generation-account" name="account_id" required><option value="" [attr.lang]="uiLanguage()">{{ t("Choose provider account") }}</option>
                 @for (account of generationAccounts(); track account.id) { <option lang="" [value]="account.id">{{ account.label }} · {{ account.source }}</option> }
@@ -280,7 +281,7 @@ const projectContentTurkish: Record<string, string> = {
           } @else { <p>{{ t("Generation unavailable: writing permission, sourced brief, configured capable model and scoped provider account are required. Manual content remains available.") }}</p> }
           <h3>{{ t("Recent generation jobs") }}</h3>
           @if (!generationJobs().length) { <p>{{ t("No generation job is recorded in this project.") }}</p> }
-          <ul>@for (job of generationJobs(); track job.id) {
+          <ul class="record-list">@for (job of generationJobs(); track job.id) {
             <li>{{ t("Job") }} <span lang="en">{{ job.id }}</span> · <span lang="en">{{ job.kind }}</span> · <span [attr.lang]="job.platform ? 'en' : uiLanguage()">{{ job.platform || t("brief draft") }}</span> · <span lang="en">{{ job.status }}</span>
               <button type="button" (click)="inspectGeneration(job.id)" [disabled]="busy()">{{ t("Refresh generation") }} <span lang="en">{{ job.id }}</span></button></li>
           }</ul>
@@ -314,7 +315,7 @@ const projectContentTurkish: Record<string, string> = {
           </section>
           <section aria-labelledby="content-history-title">
             <h2 id="content-history-title">{{ t("Immutable revision history and comparison") }}</h2>
-            <ul>@for (old of history(); track old.id) {
+            <ul class="record-list">@for (old of history(); track old.id) {
               <li>{{ t("Revision") }} {{ old.revision }} · <span lang="en">{{ old.state }}</span> · <span lang="en">{{ old.created_at }}</span> · <span lang="">{{ old.reason }}</span>
                 <button type="button" (click)="comparison.set(old)">{{ t("Compare revision") }} <span lang="en">{{ old.revision }}</span> {{ t("to current") }}</button></li>
             }</ul>
@@ -331,7 +332,7 @@ const projectContentTurkish: Record<string, string> = {
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
     </section>
   `,
-  styles: `section{overflow-wrap:anywhere}label{display:block;margin-block:.8rem .2rem}input:not([type=checkbox]),textarea,select{width:min(100%,46rem);max-width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;border:1px solid #71818a;padding:1rem}button{margin:.5rem .5rem .5rem 0}`,
+  styles: `section{overflow-wrap:anywhere}label{display:block;margin-block:.8rem .2rem}input:not([type=checkbox]),textarea,select{width:min(100%,46rem);max-width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }`,
 })
 export class ProjectContent implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
@@ -340,6 +341,7 @@ export class ProjectContent implements OnInit {
   textLanguage(text: string) {
     return Object.hasOwn(projectContentTurkish, text) || this.messageDraft()?.message === text ? this.uiLanguage() : 'en';
   }
+  modelAdvice(use: ModelUse) { return modelRecommendation(use, this.uiLanguage()); }
   t(text: string) {
     if (this.textLanguage(text) !== 'tr') return text;
     const draft = this.messageDraft();

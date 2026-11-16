@@ -60,25 +60,10 @@ const homeTurkish: Record<string, string> = {
           <h1 id="home-title">{{ t("Turn client-site evidence into clearer SEO decisions.") }}</h1>
           <p class="intro">{{ t("A workspace in development for agency teams that audit client sites, review source evidence and plan what to improve next.") }}</p>
           <p>{{ t("Technical checks, project separation and selected source connections are tested locally. Prioritized findings, outcomes and a customer-ready paid offer are still being built.") }}</p>
-          <nav [attr.aria-label]="t('Development preview navigation')">
+          <p class="hero-actions">
             <a class="button-link" routerLink="/account/register" (click)="analytics.observe('public_cta_selected', 'public_trial_cta')">{{ t("Explore account registration") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/terms' : '/preview/terms'">{{ t("Read product terms and responsibilities") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/privacy' : '/preview/privacy'">{{ t("Read privacy and data choices") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/cancellation' : '/preview/cancellation'">{{ t("Read cancellation and retained access") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/data-handling' : '/preview/data-handling'">{{ t("Read data handling and current limits") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/accessibility' : '/preview/accessibility'">{{ t("Read accessibility target and evidence") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/contact' : '/preview/contact'">{{ t("Read contact and support limits") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/pricing' : '/preview/pricing'">{{ t("Read planned pricing and limits") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/content-and-keywords' : '/preview/content-and-keywords'">{{ t("Read the content and keyword workflow") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/seo-opportunities' : '/preview/seo-opportunities'">{{ t("Read the opportunity review workflow") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/airport-transfer-seo' : '/preview/airport-transfer-seo'">{{ t("Read the airport-transfer use case") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr' : '/preview'">{{ t("What is available in this preview?") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/technical-seo-audits' : '/preview/technical-seo-audits'">{{ t("Read technical audit evidence limits") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/data-sources' : '/preview/data-sources'">{{ t("Inspect source scope and readiness") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/seo-agencies' : '/preview/seo-agencies'">{{ t("Read the agency team workflow") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/help' : '/preview/help'">{{ t("Read help and methodology") }}</a>
-            <a [routerLink]="language === 'tr' ? '/preview/tr/sample-report' : '/sample-report'">{{ t("Inspect a synthetic action example") }}</a>
-          </nav>
+            <a routerLink="/account/login">{{ t("Sign in") }}</a>
+          </p>
         </div>
         <aside [attr.aria-label]="t('How the proposed workflow treats evidence')">
           <p class="kicker">{{ t("Proposed workflow") }}</p>
@@ -90,6 +75,24 @@ const homeTurkish: Record<string, string> = {
           <p>{{ t("This is a workflow illustration, not customer results or a live report.") }}</p>
         </aside>
       </section>
+      <nav class="link-grid explore" [attr.aria-label]="t('Development preview navigation')">
+        <a [routerLink]="language === 'tr' ? '/preview/tr/terms' : '/preview/terms'">{{ t("Read product terms and responsibilities") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/privacy' : '/preview/privacy'">{{ t("Read privacy and data choices") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/cancellation' : '/preview/cancellation'">{{ t("Read cancellation and retained access") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/data-handling' : '/preview/data-handling'">{{ t("Read data handling and current limits") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/accessibility' : '/preview/accessibility'">{{ t("Read accessibility target and evidence") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/contact' : '/preview/contact'">{{ t("Read contact and support limits") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/pricing' : '/preview/pricing'">{{ t("Read planned pricing and limits") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/content-and-keywords' : '/preview/content-and-keywords'">{{ t("Read the content and keyword workflow") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/seo-opportunities' : '/preview/seo-opportunities'">{{ t("Read the opportunity review workflow") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/airport-transfer-seo' : '/preview/airport-transfer-seo'">{{ t("Read the airport-transfer use case") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr' : '/preview'">{{ t("What is available in this preview?") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/technical-seo-audits' : '/preview/technical-seo-audits'">{{ t("Read technical audit evidence limits") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/data-sources' : '/preview/data-sources'">{{ t("Inspect source scope and readiness") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/seo-agencies' : '/preview/seo-agencies'">{{ t("Read the agency team workflow") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/help' : '/preview/help'">{{ t("Read help and methodology") }}</a>
+        <a [routerLink]="language === 'tr' ? '/preview/tr/sample-report' : '/sample-report'">{{ t("Inspect a synthetic action example") }}</a>
+      </nav>
       <section class="context" aria-labelledby="context-title">
         <h2 id="context-title">{{ t("Built around separate client projects") }}</h2>
         <p>{{ t("Agencies can organize sites and team access by project. The current development build uses bounded work and keeps missing data distinct from measured results.") }}</p>
@@ -98,20 +101,25 @@ const homeTurkish: Record<string, string> = {
     </div>
   `,
   styles: `
-    .home-draft { color: #182b36; }
-    .hero { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(17rem, 0.8fr); gap: clamp(2rem, 6vw, 5rem); align-items: center; }
-    .kicker { color: #075d70; font-size: 0.8rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
-    h1 { max-width: 16ch; margin: 1rem 0 1.5rem; font-size: clamp(2.5rem, 6vw, 4.5rem); }
-    .intro { font-size: clamp(1.15rem, 2vw, 1.4rem); font-weight: 600; }
-    nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; margin-block: 2rem; }
-    aside { padding: clamp(1.2rem, 3vw, 2rem); border: 1px solid #b9cfd5; border-radius: 1rem; background: #eaf4f2; }
-    aside ol { display: grid; gap: 1.1rem; margin: 1.2rem 0; padding-left: 1.5rem; }
-    aside li { padding-left: 0.3rem; }
+    .home-draft > nav:first-child { display: flex; gap: var(--space-2); color: var(--color-text-subtle); font-size: var(--text-sm); }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(16rem, 0.75fr); gap: clamp(var(--space-8), 6vw, var(--space-16)); align-items: center; margin-block: var(--space-8) var(--space-12); }
+    h1 { max-width: 15ch; margin: var(--space-2) 0 var(--space-6); font-size: var(--text-display); letter-spacing: -0.035em; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); margin-top: var(--space-8); }
+    .hero-actions .button-link { min-height: 3rem; padding-inline: var(--space-6); font-size: var(--text-base); }
+    .hero-actions a:not(.button-link) { font-weight: var(--weight-semibold); }
+    aside { padding: clamp(var(--space-5), 3vw, var(--space-8)); border: 1px solid var(--color-border); border-radius: var(--radius-xl);
+      background: linear-gradient(160deg, var(--color-accent-soft), var(--color-surface) 70%); box-shadow: var(--shadow-md); }
+    aside ol { display: grid; gap: var(--space-5); margin: var(--space-5) 0; padding: 0; list-style: none; counter-reset: step; }
+    aside li { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0 var(--space-3); counter-increment: step; }
+    aside li::before { content: counter(step); grid-row: span 2; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%;
+      color: var(--color-on-accent); background: var(--color-accent); font-size: var(--text-sm); font-weight: var(--weight-bold); }
     aside li strong, aside li span { display: block; }
-    aside li span { color: #405962; }
-    aside > p:last-child { margin-bottom: 0; font-size: 0.9rem; }
-    .context { margin-top: clamp(3rem, 8vw, 6rem); padding-top: 1.5rem; border-top: 1px solid #c8d5db; }
-    .context h2 { max-width: 24ch; line-height: 1.25; font-size: clamp(1.6rem, 3vw, 2.3rem); }
+    aside li span { color: var(--color-text-muted); font-size: var(--text-sm); }
+    aside > p:last-child { margin-bottom: 0; color: var(--color-text-subtle); font-size: var(--text-xs); }
+    .explore { margin-block: 0 var(--space-12); }
+    .context { padding: clamp(var(--space-6), 4vw, var(--space-10)); border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-surface); }
+    .context h2 { max-width: 24ch; margin-top: 0; font-size: var(--text-2xl); }
+    .context p:last-child { margin-bottom: 0; }
     @media (max-width: 48rem) { .hero { grid-template-columns: 1fr; } }
   `,
 })

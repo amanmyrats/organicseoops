@@ -85,7 +85,6 @@ const organizationExportTurkish: Record<string, string> = {
   "Page downloaded. Continue until this model window is exhausted.": "Sayfa indirildi. Bu model aralığı bitene kadar devam edin.",
   "This selected model window ended. Other models and private artifacts must be exported separately.": "Seçilen model aralığı sona erdi. Diğer modeller ve özel dosyalar ayrı ayrı dışa aktarılmalıdır.",
   "Record download unavailable; refresh the inventory and verify current permission.": "Kayıt indirme kullanılamıyor; envanteri yenileyin ve güncel izni doğrulayın.",
-  "Unreviewed Turkish organization-export interface draft in local development. Stored model/state/source values and other screens remain English; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe kuruluş dışa aktarma arayüzü taslağı. Saklanan model/durum/kaynak değerleri ve diğer ekranlar İngilizce kalır; iki dilde onay bekleniyor."
 };
 
 @Component({
@@ -94,10 +93,9 @@ const organizationExportTurkish: Record<string, string> = {
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="export-title">
       <h1 id="export-title">{{ t("Organization") }} {{ organizationId }} {{ t("customer-data export inventory") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish organization-export interface draft in local development. Stored model/state/source values and other screens remain English; bilingual approval is pending.") }}</p> }
-      <p><a routerLink="/app">{{ t("Return to organization selection") }}</a></p>
+      <p class="back-link"><a routerLink="/app">{{ t("Return to organization selection") }}</a></p>
       <p>{{ t("This owner-only inventory lists current record counts and visible private storage objects, not a complete or immutable organization export. Downloaded record pages omit credentials and bearer fields; source artifacts are separate private downloads. Billing/security audit records remain restricted. Do not close an organization on the assumption that this inventory proves every copy was exported or deleted.") }}</p>
-      @if (loading()) { <p role="status">{{ t("Checking current organization export permission.") }}</p> }
+      @if (loading()) { <p role="status" class="is-loading">{{ t("Checking current organization export permission.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="textLanguage(error())">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
         <section aria-labelledby="archive-title">
@@ -118,7 +116,7 @@ const organizationExportTurkish: Record<string, string> = {
           @if (snapshotHistoryError()) { <p role="status" [attr.lang]="textLanguage(snapshotHistoryError())">{{ t(snapshotHistoryError()) }}</p> }
           @if (snapshotHistory().length) {
             <p>{{ t("Recent private captures (including uncertain earlier requests):") }}</p>
-            <ul>
+            <ul class="record-list">
               @for (item of snapshotHistory(); track item.id) {
                 <li>{{ t("Snapshot") }} {{ item.id }} · <span lang="en">{{ item.state }} · {{ item.created_at }}</span>
                   @if (item.expires_at) {
@@ -201,8 +199,8 @@ const organizationExportTurkish: Record<string, string> = {
     </section>
   `,
   styles: `
-    section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; overflow-wrap: anywhere; }
-    label, button, select { display: block; margin-block: 0.5rem; }
+    section { margin-block: 1.2rem; border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
+    label, select { display: block; margin-block: 0.5rem; }
     input { width: 7rem; }
   `,
 })

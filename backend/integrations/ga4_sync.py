@@ -34,9 +34,13 @@ class GA4OriginAttributionUnavailable(ValidationError):
     pass
 
 
-def _require_exact_origin_reporting(_origin):
-    # ponytail: GA4 hostname + landing path cannot prove scheme/port; enable only with a verified exact-origin report grain.
-    raise GA4OriginAttributionUnavailable("GA4 exact-origin landing attribution is unavailable.")
+def _require_stream_mapping(connection, origin, reference):
+    """GA4 hostname cannot prove scheme/port; P06-05c requires a current owner/admin stream→origin confirmation."""
+    from .ga4_mapping import active_mapping, mapping_reference
+    mapping = active_mapping(connection, origin)
+    if mapping is None or (reference is not None and mapping_reference(mapping) != reference):
+        raise GA4OriginAttributionUnavailable("GA4 landing attribution needs a current owner-confirmed stream mapping.")
+    return mapping
 
 
 def validate_ga4_sync_input(data):
@@ -68,10 +72,10 @@ def _source(*, project, organization, data, config):
         or connection.external_property_id != grant.property_id
         or config != {"grant_revision": grant.revision, "property_id": grant.property_id,
                       "origin": grant.selected_origins[0], "currency": connection.currency,
-                      "timezone": connection.timezone}
+                      "timezone": connection.timezone, "stream_mapping": config.get("stream_mapping")}
         or urlsplit(grant.selected_origins[0]).hostname != data["hostname"]):
         raise PermissionDenied
-    _require_exact_origin_reporting(grant.selected_origins[0])
+    _require_stream_mapping(connection, grant.selected_origins[0], config.get("stream_mapping"))
     return connection, grant
 
 
@@ -95,8 +99,10 @@ def queue_ga4_landing_sync(*, project, actor, connection, grant, day, idempotenc
         today = timezone.now().astimezone(ZoneInfo(connection.timezone)).date()
         if not today - timedelta(days=90) <= day <= today - timedelta(days=3):
             raise ValidationError("Choose one aged GA4 reporting day within 90 days.")
+        from .ga4_mapping import mapping_reference
         config = {"grant_revision": grant.revision, "property_id": connection.external_property_id,
-                  "origin": origin, "currency": connection.currency, "timezone": connection.timezone}
+                  "origin": origin, "currency": connection.currency, "timezone": connection.timezone,
+                  "stream_mapping": mapping_reference(_require_stream_mapping(connection, origin, None))}
         _source(project=project, organization=organization, data=data, config=config)
         cursor = SyncCursor.objects.select_for_update().filter(connection=connection, project=project).first()
         if cursor and cursor.retry_after and cursor.retry_after > timezone.now():
@@ -155,6 +161,8 @@ def _finish(job_id, error=""):
                       "source_coverage": ("ga4_organic_session_channel_hostname_filtered"
                           if job.input_snapshot["report_kind"] == "organic_search" else
                           "hostname_filtered_reporting_gaps_unknown") if pages else "unavailable",
+                      "attribution": "attributed_via_owner_confirmed_stream_mapping" if pages else "unavailable",
+                      "stream_mapping": job.config_snapshot.get("stream_mapping"),
                       "sampling_or_threshold_gaps": any(
                           page.result["coverage"][key] for page in pages
                           for key in ("sampled", "thresholded", "other_row_loss")) if pages else None}
@@ -295,9 +303,12 @@ def _execute(job_id, refresh, get_property, list_streams, check_compatibility, r
                 streams_response = payload
                 candidate = eligible_ga4_property(project=current.project, user=current.actor,
                     property_id=property_id, property_response=property_response, streams_response=streams_response)
+                from .ga4_mapping import stream_matches
                 if (origin not in candidate["matched_origins"] or candidate["currency"] != connection.currency
-                    or candidate["timezone"] != connection.timezone):
-                    raise ValidationError("GA4 property origin or metric context changed.")
+                    or candidate["timezone"] != connection.timezone
+                    or not stream_matches(streams_response, _require_stream_mapping(
+                        connection, origin, current.config_snapshot.get("stream_mapping")))):
+                    raise ValidationError("GA4 property origin, mapped stream or metric context changed.")
             elif sequence == 3 and payload is not True:
                 raise ValidationError("GA4 report columns are unavailable.")
             elif sequence in {4, 5}:

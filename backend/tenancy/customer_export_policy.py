@@ -7,6 +7,9 @@ from django.core.exceptions import ValidationError
 
 
 def reviewed_copy_lifetime():
+    from .legal_policy import policy_reference, retention_days
+    if policy_reference():  # A published legal policy (P02-06c) supersedes the environment values.
+        return policy_reference(), timedelta(days=retention_days("export_copies"))
     reference = settings.CUSTOMER_EXPORT_COPY_POLICY_REFERENCE
     days = settings.CUSTOMER_EXPORT_COPY_LIFETIME_DAYS
     if reference == "" and days == 0:

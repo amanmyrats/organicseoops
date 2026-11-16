@@ -2,7 +2,7 @@
 name: billing-entitlements-reviewer
 description: Read-only review of trials, webhooks, subscriptions, concurrent quotas, and job expiry.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 permissionMode: plan
 ---
 

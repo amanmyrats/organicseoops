@@ -30,8 +30,6 @@ class AccountAdapter(DefaultAccountAdapter):
         language = product_email_language(addresses[0].user if len(addresses) == 1 else None)
         with override(language):
             message = super().render_mail(template_prefix, email, context, headers=headers)
-        if language == "tr":
-            message.subject = f"{message.subject} (Türkçe taslak)"
         return message
 
     def send_mail(self, template_prefix, email, context):

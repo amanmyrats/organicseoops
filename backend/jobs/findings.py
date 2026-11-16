@@ -171,6 +171,10 @@ def review_finding(*, project, actor, finding_id, expected_revision, priority, e
         elif finding.source_performance_id:
             if not performance_finding_current(project=project, finding=finding):
                 raise ValidationError("Performance evidence is outside current project scope.")
+        elif finding.source_ga4_landing_id:
+            from .ga4_findings import ga4_finding_current
+            if not ga4_finding_current(project=project, finding=finding):
+                raise ValidationError("Mapped GA4 evidence is no longer current.")
         else:
             raise ValidationError("This detector source does not yet support opportunity review.")
         current = Opportunity.objects.filter(project=project, finding=finding).order_by("-revision").first()

@@ -1,0 +1,6 @@
+
+
+# P08-06d accessibility audit tooling outputs
+a11y/node_modules/
+a11y/report/
+a11y/test-results/

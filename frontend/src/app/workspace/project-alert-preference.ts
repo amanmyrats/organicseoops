@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Component, Input, OnChanges, OnDestroy, signal, SimpleChanges } from '@angular/core';
 import { draftProductLanguage } from '../product-language';
 import { AccountApi } from '../account/account-api';
@@ -17,7 +18,7 @@ const families: Family[] = ['crawl_failure', 'integration_health'];
       <p>{{ t("This setting belongs only to you in this project, independently of weekly summaries and optional analytics. It does not change required account, security or billing notices.") }}</p>
       <p>{{ t("Saving daily intent does not directly schedule or send mail, run paid analysis or replay old failures. Optional operational digests use selected retained root crawl failure updates and Search Console reconnect-required records from the previous completed UTC day, with current verified primary email, project access, suppression, entitlement, exact source and related-episode deduplication checks.") }}</p>
       <p>{{ t("Crawl failures are retained operational records, not current incidents or important severity. Integration health is connection/sync metadata, not proof of age-based staleness or live readiness. These families do not establish a confirmed SEO regression.") }}</p>
-      @if (busy()) { <p role="status">{{ t("Checking your own alert preference.") }}</p> }
+      @if (busy()) { <p role="status" class="is-loading">{{ t("Checking your own alert preference.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (saved(); as preference) {
         <p>{{ t("Saved alert email frequency:") }} <span lang="en">{{ preference.frequency }}</span>. {{ t("Selected source families:") }} {{ familyNames(preference.source_families) }}.</p>
@@ -47,11 +48,11 @@ const families: Family[] = ['crawl_failure', 'integration_health'];
       <h3>{{ t("Your retained daily transport history") }}</h3>
       <p>{{ t("Inspect only your own records in this project. History is not current eligibility, recipient delivery or reading, an incident assessment or an SEO outcome. Unknown sends are not replayed.") }}</p>
       <button type="button" [disabled]="busy() || historyBusy() || !saved()" (click)="inspectHistory()">{{ t("Inspect / refresh my daily history") }}</button>
-      @if (historyBusy()) { <p role="status">{{ t("Checking your retained daily transport history.") }}</p> }
+      @if (historyBusy()) { <p role="status" class="is-loading">{{ t("Checking your retained daily transport history.") }}</p> }
       @if (historyError()) { <p role="alert">{{ t("Your retained daily transport history is unavailable. No send or retry was requested.") }}</p> }
       @if (history(); as retained) {
         @if (!retained.rows.length) { <p role="status">{{ t("No retained own daily records. This does not establish delivery or a zero SEO outcome.") }}</p> }
-        <ul>@for (row of retained.rows; track row.id) {
+        <ul class="record-list">@for (row of retained.rows; track row.id) {
           <li>{{ t("Record") }} {{ row.id }} · {{ t("completed source-coverage day") }} {{ row.day_start }} (UTC) · {{ stateLabel(row.state) }}.
             {{ t("Created") }} {{ row.created_at }} (UTC).
             @if (row.attempted_at) { {{ t("Attempt recorded") }} {{ row.attempted_at }} (UTC). }
@@ -62,7 +63,7 @@ const families: Family[] = ['crawl_failure', 'integration_health'];
       }
     </section>
   `,
-  styles: `section { margin-block: 1.2rem; border-top: 1px solid #b9cfd5; }
+  styles: `section { margin-block: var(--space-6) 0; padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
     form, fieldset { display: grid; gap: 0.6rem; max-width: 36rem; }
     p, label, li { overflow-wrap: anywhere; } li { margin-block: 0.6rem; }`,
 })
@@ -71,7 +72,7 @@ export class ProjectAlertPreference implements OnChanges, OnDestroy {
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
   uiLanguage() { return draftProductLanguage(this.language); }
-  t(text: string) { return this.uiLanguage() === 'tr' ? alertTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(alertTurkish, text) : text; }
   readonly choice = signal<Frequency>('off');
   readonly selected = signal<Family[]>([]);
   readonly saved = signal<Preference | null>(null);

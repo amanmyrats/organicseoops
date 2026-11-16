@@ -64,6 +64,9 @@ def _job_payload(job, *, detailed=False):
     if job.handler == "analyze_repository":
         from .repository_analysis_api import job_payload
         return job_payload(job)
+    if job.handler == "estimate_organic_traffic":
+        from .traffic_estimate_api import job_payload
+        return job_payload(job)
     if job.handler == "collect_backlink_index":
         from .backlink_index_api import job_payload
         return job_payload(job)
@@ -75,6 +78,9 @@ def _job_payload(job, *, detailed=False):
         return job_payload(job)
     if job.handler == "sync_yandex_webmaster":
         from integrations.yandex_sync_views import job_payload
+        return job_payload(job)
+    if job.handler == "sync_bing_webmaster":
+        from integrations.bing_views import job_payload
         return job_payload(job)
     if job.handler == "import_yandex_webmaster_csv":
         from integrations.yandex_views import job_payload

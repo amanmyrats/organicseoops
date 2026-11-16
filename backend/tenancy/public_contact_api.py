@@ -92,7 +92,8 @@ def _capability(request, days):
 def public_contact_intake(request, action):
     from allauth.account import app_settings
     from allauth.core.internal import ratelimit as bounded_ratelimit
-    days = getattr(settings, "PUBLIC_CONTACT_RETENTION_DAYS", None)
+    from .legal_policy import retention_days
+    days = retention_days("public_contact", getattr(settings, "PUBLIC_CONTACT_RETENTION_DAYS", None))
     if (getattr(settings, "PUBLIC_CONTACT_ENABLED", False) is not True
         or type(days) is not int or not 1 <= days <= 365):
         return response({"message": ERROR}, 503)

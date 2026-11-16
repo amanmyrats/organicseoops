@@ -1,3 +1,4 @@
+import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -54,6 +55,7 @@ function isJob(value: unknown): value is Job {
 }
 
 const searchQueryPagesTurkish: Record<string, string> = {
+  "Query and page pairs": "Sorgu ve sayfa eşleri",
   "Private genuine query–page evidence": "Özel gerçek sorgu–sayfa kanıtı",
   "Genuine paired Search Console query–page evidence": "Gerçek eşlenmiş Search Console sorgu–sayfa kanıtı",
   "Organization": "Kuruluş",
@@ -129,22 +131,20 @@ const searchQueryPagesTurkish: Record<string, string> = {
   "Cancellation outcome unavailable. Inspect saved status; no automatic retry.": "İptal sonucu kullanılamıyor. Kayıtlı durumu inceleyin; otomatik tekrar deneme yoktur.",
   "Saved paired request status": "Kayıtlı eşlenmiş istek durumu",
   "Actual paired rows": "Gerçek eşlenmiş satırlar",
-  "Unreviewed Turkish paired query-page interface draft in local development. Queries and source text retain their original language; bilingual approval is pending.": "Yerel geliştirmede incelenmemiş Türkçe eşlenmiş sorgu-sayfa arayüzü taslağı. Sorgular ve kaynak metni özgün dillerini korur; iki dilli onay bekleniyor."
 };
 
 @Component({
   selector: 'app-search-query-pages', imports: [RouterLink],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="paired-title">
-      <h1 id="paired-title">{{ t("Genuine paired Search Console query–page evidence") }}</h1>
-      @if (uiLanguage() === 'tr') { <p role="status">{{ t("Unreviewed Turkish paired query-page interface draft in local development. Queries and source text retain their original language; bilingual approval is pending.") }}</p> }
+      <h1 id="paired-title">{{ t("Query and page pairs") }}</h1>
       <p>{{ t("Organization") }} <span lang="en">{{ organizationId }}</span> {{ t("· project") }} <span lang="en">{{ projectId }}</span> · <span lang="">{{ project()?.name }}</span> · <span lang="">{{ project()?.canonical_origin }}</span>.</p>
       <p><a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Source setup") }}</a> ·
         <a [routerLink]="['/app/intent', organizationId, projectId]">{{ t("Separate human intent and preferred-page review") }}</a> ·
         <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Separate site action approval and dated outcomes") }}</a></p>
       <p>{{ t("Actual ordered query and page keys from the same report, never joined independent exports. One finalized Pacific-source day aged 3–90 days, web search, automatic request aggregation and actual byPage evidence. URL-prefix exact origins only; domain-wide paired reports are unavailable. At most three attempted internal units, two 100-row pages, no automatic paging beyond that ceiling or recurring collection.") }}</p>
       <p>{{ t("Hidden queries and provider completeness remain unknown. Average position is not live rank. Positive same-query/distinct-page observations are human-review candidates, not proven intent conflict, causal traffic loss, complete demand or deletion justification. Publication-age and exact-origin conversion evidence remain unavailable.") }}</p>
-      @if (loading() || busy()) { <p role="status">{{ t("Checking current source, saved job and private evidence.") }}</p> }
+      @if (loading() || busy()) { <p role="status" class="is-loading">{{ t("Checking current source, saved job and private evidence.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
       <button type="button" (click)="load()" [disabled]="busy() || loading() || !!pending()">{{ t("Refresh current project and sources") }}</button>
@@ -193,7 +193,7 @@ const searchQueryPagesTurkish: Record<string, string> = {
         }
         <h2>{{ t("Bounded positive overlap candidates") }}</h2>
         @if (!info.candidates.length) { <p>{{ t("No positive overlap in inspected bounded rows; this is not evidence of absence or zero demand.") }}</p> }
-        <ul>@for (candidate of info.candidates; track candidate.query) {
+        <ul class="record-list">@for (candidate of info.candidates; track candidate.query) {
           <li><span><span lang="">{{ candidate.query }}</span></span> {{ t("· same exact query on distinct own pages, human review only.") }}
             <ul>@for (ref of candidate.evidence; track ref.snapshot_id + ':' + ref.row_index) {
               <li>{{ t("Snapshot") }} <span lang="en">{{ ref.snapshot_id }}</span> {{ t("· row") }} <span lang="en">{{ ref.row_index }}</span> {{ t("· SHA256") }} <span lang="en">{{ ref.result_sha256 }}</span>.</li>
@@ -208,7 +208,7 @@ const searchQueryPagesTurkish: Record<string, string> = {
 export class SearchQueryPages implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? searchQueryPagesTurkish[text] ?? text : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(searchQueryPagesTurkish, text) : text; }
   readonly project = signal<ProjectInfo | null>(null); readonly sources = signal<ProjectSourceInfo[]>([]);
   readonly sourceId = signal(0); readonly jobId = signal(0); readonly jobs = signal<Job[]>([]); readonly historyMore = signal(false);
   readonly evidence = signal<Evidence | null>(null); readonly loading = signal(false); readonly busy = signal(false);

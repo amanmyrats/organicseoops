@@ -196,7 +196,11 @@ describe('First-party optional analytics consent boundary', () => {
     expect(preference).toHaveBeenCalledOnce();
     expect(root.querySelector('header')?.getAttribute('lang')).toBe('en');
     expect(root.querySelector('footer details')?.getAttribute('lang')).toBe('en');
-    expect(storage).not.toHaveBeenCalled(); expect(readStorage).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+    // P3A-09a/P3A-11aa/P03-03aj: the shell may read only the theme and stored consent-choice keys and fetch only the public,
+    // credential-free consent policy and support hours; nothing is written and no analytics or attribution request is sent before consent.
+    expect(storage).not.toHaveBeenCalled();
+    expect(readStorage.mock.calls.every(([key]) => ['organicseoops-theme', 'organicseoops.consent', 'organicseoops.first-touch'].includes(key))).toBe(true);
+    expect(fetch.mock.calls.every(([url, init]) => ['/api/public/consent-policy/', '/api/public/support-operations/'].includes(String(url)) && init?.credentials === 'omit')).toBe(true);
   });
 
   it('keeps compiler-reviewed initial head metadata through public locale navigation and restores it after private routes', async () => {
