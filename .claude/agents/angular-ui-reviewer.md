@@ -2,7 +2,7 @@
 name: angular-ui-reviewer
 description: Read-only routine Angular/UI review; flag complex rendering, authentication, or accessibility for parent-led escalation.
 tools: Read, Grep, Glob, WebFetch
-model: inherit
+model: sonnet
 permissionMode: plan
 ---
 
