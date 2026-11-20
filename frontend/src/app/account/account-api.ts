@@ -1285,6 +1285,21 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/report-branding/logo/?expected_revision=${expectedRevision}`, 'DELETE');
   }
 
+  /** C10.4d2: the project's live report links (`project-report-live-share-v1`); owners and admins only (403 for others). */
+  projectReportLiveShares(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-live-shares/`);
+  }
+
+  /** C10.4d2: issue one live link (`{document_id, request_key, intended_recipient, expires_hours, acknowledge_link_access}`); a replay answers 200 without the link. */
+  createProjectReportLiveShare(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-live-shares/`, 'POST', command);
+  }
+
+  /** C10.4d2: revoke one live link (idempotent). */
+  revokeProjectReportLiveShare(organizationId: number, projectId: number, shareId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-live-shares/${shareId}/revoke/`, 'POST', {});
+  }
+
   projectSummaryPreference(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/summary-preference/`);
   }

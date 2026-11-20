@@ -7,7 +7,8 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
 import { reviewedText } from '../translation-review';
 import { ReportBranding } from './report-branding';
 import { ReportDocumentCreate, ReportTemplate } from './report-document-create';
-import { readReportDocument, readReportDocumentSummary, ReportDocument, ReportDocumentSummary, ReportDocumentView } from './report-document-view';
+import { ReportLiveShares } from './report-live-shares';
+import { readReportDocument,readReportDocumentSummary, ReportDocument, ReportDocumentSummary, ReportDocumentView } from './report-document-view';
 
 type Template = ReportTemplate;
 type Role = 'owner' | 'admin' | 'member' | 'viewer';
@@ -20,7 +21,7 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
  */
 @Component({
   selector: 'app-report-builder',
-  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding],
+  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding, ReportLiveShares],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel rb" aria-labelledby="rb-title">
       <h1 id="rb-title">{{ t("Report builder") }}</h1>
@@ -33,6 +34,7 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
         <app-report-branding [organizationId]="organizationId" [language]="uiLanguage()" />
         <app-report-document-create [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [templates]="templates()" (created)="onCreated($event)" />
+        <app-report-live-shares [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()" />
         <section class="rb-list" aria-labelledby="rb-list-title">
           <h2 id="rb-list-title">{{ t("Report documents") }}</h2>
           @if (!documents().length) {
