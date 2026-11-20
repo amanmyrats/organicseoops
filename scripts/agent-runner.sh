@@ -268,7 +268,7 @@ CLAUDE_ARGS=(
 # Model, effort and advisor are in EXEC_ARGS (set by trial_route above).
 
 # Last "RESULT: ..." line in a log/transcript, ignoring the template inside the prompt itself.
-result_of() { grep -o 'RESULT: [^"\\]*' "$1" 2>/dev/null | grep -vF '<task id>' | tail -1; }
+result_of() { python3 -I "$SCRIPT_DIR/runner-result.py" "$1"; }  # last RESULT line Claude wrote
 # After a run: "RESULT: none" means nothing was available; remember this PLAN.md until it changes.
 # Runs that end without "done" (incomplete, blocked, timeout, no RESULT line) are counted; after
 # MAX_FAILS in a row the runner also waits for a PLAN.md edit, so one stuck task can't burn usage.
@@ -278,7 +278,7 @@ COMMIT="${COMMIT:-1}"   # 1 = commit each finished task (rollback point); the se
 # Commits everything after a "done" run. Refuses (and unstages) when a secret file would be committed.
 commit_run() {
   local result="$1" secrets
-  [ "$COMMIT" = 1 ] && [ -d "$REPO_DIR/.git" ] || return 0
+  [ "$COMMIT" = 1 ] && git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1 || return 0
   git -C "$REPO_DIR" add -A || { log "commit: git add failed"; return 0; }
   if git -C "$REPO_DIR" diff --cached --quiet; then log "commit: nothing to commit"; return 0; fi
   secrets="$(git -C "$REPO_DIR" diff --cached --name-only | grep -E '(^|/)\.env(\.local|\.production)?$|^\.credentials/|\.pem$|\.p8$|\.p12$|\.keystore$' || true)"

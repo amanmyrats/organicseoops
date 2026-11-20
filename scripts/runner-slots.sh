@@ -73,14 +73,20 @@ slot_integrate() {
   if [ "$(git -C "$MAIN_DIR" branch --show-current)" != "$BASE_BRANCH" ]; then
     log "integrate: slot $k waits: the main checkout is not on $BASE_BRANCH"; exec {fd}>&-; return 1
   fi
+  local why=""
   if ! git -C "$wt" rebase -q "$BASE_BRANCH" >/dev/null 2>&1; then
     git -C "$wt" rebase --abort >/dev/null 2>&1
+    why="conflicts with $BASE_BRANCH"
+  else
+    why="$(slot_migration_clash "$wt")"
+  fi
+  if [ -n "$why" ]; then
     id="$(slot_claim_of "$k")"; stamp="$(date +%Y%m%d-%H%M%S)"
     keep="runner/conflict-${id:-slot$k}-$stamp"
     git -C "$wt" branch -f "$keep" HEAD >/dev/null 2>&1
     git -C "$wt" reset -q --hard "$BASE_BRANCH"
     slot_release "$k"
-    log "integrate: slot $k ${id:-?} conflicts with $BASE_BRANCH; work kept on branch $keep, task back in the queue"
+    log "integrate: slot $k ${id:-?} $why; work kept on branch $keep, task back in the queue"
     exec {fd}>&-; return 2
   fi
   if git -C "$MAIN_DIR" merge --ff-only -q "$br" >/dev/null 2>&1; then
@@ -90,6 +96,19 @@ slot_integrate() {
   fi
   log "integrate: slot $k waits: the main checkout could not fast-forward (local edits to the same files?)"
   exec {fd}>&-; return 1
+}
+
+# Two slots can each add migration 00NN to the same Django app: the file names differ, so the
+# rebase is clean, but the app then has two leaf migrations. Prints the clash, or nothing.
+slot_migration_clash() {
+  local wt="$1" f dir num
+  while IFS= read -r f; do
+    [[ "$f" =~ ^(.*/migrations)/([0-9]{4})_[^/]*\.py$ ]] || continue
+    dir="${BASH_REMATCH[1]}"; num="${BASH_REMATCH[2]}"
+    if [ "$(find "$wt/$dir" -maxdepth 1 -name "${num}_*.py" | wc -l)" -gt 1 ]; then
+      echo "adds migration $f, but $BASE_BRANCH already has another ${num}_* in $dir"; return
+    fi
+  done < <(git -C "$wt" diff --name-only --diff-filter=A "$BASE_BRANCH..HEAD")
 }
 
 # Set the current task of slot $1 aside: save its uncommitted work as a patch, reset the slot.

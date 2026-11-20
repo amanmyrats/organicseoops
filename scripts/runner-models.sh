@@ -191,7 +191,7 @@ trial_prompt_note() {
 trial_snapshot() {
   rm -f "$SNAP_IDX" "$SNAP_IDX.r"
   [ "$REVIEW" = 1 ] && [ "$EXEC_MODEL" = sonnet ] || return 0
-  cp "$REPO_DIR/.git/index" "$SNAP_IDX" 2>/dev/null || true
+  cp "$(git -C "$REPO_DIR" rev-parse --path-format=absolute --git-path index)" "$SNAP_IDX" 2>/dev/null || true
   if ! GIT_INDEX_FILE="$SNAP_IDX" git -C "$REPO_DIR" add -A >/dev/null 2>&1; then
     rm -f "$SNAP_IDX"; log "trial: snapshot failed; this run can't be reviewed"
   fi
