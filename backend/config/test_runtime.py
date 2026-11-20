@@ -20,13 +20,14 @@ class CeleryConfigurationTests(SimpleTestCase):
                            "tenancy.purge_public_contact", "tenancy.purge_expired_customer_copies",
                            "accounts.purge_retained_trial_identities",
                            "jobs.scan_weekly_summaries", "jobs.scan_daily_alert_digests", "jobs.scan_daily_crux_digests",
-                           "tenancy.scan_support_targets", "tenancy.purge_consent_records"})  # P03-03aj, P3A-11aa
+                           "tenancy.scan_support_targets", "tenancy.purge_consent_records",
+                           "jobs.scan_report_schedules"})  # P03-03aj, P3A-11aa, C10.3d
         self.assertTrue(all(item["options"]["queue"] == "default" for item in app.conf.beat_schedule.values()))
         self.assertEqual(app.amqp.router.route({}, "checks.probe")["queue"].name, "default")
         for task in ("accounts.purge_retained_trial_identities", "tenancy.purge_public_contact", "tenancy.purge_expired_customer_copies",
                      "jobs.scan_daily_crux_digests", "jobs.send_daily_crux_digest",
                      "jobs.scan_daily_alert_digests", "jobs.send_daily_alert_digest",
-                     "jobs.scan_weekly_summaries", "jobs.send_weekly_summary"):
+                     "jobs.scan_weekly_summaries", "jobs.send_weekly_summary", "jobs.scan_report_schedules"):
             self.assertEqual(app.amqp.router.route({}, task)["queue"].name, "default")
         self.assertEqual(app.amqp.router.route({}, "jobs.execute_crawl")["queue"].name, "crawl")
         self.assertEqual(app.amqp.router.route({}, "jobs.verify_authority_link_source")["queue"].name, "crawl")

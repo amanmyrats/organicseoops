@@ -373,6 +373,14 @@ def send_report_email_task(delivery_id):
     return execute_delivery(delivery_id)
 
 
+@shared_task(name="jobs.scan_report_schedules", ignore_result=True, soft_time_limit=105, time_limit=120,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def scan_report_schedules_task():
+    # Makes documents and pending deliveries only; it never sends (C10.3d). A redelivered scan finds nothing due.
+    from .report_schedule import scan_report_schedules
+    return scan_report_schedules()
+
+
 @shared_task(name="jobs.analyze_repository", ignore_result=True, soft_time_limit=270, time_limit=300,
              acks_late=True, reject_on_worker_lost=True, max_retries=0)
 def analyze_repository_task(job_id):

@@ -87,6 +87,8 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
         if ProjectReportEmailDelivery.objects.filter(project__organization=organization, state="sending").exists():
             raise ValidationError("Wait for the in-flight report email to finish before closing.")
         close_organization_report_emails(organization)
+        from jobs.report_schedule import close_organization_report_schedules
+        close_organization_report_schedules(organization)  # C10.3d: never resumes after a reopening
         now = timezone.now()
         PaddleCheckoutAttempt.objects.filter(organization=organization,
             state=PaddleCheckoutAttempt.State.RESERVED).update(state=PaddleCheckoutAttempt.State.REJECTED)
