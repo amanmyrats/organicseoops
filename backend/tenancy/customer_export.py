@@ -113,6 +113,8 @@ SCHEMAS = {
     "jobs.ProjectReportEmailDelivery": "bd5675310c40ff13",
     # C10.3c1: the checked summary sentences, their digest and who reviewed them are the customer's own data.
     "jobs.ProjectReportSummary": "b3acd89811578918",
+    # C13.2b1: the AI-drafted cluster name/intents/roles, the keywords shown and who reviewed them are customer data.
+    "jobs.KeywordClusterReview": "6a4d9e77e3c1604d",
     # C10.3d: schedule content, its occurrences and the recipients waiting for approval; request_key stays private.
     "jobs.ProjectReportSchedule": "238ace130c778c27",
     "jobs.ProjectReportScheduleRun": "5c47f72e0f6dd8f7",
@@ -133,7 +135,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "e6db0713538221ce"
+FIELD_TYPES = "77d4b00d08c5536b"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",

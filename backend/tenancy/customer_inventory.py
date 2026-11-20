@@ -76,6 +76,7 @@ CUSTOMER = {
     "jobs.SendToDelivery": "project__organization_id",
     "jobs.ProjectReportEmailDelivery": "project__organization_id",
     "jobs.ProjectReportSummary": "project__organization_id",
+    "jobs.KeywordClusterReview": "project__organization_id",
     "jobs.ProjectReportSchedule": "project__organization_id",
     "jobs.ProjectReportScheduleRun": "project__organization_id",
     "jobs.ProjectReportPendingDelivery": "project__organization_id",
