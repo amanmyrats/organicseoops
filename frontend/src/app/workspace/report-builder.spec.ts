@@ -24,6 +24,12 @@ function api(overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
       documents: [summary(12), summary(11, { title: '<b>Older</b>', branded: true })], has_more: false } })),
     projectReportDocument: vi.fn(async (_o: number, _p: number, id: number): Promise<Result> => ({ status: 200,
       body: { project_id: 9, method: 'project-report-documents-v1', document: detail(id) } })),
+    projectSiteHealth: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, snapshots: [
+      { snapshot_id: 8, crawl_completed_at: '2026-11-08T10:00:00Z', score: 82 }] } })),
+    projectSources: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, sources: [] } })),
+    visibilityPrompts: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, prompt_sets: [] } })),
+    backlinks: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, jobs: [] } })),
+    createProjectReportDocument: vi.fn(async (): Promise<Result> => ({ status: 201, body: { project_id: 9, document: summary(13, { title: 'Fresh' }) } })),
     ...overrides,
   };
 }
@@ -63,6 +69,30 @@ describe('ReportBuilder', () => {
     expect(root.querySelector('app-report-document-view h2')?.textContent).toBe('Report 12');
     expect(root.querySelector('.rb-docs li.is-open')?.textContent).toContain('Report 12');
     expect(root.querySelector('.rb-docs li.is-open button')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('creates a document from the form, puts it first in the list and opens it by id', async () => {
+    const mock = api();
+    const { harness, root } = await render(mock);
+    expect(root.querySelector('app-report-document-create')).not.toBeNull();
+    const pick = async (id: string, value: string) => {
+      const element = root.querySelector(`#${id}`) as HTMLSelectElement;
+      element.value = value; element.dispatchEvent(new Event('change'));
+      await harness.fixture.whenStable(); harness.detectChanges();
+    };
+    await pick('rbc-source-0', '8');
+    const title = root.querySelector('#rbc-title-input') as HTMLInputElement;
+    title.value = 'Fresh'; title.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (root.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    for (let i = 0; i < 4; i++) { await new Promise((resolve) => setTimeout(resolve)); await harness.fixture.whenStable(); harness.detectChanges(); }
+    expect(mock.createProjectReportDocument).toHaveBeenCalledOnce();
+    expect(mock.projectReportDocument).toHaveBeenCalledExactlyOnceWith(7, 9, 13);
+    const rows = Array.from(root.querySelectorAll('.rb-docs li'));
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain('Fresh');
+    expect(rows[0].classList.contains('is-open')).toBe(true);
+    expect(root.querySelector('app-report-document-view h2')?.textContent).toBe('Report 13');
   });
 
   it('shows an empty state without claiming there is nothing to report, and the 50-row bound', async () => {

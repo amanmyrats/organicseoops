@@ -1250,6 +1250,11 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-documents/`);
   }
 
+  /** C10.4b: freeze one report document (`{request_key, template, title, sources}`); a replay by `request_key` answers 200. */
+  createProjectReportDocument(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-documents/`, 'POST', command);
+  }
+
   projectReportDocument(organizationId: number, projectId: number, documentId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-documents/${documentId}/`);
   }

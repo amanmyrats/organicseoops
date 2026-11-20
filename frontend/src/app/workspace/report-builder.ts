@@ -5,20 +5,21 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { ReportDocumentCreate, ReportTemplate } from './report-document-create';
 import { readReportDocument, readReportDocumentSummary, ReportDocument, ReportDocumentSummary, ReportDocumentView } from './report-document-view';
 
-type Template = { key: string; widget_kinds: string[] | null; max_widgets: number };
+type Template = ReportTemplate;
 type Role = 'owner' | 'admin' | 'member' | 'viewer';
 
 const DOCUMENTS_METHOD = 'project-report-documents-v1';
 
 /**
  * C10.4a: the report builder page. It lists the project's frozen report documents (newest first) and opens one in the
- * read-only viewer. Creating, branding, live links, delivery and schedules are the later C10.4 parts.
+ * read-only viewer; C10.4b adds the create form. Branding, live links, delivery and schedules are the later C10.4 parts.
  */
 @Component({
   selector: 'app-report-builder',
-  imports: [RouterLink, ReportDocumentView],
+  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel rb" aria-labelledby="rb-title">
       <h1 id="rb-title">{{ t("Report builder") }}</h1>
@@ -28,6 +29,8 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
       @if (loading()) { <p role="status" class="is-loading">{{ t("Loading report documents.") }}</p> }
       @if (error()) { <p role="alert" class="alert alert-warning">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
+        <app-report-document-create [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+          [templates]="templates()" (created)="onCreated($event)" />
         <section class="rb-list" aria-labelledby="rb-list-title">
           <h2 id="rb-list-title">{{ t("Report documents") }}</h2>
           @if (!documents().length) {
@@ -155,6 +158,12 @@ export class ReportBuilder implements OnInit {
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }
+  }
+
+  /** A document the create form just froze: put it first in the list (the server list is newest first) and open it by id. */
+  async onCreated(summary: ReportDocumentSummary) {
+    this.documents.update((rows) => [summary, ...rows.filter((row) => row.id !== summary.id)].slice(0, 50));
+    await this.open(summary.id);
   }
 
   async open(id: number) {
