@@ -51,6 +51,8 @@ from .crawl_pages_compare import project_crawl_pages_compare
 from .change_calendar import project_change_calendar
 from .crux_history_source_api import project_crux_history_source, project_material_crux_source
 from .report_share_api import project_report_share_revoke, project_report_shares, shared_report_download
+from .report_live_share_api import (live_report, live_report_logo, project_report_live_share_revoke,
+                                    project_report_live_shares)
 from .send_to_api import (project_send_to, project_send_to_deliveries, project_send_to_preview,
                           project_send_to_webhook_disable, project_send_to_webhooks)
 from .research_api import project_research, project_research_job
@@ -392,6 +394,12 @@ urlpatterns = [
          project_report_shares, name="project-report-shares"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/report-shares/<int:share_id>/revoke/",
          project_report_share_revoke, name="project-report-share-revoke"),
+    path("reports/live/<str:token>/", live_report, name="live-report"),
+    path("reports/live/<str:token>/documents/<int:document_id>/logo/", live_report_logo, name="live-report-logo"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/report-live-shares/",
+         project_report_live_shares, name="project-report-live-shares"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/report-live-shares/<int:share_id>/revoke/",
+         project_report_live_share_revoke, name="project-report-live-share-revoke"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/",
          project_send_to, name="project-send-to"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/webhooks/",

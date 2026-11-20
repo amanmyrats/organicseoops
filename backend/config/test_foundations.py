@@ -125,13 +125,15 @@ class LoggingFoundationTests(SimpleTestCase):
         for name, message, arguments in (
             ("gunicorn.access", '%s %s', ("GET", f"/api/reports/shared/{token}/?mode=download")),
             ("django.server", '"%s" %s', (f"GET /api/reports/shared/{token}/ HTTP/1.1", "200")),
+            ("gunicorn.access", '%s %s', ("GET", f"/api/reports/live/{token}/?document=7")),  # C10.2c live link
+            ("django.server", '"%s" %s', (f"GET /api/reports/live/{token}/documents/7/logo/ HTTP/1.1", "200")),
         ):
-            with self.subTest(logger=name):
+            with self.subTest(logger=name, message=arguments):
                 record = logging.LogRecord(name, logging.INFO, __file__, 1, message, arguments, None)
                 self.assertTrue(SafeRequestLogFilter().filter(record))
                 output = JsonFormatter().format(record)
                 self.assertNotIn(token, output)
-                self.assertIn("/api/reports/shared/[REDACTED]/", output)
+                self.assertRegex(output, r"/api/reports/(shared|live)/\[REDACTED\]/")
 
 
 class LocalEnvironmentTests(SimpleTestCase):

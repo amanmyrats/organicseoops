@@ -5,8 +5,9 @@ creation. Templates are code-defined widget-kind lists; there is no free-form la
 call. A source may name an earlier `compare_source_id` of the same kind (C10.2a, `report_compare.py`); the widget
 then carries a frozen `comparison` block, and a widget without one has no such key. The organization's report
 branding is copied into `branding` at creation (C10.2b1, `report_branding.py`; None without branding), outside the
-widget digest; a logo is frozen as a reference and kept as `branding_logo` (C10.2b2, `report_logo.py`). Share
-links (C10.2c), delivery (C10.3) and the UI (C10.4) come later."""
+widget digest; a logo is frozen as a reference and kept as `branding_logo` (C10.2b2, `report_logo.py`). Live
+share links to a series of documents are in `report_live_shares.py` (C10.2c); delivery (C10.3) and the UI (C10.4)
+come later."""
 import json
 import re
 from hashlib import sha256

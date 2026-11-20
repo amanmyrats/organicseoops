@@ -24,7 +24,7 @@ _value_secret = re.compile(
     r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&}\]]+)"
 )
 _bearer_secret = re.compile(r"(?i)\bBearer\s+[^\s,;]+")
-_report_link_secret = re.compile(r"(/api/reports/shared/)[A-Za-z0-9_-]{43}(?=[/?#\s\"'])")
+_report_link_secret = re.compile(r"(/api/reports/(?:shared|live)/)[A-Za-z0-9_-]{43}(?=[/?#\s\"'])")
 _extra_fields = (
     "duration_ms", "error_type", "job_id", "method", "provider",
     "provider_request_id", "status_code",

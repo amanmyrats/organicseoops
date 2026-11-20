@@ -72,6 +72,7 @@ CUSTOMER = {
     "jobs.ProjectAlertDelivery": "project__organization_id",
     "jobs.ProjectAlertEpisodeClaim": "project__organization_id",
     "jobs.ProjectReportShare": "project__organization_id",
+    "jobs.ProjectReportLiveShare": "project__organization_id",
     "jobs.SendToDelivery": "project__organization_id",
     "integrations.IntegrationConnection": "project__organization_id",
     "integrations.ImportRun": "project__organization_id",
