@@ -7,6 +7,11 @@ export interface ApiResult {
   body: Record<string, unknown>;
 }
 
+/** `?segment=<id>` for a site health read, or nothing for the whole site. */
+function segmentQuery(segmentId: number | undefined) {
+  return segmentId === undefined ? '' : `?${new URLSearchParams({ segment: String(segmentId) })}`;
+}
+
 export interface AIRoutingPolicyInfo {
   id: number;
   project_id: number | null;
@@ -110,9 +115,13 @@ export interface ProjectConfigurationInfo {
   brand_aliases: string[];
   measurement_notes: string;
   competitor_origins: string[];
+  competitor_names: { origin: string; names: string[] }[];
   research_allowed_origins: string[];
   research_blocked_origins: string[];
   rss_feed_urls: string[];
+  scope_mode: 'domain' | 'subdomains' | 'path' | 'exact_url';
+  scope_path: string;
+  scope_protocol: 'http_and_https' | 'configured_only';
   crawl_page_limit: number | null;
   ignored_query_parameters: string[];
   pagination_query_parameters: string[];
@@ -593,10 +602,17 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/visibility-schedules/${scheduleId ? `${scheduleId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
   }
 
+  visibilityScheduleEstimate(organizationId: number, projectId: number, data: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/visibility-schedules/estimate/`, 'POST', data);
+  }
+
   visibilityEntities(organizationId: number, projectId: number, jobId: number, data?: Record<string, unknown>) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/visibility-samples/${jobId}/entities/`, data ? 'POST' : 'GET', data);
   }
 
+  visibilityCompare(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/visibility-history/compare/`, 'GET');
+  }
   visibilityHistory(organizationId: number, projectId: number, before: number | null = null) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/visibility-history/${before === null ? '' : `?before=${before}`}`, 'GET');
   }
@@ -875,6 +891,18 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/research/`);
   }
 
+  brandProfileProposals(organizationId: number, projectId: number, data?: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/brand-profile-proposals/`, data ? 'POST' : 'GET', data);
+  }
+
+  competitorCandidates(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/competitor-candidates/`);
+  }
+
+  competitorChecks(organizationId: number, projectId: number, data?: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/competitor-checks/`, data ? 'POST' : 'GET', data);
+  }
+
   projectTopics(organizationId: number, projectId: number, snapshotId = 0, candidateIndex?: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/topics/${snapshotId ? `${snapshotId}/` : ''}${candidateIndex === undefined ? '' : `${candidateIndex}/`}`);
   }
@@ -1061,6 +1089,14 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/sources/${connectionId}/performance/?days=${days}`);
   }
 
+  searchPerformanceCompare(organizationId: number, projectId: number, connectionId: number, dimension: 'query' | 'page', days: 7 | 28) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/sources/${connectionId}/performance/compare/?dimension=${dimension}&days=${days}`);
+  }
+
+  searchPerformanceOpportunities(organizationId: number, projectId: number, connectionId: number, dimension: 'query' | 'page', days: 7 | 28) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/sources/${connectionId}/performance/opportunities/?dimension=${dimension}&days=${days}`);
+  }
+
   indexationEvidence(organizationId: number, projectId: number, crawlRunId?: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/indexation/`
       + (crawlRunId ? `?crawl_run_id=${crawlRunId}` : ''));
@@ -1109,6 +1145,17 @@ export class AccountApi {
   selectGoogleSite(organizationId: number, projectId: number, grantId: number, revision: number, siteUrl: string) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/search-console/oauth/grants/${grantId}/select/`,
       'POST', { revision, site_url: siteUrl });
+  }
+
+  googleImportCandidates(organizationId: number, projectId: number, grantId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/search-console/oauth/grants/${grantId}/import-candidates/`,
+      'POST', {});
+  }
+
+  importGoogleProperties(organizationId: number, projectId: number, grantId: number,
+    properties: ({ site_url: string } | { site_url: string; origin: string })[]) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/search-console/oauth/grants/${grantId}/import/`,
+      'POST', { properties });
   }
 
   revokeGoogleOAuth(organizationId: number, projectId: number, grantId: number, revision: number) {
@@ -1217,7 +1264,7 @@ export class AccountApi {
   }
 
   saveProjectAlertPreference(organizationId: number, projectId: number, frequency: 'off' | 'daily',
-                             sourceFamilies: ('crawl_failure' | 'integration_health')[], revision: number) {
+                             sourceFamilies: ('crawl_failure' | 'integration_health' | 'rank_tracking')[], revision: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/alert-preference/`,
       'POST', { frequency, source_families: sourceFamilies, expected_revision: revision });
   }
@@ -1252,6 +1299,204 @@ export class AccountApi {
 
   projectCrawlFailures(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/crawl-failures/`);
+  }
+
+  /** `segmentId` (C01.5a) scores only that saved URL segment; leave it out for the whole site. */
+  projectSiteHealth(organizationId: number, projectId: number, segmentId?: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/${segmentQuery(segmentId)}`);
+  }
+
+  buildProjectSiteHealth(organizationId: number, projectId: number, crawlRunId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/`,
+      'POST', { crawl_run_id: crawlRunId });
+  }
+
+  projectSiteHealthDetail(organizationId: number, projectId: number, crawlRunId: number, segmentId?: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/${crawlRunId}/${segmentQuery(segmentId)}`);
+  }
+
+  compareProjectSiteHealth(organizationId: number, projectId: number, baseCrawlRunId: number, targetCrawlRunId: number, segmentId?: number) {
+    const query = new URLSearchParams({ base: String(baseCrawlRunId), target: String(targetCrawlRunId) });
+    if (segmentId !== undefined) query.set('segment', String(segmentId));
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/compare/?${query}`);
+  }
+
+  /** C04.2c: page membership between two crawls (`crawl-pages-compare-v1`); without `base` the previous eligible crawl. */
+  projectCrawlPagesCompare(organizationId: number, projectId: number, targetCrawlRunId: number, baseCrawlRunId?: number) {
+    const query = new URLSearchParams({ target: String(targetCrawlRunId) });
+    if (baseCrawlRunId !== undefined) query.set('base', String(baseCrawlRunId));
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/crawl-pages/compare/?${query}`);
+  }
+
+  /** C04.3: the project's change calendar for one UTC month (`YYYY-MM`); without a month the server uses the current one. */
+  projectChangeCalendar(organizationId: number, projectId: number, month?: string) {
+    const query = month === undefined ? '' : `?${new URLSearchParams({ month })}`;
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/change-calendar/${query}`);
+  }
+
+  /** C04.1d: stored backlink index samples of one target; without `base` the server picks the previous eligible one. */
+  projectBacklinkCompare(organizationId: number, projectId: number, targetJobId: number, baseJobId?: number) {
+    const query = new URLSearchParams({ target: String(targetJobId) });
+    if (baseJobId !== undefined) query.set('base', String(baseJobId));
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/compare/?${query}`);
+  }
+
+  /** C08.2a: provider-reported new and lost links of one stored backlink snapshot (`backlink-sample-changes-v1`). */
+  projectBacklinkChanges(organizationId: number, projectId: number, targetJobId: number) {
+    const query = new URLSearchParams({ target: String(targetJobId) });
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/changes/?${query}`);
+  }
+
+  /** C08.2c: anchor-text buckets, shares and review flags of one stored backlink snapshot (`backlink-anchor-profile-v1`). */
+  projectBacklinkAnchors(organizationId: number, projectId: number, targetJobId: number) {
+    const query = new URLSearchParams({ target: String(targetJobId) });
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/anchors/?${query}`);
+  }
+
+  /** C08.2b: flagged broken link targets of one own-project snapshot, cross-checked with the latest crawl (`backlink-broken-candidates-v1`). */
+  projectBacklinkBroken(organizationId: number, projectId: number, targetJobId: number) {
+    const query = new URLSearchParams({ target: String(targetJobId) });
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/broken/?${query}`);
+  }
+
+  /** C08.2b: record the crawl-confirmed broken targets of one snapshot as Findings (owner/admin; a human reviews them afterwards). */
+  recordProjectBacklinkBrokenFindings(organizationId: number, projectId: number, targetJobId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/broken/findings/`,
+      'POST', { target: targetJobId });
+  }
+
+  /** C07.3a: stored top-10 keyword gap; each name in `competitors` is sent as its own `competitor=` (none = the server's default). */
+  projectKeywordGap(organizationId: number, projectId: number, competitors: readonly string[] = []) {
+    const query = new URLSearchParams();
+    for (const site of competitors) query.append('competitor', site);
+    const suffix = competitors.length ? `?${query}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/keyword-gap/${suffix}`);
+  }
+
+  projectLinkGap(organizationId: number, projectId: number, competitors: readonly string[] = []) {
+    const query = new URLSearchParams();
+    for (const site of competitors) query.append('competitor', site);
+    const suffix = competitors.length ? `?${query}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/backlinks/link-gap/${suffix}`);
+  }
+
+  projectSiteHealthSegments(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/segments/`);
+  }
+
+  createProjectSiteHealthSegment(organizationId: number, projectId: number, name: string, pathPrefix: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/segments/`,
+      'POST', { name, path_prefix: pathPrefix });
+  }
+
+  deleteProjectSiteHealthSegment(organizationId: number, projectId: number, segmentId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/segments/${segmentId}/`,
+      'DELETE');
+  }
+
+  projectSiteHealthCustomIssues(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/custom-issues/`);
+  }
+
+  /** Exactly `{name, severity, conditions}`; a valueless operator carries `value: null`, a number field a JSON integer. */
+  createProjectSiteHealthCustomIssue(organizationId: number, projectId: number, name: string, severity: string,
+                                     conditions: { field: string; operator: string; value: string | number | null }[]) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/custom-issues/`,
+      'POST', { name, severity, conditions });
+  }
+
+  deleteProjectSiteHealthCustomIssue(organizationId: number, projectId: number, customIssueId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/custom-issues/${customIssueId}/`,
+      'DELETE');
+  }
+
+  projectSiteHealthSuppressions(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/suppressions/`);
+  }
+
+  /** A whole issue type when `url` is null (the field is then left out, never sent empty). */
+  suppressProjectSiteHealthIssue(organizationId: number, projectId: number, issueType: string, url: string | null, reason: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/suppressions/`,
+      'POST', url === null ? { issue_type: issueType, reason } : { issue_type: issueType, url, reason });
+  }
+
+  revokeProjectSiteHealthSuppression(organizationId: number, projectId: number, suppressionId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/site-health/suppressions/${suppressionId}/revoke/`,
+      'POST');
+  }
+
+  /** CI-03: the campaign, tracked keywords, reviewed markets (`null` while SERP is unavailable) and limits. */
+  projectRankTracking(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/`);
+  }
+
+  /** Exactly `{cadence, monthly_budget_usd, enabled}`; `acknowledge_paid_requests: true` only when the box was ticked. */
+  saveProjectRankTrackingCampaign(organizationId: number, projectId: number, cadence: string, monthlyBudgetUsd: string,
+                                  enabled: boolean, acknowledgePaidRequests: boolean) {
+    const body: Record<string, unknown> = { cadence, monthly_budget_usd: monthlyBudgetUsd, enabled };
+    if (acknowledgePaidRequests) body['acknowledge_paid_requests'] = true;
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/`, 'POST', body);
+  }
+
+  /** Read-only; a proposal that is left out falls back to the stored campaign. */
+  projectRankTrackingCostPreview(organizationId: number, projectId: number, cadence?: string, monthlyBudgetUsd?: string) {
+    const query = new URLSearchParams();
+    if (cadence !== undefined) query.set('cadence', cadence);
+    if (monthlyBudgetUsd !== undefined) query.set('monthly_budget_usd', monthlyBudgetUsd);
+    const suffix = query.toString() ? `?${query}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/cost-preview/${suffix}`);
+  }
+
+  /** C03.4 metrics from stored samples (viewer); a filter that is left out is not sent. */
+  projectRankTrackingMetrics(organizationId: number, projectId: number, tag?: string, device?: string) {
+    const query = new URLSearchParams();
+    if (tag !== undefined) query.set('tag', tag);
+    if (device !== undefined) query.set('device', device);
+    const suffix = query.toString() ? `?${query}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/metrics/${suffix}`);
+  }
+
+  /** C03.6e: rank alert conditions of the last 30 days from stored samples (viewer); the read takes no parameters. */
+  projectRankTrackingAlerts(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/alerts/`);
+  }
+
+  /** C03.6f: one tracked keyword's sampled rank history and draft-PR markers (viewer). */
+  projectRankTrackingHistory(organizationId: number, projectId: number, keywordId: number) {
+    const query = new URLSearchParams({ keyword_id: String(keywordId) });
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/history/?${query}`);
+  }
+
+  /** `location_code` is a JSON integer; a blank target URL is left out, never sent empty. */
+  addProjectTrackedKeyword(organizationId: number, projectId: number, keyword: { keyword: string; location_code: number;
+    language_code: string; device: string; tags: string[]; target_url: string | null }) {
+    const { target_url, ...rest } = keyword;
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/keywords/`,
+      'POST', target_url === null ? rest : { ...rest, target_url });
+  }
+
+  /** C03.6d: stored Search Console queries not yet tracked for one market and device (viewer); nothing is fetched or saved. */
+  projectRankTrackingGscCandidates(organizationId: number, projectId: number, locationCode: number, languageCode: string, device: string) {
+    const query = new URLSearchParams({ location_code: String(locationCode), language_code: languageCode, device });
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/gsc-candidates/?${query}`);
+  }
+
+  /** C03.6d: 1–`max_bulk_rows` rows shaped like the single add; 200 with one result per row (manager). */
+  bulkAddProjectTrackedKeywords(organizationId: number, projectId: number, keywords: Record<string, unknown>[]) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/keywords/bulk/`,
+      'POST', { keywords });
+  }
+
+  /** Tags and/or the target URL; `target_url: null` clears it. */
+  updateProjectTrackedKeyword(organizationId: number, projectId: number, keywordId: number,
+                              changes: { tags?: string[]; target_url?: string | null }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/keywords/${keywordId}/`,
+      'PATCH', changes);
+  }
+
+  deleteProjectTrackedKeyword(organizationId: number, projectId: number, keywordId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/keywords/${keywordId}/`,
+      'DELETE');
   }
 
   projectIntegrationHealth(organizationId: number, projectId: number) {
@@ -1807,6 +2052,12 @@ export class AccountApi {
   recordPerformanceFindings(organizationId: number, projectId: number, observationId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/findings/performance/${observationId}/`,
       'POST', {});
+  }
+
+  /** C09.2c: record one stored Search Console API opportunity row (page dimension) as a title/meta review candidate. */
+  recordGscOpportunityFinding(organizationId: number, projectId: number, connectionId: number, kind: string, key: string, days: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/findings/search-console-opportunity/${connectionId}/`,
+      'POST', { kind, key, days });
   }
 
   reviewFinding(organizationId: number, projectId: number, findingId: number, expectedRevision: number,

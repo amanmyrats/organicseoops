@@ -8,24 +8,52 @@ from django.db import IntegrityError
 from django.views.decorators.http import require_http_methods
 
 from tenancy.models import ProjectOriginVerification
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 from .api import _error, _project, _response
 from .bot_logs import BotLogError, LIMITS, MAX_BYTES, METHOD
-from .bot_log_import import HANDLER, queue_bot_log_import, source_current, source_snapshot
+from .bot_log_import import HANDLER, queue_bot_log_import, result, source_current, source_snapshot
 from .models import IndexationEvidenceSnapshot, JobCancellation, JobRun
 from .services import cancel_job
 from .usage import UsageLimitError
 
 
+SCOPE_APPLIES_TO = ["evidence.summary.groups", "evidence.request_candidates", "evidence.inventory_families"]
+SCOPE_PROPERTY_WIDE = ["evidence.summary.rows_seen", "evidence.summary.window", "evidence.summary.source_sha256"]
+
+
+def scoped_evidence(project, evidence):
+    """C06.2c3: read-time project scope for the stored inventory URLs of a bot-log import.
+
+    Default and domain scopes return the stored output untouched with no scope block. In path/exact-URL mode groups
+    for an out-of-scope inventory URL are left out (counted as stored groups, never requests or pages), groups with
+    no retained URL stay, and the derived candidates and families are recomputed from the kept groups. An invalid
+    stored scope withholds every inventory URL. The stored job output is never changed.
+    """
+    scope = SourceScope(project)
+    if not scope.applied:
+        return evidence, None
+    summary = evidence["summary"]
+    kept = [row for row in summary["groups"] if row["known_url"] is None or scope.keep(row["known_url"])]
+    return result({**summary, "groups": kept}), scope.describe(applies_to=SCOPE_APPLIES_TO, property_wide=SCOPE_PROPERTY_WIDE)
+
+
 def job_payload(job):
     current = source_current(job)
-    return {"id": job.pk, "project_id": job.project_id, "status": job.status,
+    evidence = job.output if current and job.status == "succeeded" else None
+    scope = None
+    if evidence is not None:
+        evidence, scope = scoped_evidence(job.project, evidence)
+    payload = {"id": job.pk, "project_id": job.project_id, "status": job.status,
         "created_at": job.created_at.isoformat(), "updated_at": job.updated_at.isoformat(),
         "error_category": job.error_category or job.dispatch_error, "source_current": current,
         "cancel_requested": JobCancellation.objects.filter(job=job).exists(), "estimate_units": 1,
         "inventory_id": job.config_snapshot["inventory_id"] if current else None,
         "crawl_run_id": job.config_snapshot["crawl_run_id"] if current else None,
-        "evidence": job.output if current and job.status == "succeeded" else None}
+        "evidence": evidence}
+    if scope is not None:
+        payload["scope"] = scope
+    return payload
 
 
 @require_http_methods(["GET", "POST"])
@@ -95,7 +123,8 @@ def project_bot_logs(request, organization_id, project_id, job_id=None):
                 for origin in origins:
                     try:
                         _config, urls = source_snapshot(project, request.user, origin=origin, inventory_id=snapshot.pk)
-                        supported.append({"origin": origin, "url_count": len(urls)})
+                        in_scope = SourceScope(project)
+                        supported.append({"origin": origin, "url_count": sum(in_scope.keep(url) for url in urls)})
                     except (PermissionDenied, ValidationError):
                         continue
                 if supported:

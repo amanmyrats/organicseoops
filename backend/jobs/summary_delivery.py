@@ -15,6 +15,7 @@ from django.utils import timezone
 from tenancy.models import Organization, Project
 from .models import ProjectSummaryDelivery
 from .summary_delivery_source import _binding, current_weekly_delivery_source
+from .summary_gsc_digest import gsc_change_digest, gsc_digest_paragraph
 from .weekly_summary import _date
 
 
@@ -80,21 +81,25 @@ def reserve_weekly_summary(*, project, recipient):
 def _message(delivery, project, recipient):
     counts = delivery.source_metadata["source_counts"]
     link = f"{settings.FRONTEND_ORIGIN}/app/reports/{project.organization_id}/{project.pk}"
-    if product_email_language(recipient) == "tr":
+    # C04.4: send-time Search Console section from stored reports only; absent when not comparable or stale.
+    language = product_email_language(recipient)
+    gsc = gsc_digest_paragraph(gsc_change_digest(project=project, recipient=recipient, week_start=delivery.week_start),
+        language=language, link=f"{settings.FRONTEND_ORIGIN}/app/search-console/{project.organization_id}/{project.pk}")
+    if language == "tr":
         return ("[OrganicSEOOps] İsteğe bağlı haftalık rapor özeti",
                 f"Saklanan bir proje raporu, {delivery.week_start:%Y-%m-%d} tarihinde başlayan tamamlanmış UTC haftasında oluşturuldu. "
                 f"Rapor {counts['findings']} seçilmiş bulgu, {counts['actions']} insan eylem kaydı ve "
                 f"{counts['outcomes']} gözlenen sayfa sonucu kaydı içerir. Bunlar seçilmiş kaynak kayıtlarıdır; tam sağlayıcı "
                 "kapsamı, haftalık SEO değişiklikleri, doğrulanmış gerilemeler veya nedensel iyileşme kanıtı değildir. "
                 f"Özgün tarihler ve kapsam özel uygulamadadır: {link}. Raporu incelemek ve isteğe bağlı haftalık "
-                "tercihinizi kapatmak için güncel proje erişiminizle giriş yapın. Bu ileti için yeni analiz çalıştırılmadı.")
+                "tercihinizi kapatmak için güncel proje erişiminizle giriş yapın. Bu ileti için yeni analiz çalıştırılmadı." + gsc)
     return ("[OrganicSEOOps] Optional weekly report summary",
             f"A retained project report was created during the completed UTC week starting {delivery.week_start:%Y-%m-%d}. "
             f"It includes {counts['findings']} selected findings, {counts['actions']} human action records and "
             f"{counts['outcomes']} observed page outcome records. These are selected source records, not complete provider "
             "coverage, weekly SEO changes, confirmed regressions or causal uplift. Original dates and coverage are in the "
             f"private app: {link}. Sign in with your current project access to review the report and turn off your optional "
-            "weekly preference. No new analysis was run for this message.")
+            "weekly preference. No new analysis was run for this message." + gsc)
 
 
 def _skip(delivery):

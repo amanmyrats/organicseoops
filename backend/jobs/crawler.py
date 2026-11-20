@@ -17,6 +17,8 @@ from tenancy.customer_artifact_barrier import project_artifact_barrier
 from tenancy.models import Organization, ProjectConfiguration
 from tenancy.services import Action, require_project_action
 
+from . import llms_txt
+from .ai_robots import build_ai_robots
 from .crawling import CrawlScope, FetchDenied, FetchError, SafeFetcher, discover_robots, discover_sitemaps
 from .models import Artifact, CrawlPageSnapshot, CrawlRun, JobCancellation, JobRun, JobStatus, JobStep, UsageReservation
 from .usage import settle_usage, usage_denial
@@ -50,13 +52,19 @@ def queue_crawl(*, project, actor, seeds, page_limit, idempotency_key, first_aud
     data = validate_crawl_input({"seeds": seeds, "page_limit": page_limit})
     if type(first_audit) is not bool or first_audit and (seeds or page_limit > 5):
         raise ValidationError("First audit requests use canonical discovery and a one-to-five-page budget.")
-    scope = CrawlScope.for_project(project)
+    try:
+        scope = CrawlScope.for_project(project)
+        first_seed = scope.seed_url()
+    except FetchDenied:
+        raise ValidationError("Check the project scope before crawling.") from None
     normalized = []
-    for seed in [project.canonical_origin, *data["seeds"]]:
+    for seed in [first_seed, *data["seeds"]]:
         try:
             seed = scope.validate_url(seed)
         except FetchDenied:
             raise ValidationError("Crawl seeds must stay within the project domain or aliases.") from None
+        if not scope.contains(seed):
+            raise ValidationError("Crawl seeds must stay within the project scope.")
         if seed not in normalized:
             normalized.append(seed)
     from .services import queue_job
@@ -399,6 +407,9 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
         return _finish_crawl(job_id, cancelled=True, error_category=denied)
 
     scope = CrawlScope.for_project(job.project)
+    if any(not scope.contains(seed) for seed in job.input_snapshot["seeds"]):
+        # C06.2b2: a scope narrowed after queueing (or a plain retry) stops the crawl instead of dropping its seeds.
+        return _finish_crawl(job_id, cancelled=True, error_category="scope_revoked")
     delay_seconds = job.config_snapshot.get("host_delay_seconds")
     if delay_seconds != HOST_DELAY_SECONDS:
         raise ValidationError("Invalid snapshotted crawl delay.")
@@ -432,8 +443,11 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
             max_urls=crawl_run.page_limit * 4,
         )
         urls = []
+        outside_scope = 0
         for url in [*job.input_snapshot["seeds"], *sitemaps.urls]:
-            if url not in urls:
+            if not scope.contains(url):
+                outside_scope += 1  # C06.2: a path/exact-URL scope narrows pages, never robots or sitemaps.
+            elif url not in urls:
                 urls.append(url)
         fallback_sitemap = scope.validate_url(urljoin(origin, "/sitemap.xml"))
         sitemap_failures = [
@@ -454,6 +468,8 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
             ],
             "denied_urls": sitemaps.denied_urls,
             "truncated": sitemaps.truncated,
+            **({"scope": scope.policy.describe(), "outside_scope_urls": outside_scope}
+               if _scoped(scope) else {}),
         }
         crawl_run.save(update_fields=["robots_status", "discovery"])
         JobStep.objects.get_or_create(
@@ -499,7 +515,11 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
             resume_links.append(canonical_target)
     pending = deque()
     queued = set(visited)
+    skipped_outside_scope = 0
     for url in [*crawl_run.discovery.get("urls", []), *resume_links]:
+        if not scope.contains(url):
+            skipped_outside_scope += 1
+            continue
         identity = crawl_url_identity(url, parameter_policy)
         if identity not in queued:
             pending.append(url)
@@ -577,10 +597,14 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
             response=response,
             prior=prior,
             error_category=error_category,
+            scope=scope,
         )
         if snapshot_data.get("error_category"):
             failures += 1
         for url in discovered:
+            if not scope.contains(url):
+                skipped_outside_scope += 1
+                continue
             identity = crawl_url_identity(url, parameter_policy)
             if identity not in queued:
                 pending.append(url)
@@ -593,7 +617,16 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
         "skipped_parameter_variants": skipped_parameter_variants,
         "skipped_robots": skipped_robots,
         "robots_failures": robots_failures,
+        # Intentional C06.2 exclusions, never coverage failures; absent for the default scope.
+        **({"skipped_outside_scope": skipped_outside_scope} if _scoped(scope) else {}),
+        "ai_robots": build_ai_robots([(origin, policy, [url for url in attempted_urls if _origin_key(url) == origin])
+            for attempted_urls in [list(crawl_run.pages.order_by("pk").values_list("requested_url", flat=True))]
+            for origin, policy in robots_by_origin.items()]),
     }
+    crawl_run.save(update_fields=["discovery"])
+    canonical = _origin_key(job.project.canonical_origin)
+    crawl_run.discovery = {**crawl_run.discovery,
+                           "llms_txt": _discover_llms_txt(fetcher, canonical, robots_by_origin.get(canonical))}
     crawl_run.save(update_fields=["discovery"])
     denied = _crawl_denial(job_id)
     if denied:
@@ -610,11 +643,44 @@ def _execute_crawl_job(job_id, *, fetcher_factory, clock, sleep):
     )
 
 
-def _persist_page(*, job, crawl_run, requested_url, response, prior, error_category):
+def _discover_llms_txt(fetcher, origin, robots):
+    """C02.2b: one fetch of the canonical origin's /llms.txt with our own user agent, after the pages and outside
+    the page budget, only where robots.txt allows it. Its outcome never changes crawl coverage or status; a stop
+    (deadline, cancellation) is recorded as not fetched and the caller's denial check still ends the crawl."""
+    url = f"{origin}{llms_txt.PATH}"
+    if robots is None or robots.status not in {"available", "missing"}:
+        return llms_txt.result(origin=origin, url=url, state="robots_unavailable")
+    if not robots.allows(url):
+        return llms_txt.result(origin=origin, url=url, state="robots_disallowed")
+    try:
+        response = fetcher.fetch(url)
+    except CrawlStopped as stopped:
+        return llms_txt.result(origin=origin, url=url, state="not_fetched", reason=str(stopped))
+    except FetchError as error:
+        return llms_txt.result(origin=origin, url=url, state="failed", reason=error.code)
+    return llms_txt.classify(origin=origin, url=url, response=response)
+
+
+def _scoped(scope):
+    """True when the project scope narrows the default origin scope (mode or protocol changed)."""
+    from tenancy.project_scope import DOMAIN, HTTP_AND_HTTPS
+
+    return scope.policy is not None and (scope.policy.mode, scope.policy.protocol) != (DOMAIN, HTTP_AND_HTTPS)
+
+
+def _persist_page(*, job, crawl_run, requested_url, response, prior, error_category, scope=None):
     with transaction.atomic():
         current = CrawlRun.objects.select_for_update().get(pk=crawl_run.pk)
         if response is None:
             snapshot_data = {"requested_url": requested_url, "error_category": error_category}
+            discovered = []
+        elif scope is not None and not scope.contains(response.url):
+            # C06.2: a redirect out of the page scope keeps the redirect evidence, never the other page's content.
+            snapshot_data = {
+                "requested_url": requested_url, "final_url": response.url, "status_code": response.status,
+                "redirect_chain": [{"url": hop.url, "status": hop.status} for hop in response.redirects],
+                "error_category": "redirected_outside_scope",
+            }
             discovered = []
         else:
             snapshot_data, discovered = _snapshot_response(job, current, requested_url, response, prior)

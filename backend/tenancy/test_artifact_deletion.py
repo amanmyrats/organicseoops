@@ -71,8 +71,9 @@ class ClosedArtifactDeletionTests(TransactionTestCase):
         self.assertEqual(delete_closed_project_artifact_batch(organization=self.org, project=self.project), (1, True))
 
     def test_batch_can_progress_past_the_bounded_inventory_ceiling(self):
-        for index in range(1005):
-            with project_artifact_barrier(self.project.organization_id, shared=True):
+        # One admission for the whole fixture: each barrier opens its own DB session.
+        with project_artifact_barrier(self.project.organization_id, shared=True):
+            for index in range(1005):
                 save_project_artifact(project=self.project, content=b'{}', content_type="application/json",
                                       key_stem=f"{index:032x}")
         with self.assertRaises(ArtifactValidationError):

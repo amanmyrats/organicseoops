@@ -3,7 +3,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 
 from tenancy.models import Project, ProjectConfiguration
 from tenancy.services import Action, require_project_action
+from .ai_robots import AGENTS as AI_AGENTS, unavailable_matrix, valid_matrix
 from .findings import technical_finding_current
+from .llms_txt import valid as valid_llms_txt
 from .models import (AIVisibilityAnswerReview, ContentRevision, Finding, JobCancellation,
                      Opportunity, TechnicalDiagnosticsSnapshot)
 from .visibility_collection import selection_snapshot
@@ -11,6 +13,14 @@ from .visibility_entities import answer_for, entity_context, validate_review_sna
 
 METHOD = "visibility-discoverability-v1"
 PROVIDER_GUIDANCE = "https://developers.openai.com/api/docs/bots"
+AI_ROBOTS_RULES = [
+    "Read from the robots.txt the crawl fetched with its own user agent; nothing is fetched as an AI agent.",
+    "RFC 9309: a token's own groups apply, else the * group; the longest matching rule wins, Allow on a tie; * and $ wildcards.",
+    "no_rule: no group names the token (or no robots.txt); effective shows what the * group or the default allows.",
+    "robots_unavailable: robots.txt failed or was refused, so nothing is known.",
+    "Inconsistency: one operator's tokens differ on the same path. Review it; it may be intentional.",
+    "A rule is not a promise: user-triggered agents may not follow robots.txt, and access is not inclusion or citation.",
+]
 
 
 def proposal_text(detector):
@@ -77,6 +87,8 @@ def discoverability_evidence(*, project, actor, diagnostics_id=None):
                 "proposal": "Verify this human concern against approved business records before proposing a source-linked content correction; the answer/note is not factual truth."})
     latest_content = ContentRevision.objects.filter(project=project, item__project=project).order_by("item_id", "-revision").distinct("item_id").values("pk")
     content = list(ContentRevision.objects.filter(pk__in=latest_content).order_by("-pk")[:21])
+    source = selected or (sources[0] if sources else None)
+    matrix = _ai_robots(source)
     return {"method": METHOD, "project_id": project.pk,
         "diagnostics": [{"id": row.pk, "project_id": project.pk, "crawl_run_id": row.crawl_run_id,
             "observed_at": row.observed_at.isoformat(), "coverage": row.output["coverage"]["state"],
@@ -88,13 +100,48 @@ def discoverability_evidence(*, project, actor, diagnostics_id=None):
             "revision": row.revision, "title": row.title, "state": row.state, "brief_id": row.brief_id,
             "reviewed_revision_id": row.reviewed_revision_id, "created_at": row.created_at.isoformat(),
             "proposal": "Review the exact linked brief/sources, genuinely helpful answers and original business expertise in the content workflow. Current record revision is not verified live-page quality or business truth."} for row in content[:20]],
-        "provider_agents": [{"agent": agent, "purpose": purpose, "access": "unavailable_no_agent_specific_robots_evidence"}
+        "provider_agents": [{"agent": agent, "purpose": purpose, "access": _root_access(matrix, agent)}
             for agent, purpose in (("OAI-SearchBot", "search_retrieval"), ("GPTBot", "potential_training"),
                                    ("ChatGPT-User", "user_triggered_robots_may_not_apply_not_search_inclusion"))],
-        "guidance_source": PROVIDER_GUIDANCE, "guidance_reviewed_on": "2026-10-01",
-        "unavailable": ["provider_agent_robots_rules", "verified_bot_visits", "approved_business_fact_registry",
-            "credible_external_mentions", "ai_placement_or_training_membership"],
+        "ai_robots": matrix, "llms_txt": _llms_txt(source), "guidance_source": PROVIDER_GUIDANCE, "guidance_reviewed_on": "2026-10-01",
+        "unavailable": [*([] if matrix else ["provider_agent_robots_rules"]), "verified_bot_visits",
+            "approved_business_fact_registry", "credible_external_mentions", "ai_placement_or_training_membership"],
         "limits": "Stored bounded crawl/content/human evidence only; no fetch, IP list, experimental file or inclusion guarantee. Prioritization is not approval; no website changes."}
+
+
+def _ai_robots(source):
+    """The stored AI robots matrix of one listed diagnostics' crawl, or None; never fetched or inferred."""
+    if source is None:
+        return None
+    run = source.crawl_run
+    stored = run.discovery.get("ai_robots") if type(run.discovery) is dict else None
+    if stored is None and run.robots_status in {"failed", "denied"}:
+        stored = unavailable_matrix(source.project.canonical_origin, run.robots_status)
+    if not valid_matrix(stored):
+        return None
+    return {**stored, "diagnostics_id": source.pk, "crawl_run_id": run.pk,
+        "crawl_completed_at": run.completed_at.isoformat(), "tokens": [{"agent": agent, "operator": operator,
+            "purpose": purpose} for agent, operator, purpose in AI_AGENTS],
+        "purposes_confirmed": False, "rules": AI_ROBOTS_RULES}  # Vendor doc re-check pending (C02.1 Contract).
+
+
+def _llms_txt(source):
+    """The same crawl's bounded llms.txt facts (C02.2b), or None when the crawl did not check it; never fetched."""
+    if source is None:
+        return None
+    run = source.crawl_run
+    stored = run.discovery.get("llms_txt") if type(run.discovery) is dict else None
+    if not valid_llms_txt(stored):
+        return None
+    return {**stored, "diagnostics_id": source.pk, "crawl_run_id": run.pk,
+            "crawl_completed_at": run.completed_at.isoformat(), "convention": "emerging_not_standard"}
+
+
+def _root_access(matrix, agent):
+    if not matrix:
+        return "unavailable_no_agent_specific_robots_evidence"
+    row = next(row for row in matrix["origins"][0]["agents"] if row["agent"] == agent)
+    return row["cells"][0]["state"]
 
 
 def _source_current(project, source):

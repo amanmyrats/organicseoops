@@ -1,0 +1,155 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { AccountApi, ApiResult } from '../account/account-api';
+import { CompetitorSuggestions } from './competitor-suggestions';
+
+class CompetitorApi {
+  role = 'owner'; patches: Record<string, unknown>[] = []; requests: Record<string, unknown>[] = []; patchStatus = 200; reads = 0;
+  profileConfigured = true; reason: string | null = null; digest: string | null = 'digest-now'; checkDigest = 'digest-now';
+  config: Record<string, unknown> = { project_id: 9, revision: 4, competitor_origins: ['https://www.known.example'] };
+  candidates: Record<string, unknown>[] = [
+    { domain: 'rival.example', keywords_present: 3, keywords_sampled: 5, presence_pct: '60.0', best_rank_group: 2, average_rank_group: '3.5',
+      example_keywords: [{ keyword_id: 1, keyword: 'blue <script>alert(1)</script> widgets', rank_group: 2 }] },
+    { domain: 'known.example', keywords_present: 2, keywords_sampled: 5, presence_pct: '40.0', best_rank_group: 4, average_rank_group: '5.0', example_keywords: [] },
+    { domain: 'unchecked.example', keywords_present: 2, keywords_sampled: 5, presence_pct: '40.0', best_rank_group: 6, average_rank_group: '7.0', example_keywords: [] },
+    { domain: 'bad domain', keywords_present: 2, keywords_sampled: 5, presence_pct: null, best_rank_group: 6, average_rank_group: null, example_keywords: [] },
+  ];
+  async productLanguage(): Promise<ApiResult> { return { status: 200, body: { language: 'en', current_ui_language: 'en', current_email_language: 'en' } }; }
+  async projectOnboarding(org: number, project: number): Promise<ApiResult> {
+    return { status: 200, body: { project: { id: project, organization_id: org, name: 'Synthetic', role: this.role }, configuration: this.config } };
+  }
+  async competitorCandidates(_org: number, project: number): Promise<ApiResult> {
+    this.reads += 1;
+    const list = this.reason ? [] : this.candidates;
+    return { status: 200, body: { project_id: project, method: 'serp-competitor-cooccurrence-v1', reason: this.reason, window_days: 90, min_sampled_keywords: 3,
+      keywords_tracked: 8, keywords_sampled: 5, keywords_without_sample: 2, keywords_with_stale_sample: 1, invalid_rows: 0, excluded_as_own: 1,
+      excluded_already_configured: 1, candidates: list, candidates_total: list.length, truncated: false, max_candidates: 50, rules: [] } };
+  }
+  jobRow() {
+    return { id: 12, status: 'succeeded', error_category: '', actor: 'you', created_at: '2026-11-01T00:00:00+00:00', evidence_digest: this.checkDigest,
+      output: { state: 'unverified_ai_proposal_requires_human_review', evidence_digest: this.checkDigest, domains: ['rival.example', 'dropped.example'],
+        keywords_sampled: 5, returned_rows: 2, dropped: { duplicate: 1 }, not_returned: ['dropped.example'],
+        verdicts: [{ domain: 'rival.example', verdict: 'same_business', type: 'direct_competitor', reason: 'Sells <b>blue widgets</b> too' }] } };
+  }
+  async competitorChecks(_org: number, project: number, data?: Record<string, unknown>): Promise<ApiResult> {
+    if (data) this.requests.push(data);
+    return { status: data ? 202 : 200, body: { method: 'competitor-same-business-check-v1', project_id: project,
+      current: { evidence_digest: this.digest, domains: this.reason ? [] : ['rival.example'], profile_configured: this.profileConfigured },
+      verdicts: [], types: [], drop_reasons: [], max_domains: 20, jobs: [this.jobRow()], rules: [] } };
+  }
+  async projectResearch(_org: number, project: number): Promise<ApiResult> {
+    return { status: 200, body: { project_id: project, models: [
+      { id: 2, provider_id: 1, name: 'Std model', access_tier: 'standard', max_output_tokens: 4096, price_known: true },
+      { id: 3, provider_id: 1, name: 'Free model', access_tier: 'free', max_output_tokens: null, price_known: true }],
+      accounts: [{ id: 5, provider_id: 1, label: 'Org account', source: 'organization' }], jobs: [] } };
+  }
+  async updateProjectOnboarding(_org: number, project: number, data: Record<string, unknown>): Promise<ApiResult> {
+    this.patches.push(data);
+    if (this.patchStatus === 409) return { status: 409, body: { configuration: { ...this.config, revision: 9 } } };
+    if (this.patchStatus !== 200) return { status: this.patchStatus, body: {} };
+    this.config = { ...this.config, competitor_origins: data['competitor_origins'], revision: Number(data['revision']) + 1 };
+    // The added site is now configured, so the next list leaves it out and the evidence digest changes.
+    this.candidates = this.candidates.filter((row) => !(data['competitor_origins'] as string[]).includes(`https://${row['domain']}`));
+    this.digest = 'digest-after';
+    return { status: 200, body: { configuration: { ...this.config, project_id: project } } };
+  }
+}
+
+describe('Competitor suggestions', () => {
+  let api: CompetitorApi;
+  beforeEach(() => { api = new CompetitorApi(); TestBed.configureTestingModule({ providers: [
+    provideRouter([{ path: 'competitors/:organizationId/:projectId', component: CompetitorSuggestions }]), { provide: AccountApi, useValue: api }] }); });
+  async function screen() {
+    const harness = await RouterTestingHarness.create(); const component = await harness.navigateByUrl('/competitors/7/9', CompetitorSuggestions);
+    await harness.fixture.whenStable(); harness.detectChanges(); return { harness, component, root: harness.routeNativeElement! };
+  }
+
+  it('shows sites as text with evidence counts, never as confirmed competitors, and applies a current check', async () => {
+    const { root, component } = await screen();
+    expect(component.ready()).toBe(true); expect(root.querySelectorAll('.cs-row').length).toBeGreaterThanOrEqual(4);
+    expect(root.querySelector('.cs-row script')).toBeNull(); expect(root.textContent).toContain('<script>alert(1)</script>');
+    expect(root.querySelector('.cs-row b')).toBeNull(); expect(root.textContent).toContain('Sells <b>blue widgets</b> too');
+    expect(root.textContent).toContain('AI note, not verified:'); expect(root.textContent).toContain('These results match the current candidate list.');
+    expect(root.textContent).toContain('Sites without a result:'); expect(root.textContent).toContain('Not checked: only the first sites');
+    expect(root.textContent).toContain('60.0%'); expect(root.textContent).toContain('not confirmed competitors');
+    expect(root.textContent).not.toContain('your competitors');
+  });
+
+  it('adds one site with the exact revision-guarded PATCH, then reloads and labels older checks as stale', async () => {
+    const { component, root, harness } = await screen();
+    const before = api.reads;
+    await component.add(api.candidates[0] as never);
+    expect(api.patches).toEqual([{ revision: 4, competitor_origins: ['https://www.known.example', 'https://rival.example'] }]);
+    expect(component.revision()).toBe(5); expect(api.reads).toBe(before + 1); expect(component.added()).toBe('rival.example');
+    harness.detectChanges();
+    expect(root.textContent).toContain('Added as a competitor origin:');
+    expect(root.textContent).toContain('These results were made for an older candidate list');
+    expect(root.querySelector('.cs-stale')).not.toBeNull();
+  });
+
+  it('refuses a www or scheme twin of a configured origin, a malformed name and a full list without a request', async () => {
+    const { component } = await screen();
+    await component.add(api.candidates[1] as never); expect(component.message()).toContain('already a competitor origin');
+    await component.add(api.candidates[3] as never); expect(component.message()).toContain('cannot be added as an origin');
+    component.origins.set(Array.from({ length: 50 }, (_, index) => `https://site${index}.example`));
+    await component.add(api.candidates[0] as never); expect(component.message()).toContain('maximum of 50');
+    expect(api.patches).toHaveLength(0);
+  });
+
+  it('loads the newest configuration on a revision conflict and reports a failed save without marking it added', async () => {
+    const { component } = await screen();
+    api.patchStatus = 409; await component.add(api.candidates[0] as never);
+    expect(component.revision()).toBe(9); expect(component.added()).toBe(''); expect(component.message()).toContain('changed in another session');
+    api.patchStatus = 400; await component.add(api.candidates[0] as never);
+    expect(component.added()).toBe(''); expect(component.message()).toContain('was not saved');
+  });
+
+  it('labels a check made for another candidate list instead of applying it', async () => {
+    api.checkDigest = 'digest-old'; const { root, component } = await screen();
+    expect(component.shownIsCurrent()).toBe(false);
+    expect(root.textContent).toContain('older candidate list'); expect(root.textContent).not.toContain('Same-business check:');
+  });
+
+  it('gives every empty reason its own text instead of an all-clear', async () => {
+    for (const [reason, text] of [['no_recent_samples', 'Run rank tracking first'], ['too_few_sampled_keywords', 'Too few tracked keywords'],
+      ['no_site_in_two_keywords', 'not an all-clear']] as const) {
+      TestBed.resetTestingModule(); api = new CompetitorApi(); api.reason = reason; api.digest = null;
+      TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'competitors/:organizationId/:projectId', component: CompetitorSuggestions }]),
+        { provide: AccountApi, useValue: api }] });
+      const { root } = await screen(); expect(root.querySelector('.cs-empty')?.textContent).toContain(text);
+    }
+  });
+
+  it('gives viewers a read-only page: no add buttons, no launch form and no writes', async () => {
+    api.role = 'viewer'; const { component, root } = await screen();
+    expect(root.querySelectorAll('.cs-row button')).toHaveLength(0); expect(root.querySelector('.cs-launch')).toBeNull();
+    await component.add(api.candidates[0] as never); expect(api.patches).toHaveLength(0);
+  });
+
+  it('lets a member run the check but not add a competitor, and explains a missing profile instead of showing the form', async () => {
+    api.role = 'member'; let view = await screen();
+    expect(view.root.querySelector('.cs-launch')).not.toBeNull(); expect(view.root.querySelectorAll('.cs-row button')).toHaveLength(0);
+    TestBed.resetTestingModule(); api = new CompetitorApi(); api.profileConfigured = false;
+    TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'competitors/:organizationId/:projectId', component: CompetitorSuggestions }]),
+      { provide: AccountApi, useValue: api }] });
+    view = await screen(); expect(view.root.querySelector('.cs-launch')).toBeNull(); expect(view.root.textContent).toContain('Set an offer, audience or seed topics');
+  });
+
+  it('queues a check with the exact selection and refuses an incomplete or over-limit one', async () => {
+    const { component, harness, root } = await screen();
+    component.modelId.set(2); harness.detectChanges();
+    const form = root.querySelector<HTMLFormElement>('.cs-launch')!;
+    const set = (name: string, value: string) => ((form.elements.namedItem(name) as HTMLInputElement).value = value);
+    set('model_id', '2'); set('account_id', '5'); set('max_output_tokens', '1024'); set('max_cost_usd', '0.05');
+    await component.ask({ preventDefault() {}, currentTarget: form } as unknown as SubmitEvent); expect(api.requests).toHaveLength(0);
+    (form.elements.namedItem('ai_processing_permission') as HTMLInputElement).checked = true;
+    set('max_output_tokens', '8192'); await component.ask({ preventDefault() {}, currentTarget: form } as unknown as SubmitEvent);
+    expect(api.requests).toHaveLength(0);
+    set('max_output_tokens', '1024'); await component.ask({ preventDefault() {}, currentTarget: form } as unknown as SubmitEvent);
+    expect(api.requests).toHaveLength(1);
+    expect(api.requests[0]).toMatchObject({ ai_processing_permission: true, model_id: 2, account_id: 5, max_output_tokens: 1024, max_cost_usd: '0.05' });
+    expect(Object.keys(api.requests[0]).sort()).toEqual(['account_id', 'ai_processing_permission', 'idempotency_key', 'max_cost_usd', 'max_output_tokens', 'model_id']);
+    expect(String(api.requests[0]['idempotency_key'])).toMatch(/^[0-9a-f]{32}$/); expect(component.message()).toContain('Request queued');
+  });
+});

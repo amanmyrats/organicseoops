@@ -102,7 +102,12 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
     if authorize_logfile is not True or type(inventory_id) is not int or inventory_id < 1:
         raise ValidationError("Confirm logfile authorization and select an existing inventory.")
     config, urls = source_snapshot(project, actor, origin=origin, inventory_id=inventory_id)
-    summary = parse_bot_logs(content, origin=origin, window_start=window_start, window_end=window_end, known_urls=urls)
+    # C06.2c3: a new import retains only inventory URLs inside the project scope (all others stay unmatched paths
+    # that are not retained); the snapshot digest above still covers the whole stored inventory.
+    from tenancy.project_scope import SourceScope
+    in_scope = SourceScope(project)
+    summary = parse_bot_logs(content, origin=origin, window_start=window_start, window_end=window_end,
+                             known_urls=[url for url in urls if in_scope.keep(url)])
     # Raw content is never passed to a model, storage helper or task.
     from .services import queue_job
     with transaction.atomic():

@@ -37,7 +37,11 @@ def _page_evidence(page):
 
 def _url(value, scope, origins):
     try:
-        if scope.validate_url(value) != value or normalize_origin(f"{urlsplit(value).scheme}://{urlsplit(value).netloc}") not in origins:
+        # C06.2c3: a `subdomains` scope may legitimately reach hosts that are not configured origins; the scope's
+        # own fetch boundary (`validate_url`, checked first) already decides which hosts those are.
+        subdomains = scope.policy is not None and scope.policy.mode == "subdomains"
+        if scope.validate_url(value) != value or (
+                not subdomains and normalize_origin(f"{urlsplit(value).scheme}://{urlsplit(value).netloc}") not in origins):
             raise FetchDenied("outside_scope")
     except (FetchDenied, ValidationError):
         raise ValidationError("Audit evidence no longer matches exact configured origins.") from None
@@ -62,7 +66,7 @@ def _source(*, project, actor, job_id):
     scope = CrawlScope.for_project(project)
     origins = sorted({project.canonical_origin, *project.domain_aliases.values_list("origin", flat=True)})
     if (type(job.config_snapshot) is not dict or job.input_snapshot["page_limit"] > 5
-        or job.input_snapshot["seeds"] != [scope.validate_url(project.canonical_origin)]
+        or job.input_snapshot["seeds"] != [scope.seed_url()]
         or job.config_snapshot.get("first_audit_entrypoint") != FIRST_AUDIT_ENTRYPOINT
         or job.config_snapshot.get("host_delay_seconds") != HOST_DELAY_SECONDS
         or job.error_category or JobCancellation.objects.filter(job=job).exists()):
@@ -89,7 +93,15 @@ def _source(*, project, actor, job_id):
     discovery = run.discovery
     counters = ("sitemaps_fetched", "sitemap_failures", "denied_urls", "queue_remaining", "skipped_family",
                 "skipped_parameter_variants", "skipped_robots")
-    if (type(discovery) is not dict or set(discovery) != set(counters) | {
+    # C06.2b1: a non-default scope adds these three keys together, bound to the project's current scope.
+    scope_keys = {"scope", "outside_scope_urls", "skipped_outside_scope"}
+    scoped = type(discovery) is dict and bool(scope_keys & set(discovery))
+    if scoped and (not scope_keys <= set(discovery) or scope.policy is None
+                   or discovery["scope"] != scope.policy.describe()
+                   or any(type(discovery[key]) is not int or discovery[key] < 0
+                          for key in ("outside_scope_urls", "skipped_outside_scope"))):
+        raise ValidationError("Successful bounded discovery coverage is unavailable or inconsistent.")
+    if (type(discovery) is not dict or set(discovery) - {"ai_robots", "llms_txt"} - scope_keys != set(counters) | {
             "truncated", "urls", "sitemap_urls", "sitemap_failure_details", "robots_failures"}
         or any(type(discovery.get(key)) is not int or discovery[key] < 0 for key in counters)
         or type(discovery.get("truncated")) is not bool
@@ -104,7 +116,8 @@ def _source(*, project, actor, job_id):
         for url in urls:
             _url(url, scope, origins)
     if discovery_step.output != {key: discovery[key] for key in (
-        "sitemaps_fetched", "sitemap_failures", "sitemap_failure_details", "denied_urls", "truncated")}:
+        "sitemaps_fetched", "sitemap_failures", "sitemap_failure_details", "denied_urls", "truncated",
+        *(("scope", "outside_scope_urls") if scoped else ()))}:
         raise ValidationError("Original discovery step no longer matches crawl evidence.")
     expected_output = {"pages_attempted": count, "pages_observed": count, "robots_status": run.robots_status,
         "discovery_truncated": discovery["truncated"], **{key: discovery[key] for key in (

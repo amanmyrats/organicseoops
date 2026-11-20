@@ -17,7 +17,20 @@ function summary(window: number, overrides: Record<string, unknown> = {}) {
     top_pages: null, ...overrides } };
 }
 
-async function render(api: { searchPerformance: ReturnType<typeof vi.fn> }, compact = false) {
+const notCompared = (_o: number, projectId: number, connectionId: number, dimension: string, days: number) => ({ status: 200,
+  body: { project_id: projectId, connection_id: connectionId, method: 'gsc-compare-v1', dimension, window_days: days,
+    comparable: false, reason: 'no_api_reports', current: null, previous: null, counts: null, rows: [], rows_total: 0, truncated: false } });
+
+const noOpportunities = (_o: number, projectId: number, connectionId: number, dimension: string, days: number) => ({ status: 200,
+  body: { project_id: projectId, connection_id: connectionId, method: 'gsc-opportunities-v1', dimension, window_days: days,
+    available: false, reason: 'no_api_reports', first_day: null, last_day: null, days_with_report: 0, keys_in_top_rows: null,
+    position_buckets: [], low_hanging_fruit: [], low_hanging_fruit_total: 0, truncated: false, ctr_baselines: [], ctr_outliers: [],
+    ctr_outliers_total: 0, ctr_outliers_truncated: false, content_decay: null } });
+
+async function render(api: { searchPerformance: ReturnType<typeof vi.fn>; searchPerformanceCompare?: ReturnType<typeof vi.fn>;
+  searchPerformanceOpportunities?: ReturnType<typeof vi.fn> }, compact = false) {
+  api.searchPerformanceCompare ??= vi.fn(async (...args: [number, number, number, string, number]) => notCompared(...args));
+  api.searchPerformanceOpportunities ??= vi.fn(async (...args: [number, number, number, string, number]) => noOpportunities(...args));
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(SearchPerformance);
   fixture.componentRef.setInput('organizationId', 7);
@@ -26,13 +39,14 @@ async function render(api: { searchPerformance: ReturnType<typeof vi.fn> }, comp
   fixture.componentRef.setInput('compact', compact);
   fixture.detectChanges();
   await fixture.whenStable(); fixture.detectChanges();
-  return { fixture, root: fixture.nativeElement as HTMLElement, component: fixture.componentInstance };
+  return { fixture, root: fixture.nativeElement as HTMLElement, component: fixture.componentInstance,
+    compareApi: api.searchPerformanceCompare };
 }
 
 describe('SearchPerformance', () => {
   it('shows totals, keeps unreported days as gaps and never claims an unknown change', async () => {
     const api = { searchPerformance: vi.fn(async (_o: number, _p: number, _c: number, days: number) => summary(days)) };
-    const { root, fixture, component } = await render(api);
+    const { root, fixture, component, compareApi } = await render(api);
     expect(api.searchPerformance).toHaveBeenCalledWith(7, 9, 4, 28);
     const tiles = Array.from(root.querySelectorAll('.metric-tile')).map((tile) => tile.querySelector('.metric-value')?.textContent?.trim());
     expect(tiles).toEqual(['1,234', '56,000', '2.2%', '7.4']);
@@ -49,6 +63,10 @@ describe('SearchPerformance', () => {
     expect(root.querySelector('.sp-top th[scope="row"]')?.textContent).toBe('<b>airport transfer</b>');
     expect(root.querySelector('.sp-top b')).toBeNull();
     expect(root.textContent).toContain('No report recorded yet for this dimension.');
+    // C04.2a: the full form mounts the top-row compare for the same connection and window.
+    expect(compareApi).toHaveBeenCalledWith(7, 9, 4, 'query', 28);
+    await fixture.whenStable(); fixture.detectChanges();
+    expect(root.querySelector('app-search-performance-compare')?.textContent).toContain('CSV imports are not compared');
 
     const plot = root.querySelector<HTMLElement>('.sp-plot')!;
     plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' })); fixture.detectChanges();
@@ -64,6 +82,9 @@ describe('SearchPerformance', () => {
     await fixture.whenStable(); fixture.detectChanges();
     expect(api.searchPerformance).toHaveBeenLastCalledWith(7, 9, 4, 90);
     expect(root.querySelector('.sp-ranges button[aria-pressed="true"]')?.textContent).toBe('90 days');
+    // The compare API accepts 7 or 28 days only: 90 makes no request and says so.
+    expect(compareApi).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('app-search-performance-compare')?.textContent).toContain('available for the 7 and 28 day ranges');
   });
 
   it('reports a signed change only when both windows are fully covered', async () => {
@@ -76,7 +97,7 @@ describe('SearchPerformance', () => {
 
   it('shows an empty state, an honest error and the compact dashboard form', async () => {
     const api = { searchPerformance: vi.fn(async () => summary(28, { end: null, series: [], current: null })) };
-    const { root, component, fixture } = await render(api, true);
+    const { root, component, fixture, compareApi } = await render(api, true);
     expect(root.querySelector('.empty-state strong')?.textContent).toBe('No performance data yet');
     expect(root.querySelector('h2')?.textContent).toBe('Google search performance');
     api.searchPerformance.mockResolvedValue({ status: 200, body: { ...summary(28).body, project_id: 10 } });
@@ -86,6 +107,68 @@ describe('SearchPerformance', () => {
     await component.load(); fixture.detectChanges();
     expect(root.querySelector('.sp-top')).toBeNull();
     expect(root.querySelectorAll('.metric-tile')).toHaveLength(4);
+    // The compact dashboard form never mounts the compare or requests it.
+    expect(root.querySelector('app-search-performance-compare')).toBeNull();
+    expect(compareApi).not.toHaveBeenCalled();
+  });
+
+  it('C06.2d2: notes the project scope at the top pages, labels whole-property numbers and stays silent in the default scope', async () => {
+    // Mirrors `SourceScope.describe` for `search_console_performance` (backend/integrations/search_console_performance.py).
+    const block = (overrides: Record<string, unknown>) => ({ method: 'project-scope-v1', state: 'valid', mode: 'path', path: '/blog',
+      protocol: 'http_and_https', applied: true, rows_outside_scope: 1234, applies_to: ['top_pages'],
+      property_wide: ['series', 'current', 'previous', 'top_queries'], rule: 'Filtered at read time.', ...overrides });
+    const withheld = block({ state: 'invalid_scope_rows_withheld', mode: null, path: null, protocol: null, rows_outside_scope: 6 });
+    const pages = (rows: unknown[]) => ({ source: 'api_sync', start: day(6), end: day(6), rows });
+    const page = { key: 'https://example.test/blog/a', clicks: 3, impressions: 30, ctr: '0.1', position: '2.0' };
+    const api = { searchPerformance: vi.fn(async (_o: number, _p: number, _c: number, days: number) =>
+      summary(days, { top_pages: pages([page]), scope: block({}) })) };
+    const { root, fixture, component } = await render(api);
+    const blocks = () => root.querySelectorAll('.sp-top');
+    const pageNote = () => blocks()[1].querySelector('.sp-scope-note')?.textContent;
+    const pageText = () => blocks()[1].textContent ?? '';
+    expect(pageNote()).toBe('Filtered to the project scope: 1,234 stored rows left out (a row count, not a page count).');
+    // Totals, the daily chart and the top queries are whole-property numbers, each labelled where it is shown.
+    expect(root.querySelector('.sp-whole-property')?.textContent).toBe('Whole property: the totals and the daily chart are not filtered by the project scope.');
+    expect(blocks()[0].querySelector('.sp-scope-note')?.textContent).toBe('Whole property: these rows are not filtered by the project scope.');
+    expect(pageText()).not.toContain('Whole property');
+    // The compact dashboard form shows the same totals, so it keeps their label.
+    fixture.componentRef.setInput('compact', true); fixture.detectChanges();
+    expect(root.querySelector('.sp-top')).toBeNull();
+    expect(root.querySelector('.sp-whole-property')?.textContent).toContain('Whole property: the totals');
+    fixture.componentRef.setInput('compact', false); fixture.detectChanges();
+
+    fixture.componentRef.setInput('language', 'tr'); fixture.detectChanges();
+    expect(pageNote()).toContain('Proje kapsamına göre süzüldü: 1.234 kayıtlı satır dışarıda bırakıldı');
+    expect(root.querySelector('.sp-whole-property')?.textContent).toBe('Tüm mülk: toplamlar ve günlük grafik proje kapsamına göre süzülmez.');
+    fixture.componentRef.setInput('language', 'en'); fixture.detectChanges();
+
+    // The backend still returns the report when the scope drops every row: the table says the scope emptied it.
+    api.searchPerformance.mockResolvedValue(summary(28, { top_pages: pages([]), scope: block({ rows_outside_scope: 8 }) }));
+    await component.load(); fixture.detectChanges();
+    expect(pageText()).toContain('Every stored row falls outside the project scope, so none are shown.');
+    expect(pageText()).not.toContain('The latest report returned no rows.');
+    // An invalid stored scope withholds the rows of a report that exists; it never reads as an empty result.
+    api.searchPerformance.mockResolvedValue(summary(28, { top_pages: pages([]), scope: withheld }));
+    await component.load(); fixture.detectChanges();
+    expect(pageNote()).toContain('withheld until it is fixed');
+    expect(pageText()).toContain('No rows are shown while the project scope is invalid.');
+    expect(pageText()).not.toContain('The latest report returned no rows.');
+    expect(root.querySelector('.sp-whole-property')).not.toBeNull();
+    fixture.componentRef.setInput('language', 'tr'); fixture.detectChanges();
+    expect(pageText()).toContain('Proje kapsamı geçersiz olduğu sürece satır gösterilmez.');
+    fixture.componentRef.setInput('language', 'en'); fixture.detectChanges();
+    // A scoped report that really had no rows keeps its own message.
+    api.searchPerformance.mockResolvedValue(summary(28, { top_pages: pages([]), scope: block({ rows_outside_scope: 0 }) }));
+    await component.load(); fixture.detectChanges();
+    expect(pageText()).toContain('The latest report returned no rows.');
+
+    // A malformed block reads as absent, and the default scope adds nothing.
+    for (const scope of [block({ rows_outside_scope: -1 }), block({ mode: 'domain', applied: false, rows_outside_scope: 0, applies_to: [] })]) {
+      api.searchPerformance.mockResolvedValue(summary(28, { top_pages: pages([]), scope }));
+      await component.load(); fixture.detectChanges();
+      expect(root.querySelector('.sp-scope-note, .sp-whole-property')).toBeNull();
+      expect(pageText()).toContain('The latest report returned no rows.');
+    }
   });
 
   it('follows the Turkish product language', async () => {

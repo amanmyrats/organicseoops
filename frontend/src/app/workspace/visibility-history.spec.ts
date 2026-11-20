@@ -24,6 +24,14 @@ class HistoryApi {
       rate_scope: 'history_page_is_not_a_rate_denominator; inspect_exact_methodology_rates_separately',
       referrals: { status: 'unavailable', visits: null, conversions: null, revenue: null, reason: 'no_authorized_exact_origin_analytics_referrer_campaign_grain' } } };
   }
+  compares: number[] = [];
+  visibilityCompare(_org: number, project: number): Promise<ApiResult> {
+    this.compares.push(project);
+    return Promise.resolve({ status: 200, body: { method: 'visibility-sample-compare-v1', project_id: project, metric: 'project_mentioned',
+      higher_is_better: true, scope: { scanned_samples: 0, scan_limit: 200, has_more: false }, rows: [],
+      counts: Object.fromEntries(['new', 'lost', 'entered', 'left', 'improved', 'declined', 'unchanged', 'not_comparable', 'no_baseline'].map((state) => [state, 0])), citation_measurement: 'unavailable',
+      limitations: 'API text samples are not consumer sessions, share of voice, visits or causal improvement; one sample per row side, so a change can be sampling noise.' } });
+  }
   visibilityHistory(_org: number, project: number, before: number | null) { this.cursors.push(before); return this.pending || Promise.resolve(this.page(project, before)); }
 }
 
@@ -45,6 +53,11 @@ describe('Private comparable API history', () => {
     expect(harness.routeNativeElement!.querySelector('a[href="/app/visibility-samples/7/9/8"]')).not.toBeNull();
     expect(text).toContain('<script>literal</script>'); expect(harness.routeNativeElement!.querySelector('script')).toBeNull();
     expect(harness.routeNativeElement!.querySelector('form')).toBeNull();
+    // The per prompt × engine mention compare (C04.2e) is mounted once, in the page language, for this project only.
+    for (let round = 0; round < 2; round++) { await harness.fixture.whenStable(); harness.detectChanges(); }
+    expect(api.compares).toEqual([9]);
+    expect(harness.routeNativeElement!.querySelector('app-visibility-compare h2')!.textContent).toBe(language === 'tr' ? 'Önceki örneğe göre anılma değişimleri' : 'Mention changes vs the previous sample');
+    expect(harness.routeNativeElement!.querySelector('app-visibility-compare .empty-state')).not.toBeNull();
     expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe(language === 'tr' ? 'Yapay zekâ yanıt geçmişi' : 'AI answer history');
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
     expect(harness.routeNativeElement!.querySelector('dl dt span')!.getAttribute('lang')).toBe('en');

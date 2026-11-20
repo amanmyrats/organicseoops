@@ -79,6 +79,14 @@ def _opportunity_source(project, actor, source_id, action_kind, destination_page
         from .ga4_findings import ga4_finding_current
         if not ga4_finding_current(project=project, finding=finding):
             raise ValidationError("Mapped GA4 evidence is no longer current.")
+    elif finding.source_api_page_id:
+        from .gsc_opportunity_findings import gsc_finding_current
+        if not gsc_finding_current(project=project, finding=finding):
+            raise ValidationError("Search Console API evidence is no longer current.")
+    elif finding.source_backlink_id:
+        from .backlink_broken import broken_backlink_evidence_current
+        if not broken_backlink_evidence_current(project=project, finding=finding):
+            raise ValidationError("Broken backlink evidence is no longer current.")
     else:
         raise ValidationError("This finding has no project-safe page evidence.")
 

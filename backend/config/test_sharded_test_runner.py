@@ -62,3 +62,12 @@ class ShardedRunnerTests(SimpleTestCase):
             unittest.TestSuite(group).run(result)
             self.assertTrue(result.wasSuccessful())
             self.assertEqual(result.testsRun, len(group))
+
+    def test_local_and_grouped_checks_use_the_fast_test_hasher(self):
+        from django.conf import settings
+        from django.contrib.auth.hashers import get_hasher
+
+        from .test_runner import FastHasherDiscoverRunner
+        self.assertEqual(settings.TEST_RUNNER, "config.test_runner.FastHasherDiscoverRunner")
+        self.assertTrue(issubclass(ShardedDiscoverRunner, FastHasherDiscoverRunner))
+        self.assertEqual(get_hasher().algorithm, "md5")

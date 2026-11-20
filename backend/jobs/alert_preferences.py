@@ -10,7 +10,7 @@ from .models import ProjectAlertPreference
 from .weekly_summary import _recipient
 
 
-FAMILIES = ("crawl_failure", "integration_health")
+FAMILIES = ("crawl_failure", "integration_health", "rank_tracking")
 
 
 def _preference(row):

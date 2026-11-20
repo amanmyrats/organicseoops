@@ -23,8 +23,9 @@ class SerpConfigurationForm(forms.ModelForm):
             "monthly_exposure_usd", "reviewed_until", "keyword_enabled", "keyword_locations", "keyword_languages",
             "keyword_estimated_cost_usd", "keyword_reviewed_until", "keyword_review_reference", "backlink_enabled",
             "backlink_estimated_cost_usd", "backlink_reviewed_until", "backlink_review_reference", "traffic_enabled",
-            "traffic_estimated_cost_usd", "traffic_reviewed_until", "traffic_review_reference")
+            "traffic_estimated_cost_usd", "traffic_reviewed_until", "traffic_review_reference", "ctr_curve")
         labels = {"enabled": "SERP observations enabled",
+            "ctr_curve": "Organic CTR table by position (optional operator input, positions 1-10)",
             "monthly_exposure_usd": "Shared DataForSEO monthly estimated exposure, USD",
             "keyword_enabled": "Labs keyword discovery enabled", "backlink_enabled": "Backlinks index observations enabled",
             "traffic_enabled": "Labs organic traffic estimates enabled (optional, pending commercial confirmation)"}

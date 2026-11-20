@@ -87,6 +87,71 @@ class BotLogImportTests(TransactionTestCase):
         delete_customer_database_records(run=run)
         self.assertFalse(JobRun.objects.filter(pk=job.pk).exists())
 
+    def test_path_scope_filters_stored_inventory_rows_at_read_time_and_new_imports_keep_only_scoped_urls(self):
+        from django.core.cache import cache
+        from tenancy.models import ProjectConfiguration
+        from .bot_log_api import job_payload, scoped_evidence
+        cache.clear()
+        origin = self.project.canonical_origin
+        crawl = JobRun.objects.create(project=self.project, organization=self.org, actor=self.owner,
+            handler="crawl_site", input_snapshot={"seeds": [origin + "/blog/a"], "page_limit": 2}, method_version="crawl-http-v1")
+        crawl.status = "running"; crawl.save()
+        run = CrawlRun.objects.create(project=self.project, organization=self.org, job=crawl,
+            page_limit=2, pages_attempted=2, pages_observed=2, completed_at=timezone.now(), discovery={})
+        for path in ("/blog/a", "/shop/b"):
+            CrawlPageSnapshot.objects.create(crawl_run=run, project=self.project,
+                requested_url=origin + path, final_url=origin + path, status_code=200)
+        crawl.status = "succeeded"; crawl.save()
+        inventory = build_indexation_evidence(run.pk)
+        rows = [{**self.row, "target": target, "status": status, "ip": "192.0.2.98"} for target, status in (
+            ("/blog/a?x=1", 200), ("/shop/b", 404), ("/shop/b", 301), ("/elsewhere", 200))]
+        content = "\n".join(json.dumps(row) for row in rows).encode()
+        job = self.queue("scope-default", inventory_id=inventory.pk, content=content)
+        self.assertTrue(execute_bot_log_import(job.pk))
+        job = JobRun.objects.get(pk=job.pk)
+        stored = deepcopy(job.output)
+        known = lambda groups: sorted(row["known_url"] for row in groups if row["known_url"])
+        self.assertEqual(known(stored["summary"]["groups"]), [origin + "/blog/a", origin + "/shop/b"])
+        default = job_payload(job)
+        self.assertNotIn("scope", default)
+        self.assertEqual(default["evidence"], stored)
+
+        ProjectConfiguration.objects.update_or_create(project=self.project, defaults={"scope_mode": "path", "scope_path": "/blog"})
+        job = JobRun.objects.get(pk=job.pk)
+        scoped = job_payload(job)
+        self.assertTrue(scoped["source_current"])  # A scope change never revokes stored evidence.
+        self.assertEqual(known(scoped["evidence"]["summary"]["groups"]), [origin + "/blog/a"])
+        self.assertEqual({key: scoped["scope"][key] for key in ("mode", "path", "applied", "rows_outside_scope", "state")},
+                         {"mode": "path", "path": "/blog", "applied": True, "rows_outside_scope": 1, "state": "valid"})
+        self.assertIn("evidence.summary.groups", scoped["scope"]["applies_to"])
+        self.assertIn("evidence.summary.rows_seen", scoped["scope"]["property_wide"])
+        self.assertEqual(scoped["evidence"]["summary"]["rows_seen"], stored["summary"]["rows_seen"])
+        self.assertEqual([row["representative_inventory_url"] for row in scoped["evidence"]["inventory_families"]], [origin + "/blog/a"])
+        self.assertEqual(scoped["evidence"]["request_candidates"]["unmatched_inventory_requests"], 1)
+        self.assertEqual(scoped["evidence"]["request_candidates"]["redirect_or_error_requests"], 0)  # The out-of-scope 404/301 rows are no longer counted.
+        self.assertEqual(JobRun.objects.get(pk=job.pk).output, stored)  # Stored evidence is never changed.
+
+        with patch("tenancy.project_scope.ProjectScope.for_project", side_effect=ValidationError("invalid")):
+            withheld, withheld_scope = scoped_evidence(self.project, stored)
+        self.assertEqual(known(withheld["summary"]["groups"]), [])
+        self.assertEqual(withheld_scope["state"], "invalid_scope_rows_withheld")
+
+        path = f"/api/organizations/{self.org.pk}/projects/{self.project.pk}/bot-logs/"
+        browser = Client(); browser.force_login(self.owner)
+        listed = {row["id"]: row for row in browser.get(path).json()["inventories"]}
+        self.assertEqual(listed[inventory.pk]["origins"][0]["url_count"], 1)  # In-scope inventory URLs only.
+        self.assertEqual(browser.get(path + f"{job.pk}/").json()["job"]["scope"]["rows_outside_scope"], 1)
+        stranger = get_user_model().objects.create_user("bot-log-scope-stranger@example.invalid", password="test-password")
+        outsider = Client(); outsider.force_login(stranger)
+        self.assertEqual(outsider.get(path + f"{job.pk}/").status_code, 404)
+
+        newer = self.queue("scope-path", inventory_id=inventory.pk, content=content + b"\n" + json.dumps(rows[0]).encode())
+        groups = newer.input_snapshot["summary"]["groups"]
+        self.assertEqual(known(groups), [origin + "/blog/a"])  # /shop/b became an unmatched path that is not retained.
+        self.assertEqual(sum(row["request_count"] for row in groups if row["known_url"] is None), 3)
+        ProjectConfiguration.objects.filter(project=self.project).update(scope_mode="domain", scope_path="")
+        self.assertEqual(job_payload(JobRun.objects.get(pk=job.pk))["evidence"], stored)
+
     def test_direct_queue_and_model_reject_raw_extra_fields_foreign_inventory_and_unknown_path_labels(self):
         valid = self.queue()
         for mutate in (lambda data: data.update(raw="private-raw-secret"),

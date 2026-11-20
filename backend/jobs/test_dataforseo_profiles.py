@@ -67,6 +67,8 @@ class DataForSEOProfileTests(TransactionTestCase):
         self.assertEqual([row["matches_origin"] for row in job.output["rows"]], [True, False])
         self.assertEqual(job.output["features"], ["featured_snippet", "organic"])
         self.assertEqual(job.output["not_found_means"], "not_observed_in_returned_top10_not_unranked")
+        self.assertIsNone(job.output["ai_overview"])  # C03.3: no AI Overview item returned.
+        self.assertFalse(hasattr(job, "rank_observation"))  # Not a rank-tracking request key.
         with self.assertRaises(SerpError):
             parse_observation(self.serp_payload({"type": "organic", "rank_group": 1, "rank_absolute": 1, "url": "javascript:x"}), self.serp)
 

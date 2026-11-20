@@ -11,12 +11,13 @@ class LogApi {
   preference: ApiResult | Error = { status: 200, body: { language: 'en', current_ui_language: 'en', current_email_language: 'en' } };
   async productLanguage(): Promise<ApiResult> { if (this.preference instanceof Error) throw this.preference; return this.preference; }
   pending: Promise<ApiResult> | null = null; foreign = false; denied = false; empty = false; viewer = false;
+  scope: unknown = undefined; noGroups = false;
   uploads: { file: Blob; headers: Record<string, string> }[] = []; cursors: (number | null)[] = [];
   projectOnboarding(org: number, project: number) { return Promise.resolve({ status: 200, body: { project: { id: project, organization_id: org, name: 'Synthetic ' + project } } }); }
   job(project: number) { return { id: 8, project_id: project, status: 'succeeded', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:01:00Z',
-    source_current: true, error_category: '', cancel_requested: false, inventory_id: 3, crawl_run_id: 4, evidence: { summary: {
+    source_current: true, error_category: '', cancel_requested: false, inventory_id: 3, crawl_run_id: 4, ...(this.scope === undefined ? {} : { scope: this.scope }), evidence: { summary: {
       origin: 'https://logs.example.invalid', rows_seen: 1, window: { start: '2026-09-30T00:00:00Z', end: '2026-10-01T00:00:00Z' },
-      groups: [{ agent: 'GPTBot', identity: 'user_agent_only_unverified', known_url: 'https://logs.example.invalid/<script>', request_count: 1,
+      groups: this.noGroups ? [] : [{ agent: 'GPTBot', identity: 'user_agent_only_unverified', known_url: 'https://logs.example.invalid/<script>', request_count: 1,
         status_counts: { '404': 1 }, first_seen: '2026-09-30T12:00:00Z', last_seen: '2026-09-30T12:00:00Z' }] },
       request_candidates: { unmatched_inventory_requests: 0, redirect_or_error_requests: 1 }, inventory_families: [] } }; }
   page(project = 9, before: number | null = null): ApiResult { return { status: this.denied ? 403 : 200, body: { project_id: this.foreign ? 99 : project,
@@ -40,6 +41,12 @@ describe('Private minimized bot-log consumer', () => {
     const { harness, component } = await screen({ status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } }); const text = harness.routeNativeElement!.textContent!;
     expect(text).toContain(language === 'tr' ? 'analitik ziyaretler' : 'not analytics visits'); expect(text).toContain(language === 'tr' ? 'yalnızca kullanıcı aracı, doğrulanmamış' : 'user-agent-only unverified'); expect(text).toContain('404: 1');
     expect(text).toContain(language === 'tr' ? '0.04 beyan edilen saat başına' : '0.04 per declared hour'); expect(harness.routeNativeElement!.querySelector('script')).toBeNull();
+    // Hand copy of backend `bot_logs.AGENTS` (C02.3a): the robots matrix tokens minus the two robots.txt control tokens.
+    for (const agent of ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot', 'Perplexity-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'CCBot']) expect(text).toContain(agent);
+    expect(text).toContain(language === 'tr' ? 'hiçbir zaman sayılmaz' : 'so they are never counted');
+    expect(text).toContain(language === 'tr' ? 'doğrulanmayı bekliyor' : 'pending confirmation');
+    expect(text).toContain(language === 'tr' ? 'altı yeni aracı sınıflandırılmamış olarak saydı' : 'counted the six newer ones as unclassified');
+    expect(text).toContain(language === 'tr' ? 'yalnızca OpenAI araçlarını kapsar' : 'covers OpenAI agents only'); expect(text).not.toContain('reviewed2026');
     expect(harness.routeNativeElement!.querySelector('input[type=file]')).not.toBeNull();
     expect(harness.routeNativeElement!.querySelector('section')!.getAttribute('lang')).toBe(language);
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Özel yetkilendirilmiş bot günlüğü gözlemleri — OrganicSEOOps' : 'Private authorized bot-log observations — OrganicSEOOps');
@@ -108,6 +115,34 @@ describe('Private minimized bot-log consumer', () => {
     expect(api.uploads).toHaveLength(1); expect(api.uploads[0].headers).toBe(headers); expect(api.cursors).toEqual(calls);
     await component.load(); harness.detectChanges();
     expect(component.message()).toBe(''); expect(harness.routeNativeElement!.querySelector('p[role="status"][lang]')).toBeNull();
+  });
+  it.each(['en', 'tr'] as const)('C06.2d2 shows the project-scope note, whole-property label and scope-emptied text for bot-log jobs in %s', async (language) => {
+    const block = (over: Record<string, unknown> = {}) => ({ method: 'project-source-scope-v1', state: 'valid', mode: 'path', path: '/blog', protocol: 'https', applied: true,
+      rows_outside_scope: 3, applies_to: ['evidence.summary.groups'], property_wide: ['evidence.summary.rows_seen', 'evidence.summary.window'], rule: 'x', ...over });
+    const pref = { status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } };
+    const text = (harness: { routeNativeElement: HTMLElement | null }) => harness.routeNativeElement!.textContent!;
+    // Default scope: no block, nothing said.
+    const { harness, component } = await screen(pref);
+    expect(text(harness)).not.toContain(language === 'tr' ? 'Proje kapsamına göre süzüldü' : 'Filtered to the project scope'); expect(text(harness)).not.toContain(language === 'tr' ? 'Tüm mülk' : 'Whole property');
+    // Path scope: groups left out are counted as stored groups, never requests or pages; totals are labelled whole property.
+    api.scope = block(); await component.load(); harness.detectChanges();
+    expect(text(harness)).toContain(language === 'tr' ? 'Proje kapsamına göre süzüldü: 3 kayıtlı envanter grubu dışarıda bırakıldı (grup sayısıdır; istek veya sayfa sayısı değil).'
+      : 'Filtered to the project scope: 3 stored inventory groups left out (a group count, not a request or page count).');
+    expect(text(harness)).toContain(language === 'tr' ? 'Tüm mülk: yukarıdaki istek toplamı ve pencere' : 'Whole property: the request total and window above');
+    expect(text(harness)).not.toContain(language === 'tr' ? 'Kayıtlı envanter gruplarının tümü' : 'Every stored inventory group');
+    // The scope emptied the group list: say so instead of leaving a silent gap.
+    api.noGroups = true; await component.load(); harness.detectChanges();
+    expect(text(harness)).toContain(language === 'tr' ? 'Kayıtlı envanter gruplarının tümü proje kapsamının dışında kalıyor' : 'Every stored inventory group falls outside the project scope, so none are shown.');
+    // A report that really had no groups keeps its own silence.
+    api.scope = block({ rows_outside_scope: 0 }); await component.load(); harness.detectChanges();
+    expect(text(harness)).not.toContain(language === 'tr' ? 'Kayıtlı envanter gruplarının tümü' : 'Every stored inventory group');
+    // Invalid stored scope: withheld text, no whole-property duplicate for an unapplied scope.
+    api.scope = block({ state: 'invalid_scope_rows_withheld', applied: false, mode: null, path: null, protocol: null, rows_outside_scope: 0 }); await component.load(); harness.detectChanges();
+    expect(text(harness)).toContain(language === 'tr' ? 'Proje kapsamı geçersiz olduğu sürece satır gösterilmez.' : 'No rows are shown while the project scope is invalid.');
+    // A malformed block reads as absent.
+    api.scope = { state: 'valid', applied: 'yes' }; api.noGroups = false; await component.load(); harness.detectChanges();
+    expect(text(harness)).not.toContain(language === 'tr' ? 'Proje kapsamına göre süzüldü' : 'Filtered to the project scope');
+    expect(text(harness)).toContain('404: 1'); expect(api.uploads).toEqual([]);
   });
   it('ignores late prior-project responses and rejects foreign history without retaining private paths', async () => {
     const { harness, component } = await screen(); let resolve!: (result: ApiResult) => void;

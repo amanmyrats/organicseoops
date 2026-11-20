@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { DiscoverabilityAiReadiness } from './discoverability-ai-readiness';
 
 type Source = { id: number; project_id: number; crawl_run_id: number; observed_at: string; coverage: string; source_current: boolean };
 type Proposal = { id: number; project_id: number; subject: string; detector: string; evidence: unknown; source_current: boolean;
@@ -23,13 +24,13 @@ const discoverabilityTurkish: Record<string, string> = {
   "API history": "API geçmişi",
   "Human action approval and follow-up": "İnsan eylem onayı ve takip",
   "Stored bounded crawl/content/human evidence only. No fetch, automatic site change or placement guarantee. Human prioritization below is not approval: propose an assigned action and approve its exact scope separately. Robots access, bot visits, schema and experimental files never prove inclusion, citations or training membership.": "Yalnızca saklanan sınırlı tarama/içerik/insan kanıtı. Getirme, otomatik site değişikliği veya yerleştirme garantisi yoktur. Aşağıdaki insan önceliklendirmesi onay değildir: atanmış eylem önerin ve tam kapsamını ayrı onaylayın. Robots erişimi, bot ziyaretleri, şema ve deneysel dosyalar dahil olmayı, atıfları veya eğitim verisine dahil olmayı hiçbir zaman kanıtlamaz.",
-  "Provider crawler purposes — access evidence unavailable": "Sağlayıcı tarayıcı amaçları — erişim kanıtı kullanılamıyor",
+  "AI crawler purposes and access": "Yapay zekâ tarayıcı amaçları ve erişimi",
   "OAI-SearchBot: search/retrieval, separate from training.": "OAI-SearchBot: arama/erişim, eğitimden ayrı.",
   "GPTBot: potential training, independent from search.": "GPTBot: olası eğitim, aramadan bağımsız.",
   "ChatGPT-User: user-triggered actions; robots rules may not apply. Not search inclusion evidence.": "ChatGPT-User: kullanıcı tarafından tetiklenen eylemler; robots kuralları geçerli olmayabilir. Aramaya dahil olma kanıtı değildir.",
-  "Current crawl records do not preserve agent-specific robots rules. Generic crawl robots status and Google/Bing meta directives cannot establish any of these agents' access. Independently verified bot visits and credible external mentions are unavailable.": "Güncel tarama kayıtları aracıya özgü robots kurallarını korumaz. Genel tarama robots durumu ve Google/Bing meta yönergeleri bu aracıların erişimini kanıtlayamaz. Bağımsız doğrulanmış bot ziyaretleri ve güvenilir dış anmalar kullanılamıyor.",
+  "Generic crawl robots status and Google/Bing meta directives cannot establish any of these agents' access; each agent's own robots.txt rules from the chosen crawl are shown below. Independently verified bot visits and credible external mentions are unavailable.": "Genel tarama robots durumu ve Google/Bing meta yönergeleri bu aracıların erişimini kanıtlayamaz; seçilen taramadan her aracın kendi robots.txt kuralları aşağıda gösterilir. Bağımsız doğrulanmış bot ziyaretleri ve güvenilir dış anmalar kullanılamıyor.",
   "Optional authorized partial logs (UA-only unverified)": "İsteğe bağlı yetkilendirilmiş kısmi günlükler (yalnızca UA, doğrulanmamış)",
-  "Official provider guidance (reviewed2026-10-01)": "Resmî sağlayıcı rehberi (incelenme tarihi2026-10-01)",
+  "OpenAI's official crawler guidance (reviewed 2026-10-01; covers OpenAI agents only)": "OpenAI’nin resmî tarayıcı rehberi (incelenme tarihi 2026-10-01; yalnızca OpenAI araçlarını kapsar)",
   "Loading private project sources.": "Özel proje kaynakları yükleniyor.",
   "Active project:": "Aktif proje:",
   "(organization": "(kuruluş",
@@ -85,7 +86,7 @@ const discoverabilityTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-visibility-discoverability', imports: [RouterLink],
+  selector: 'app-visibility-discoverability', imports: [RouterLink, DiscoverabilityAiReadiness],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="discoverability-title">
       <h1 id="discoverability-title">{{ t("Source-supported discoverability proposals") }}</h1>
@@ -93,12 +94,12 @@ const discoverabilityTurkish: Record<string, string> = {
         <a [routerLink]="['/app/visibility-history', organizationId, projectId]">{{ t("API history") }}</a> ·
         <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Human action approval and follow-up") }}</a></p>
       <p>{{ t("Stored bounded crawl/content/human evidence only. No fetch, automatic site change or placement guarantee. Human prioritization below is not approval: propose an assigned action and approve its exact scope separately. Robots access, bot visits, schema and experimental files never prove inclusion, citations or training membership.") }}</p>
-      <h2>{{ t("Provider crawler purposes — access evidence unavailable") }}</h2>
+      <h2>{{ t("AI crawler purposes and access") }}</h2>
       <ul><li>{{ t("OAI-SearchBot: search/retrieval, separate from training.") }}</li><li>{{ t("GPTBot: potential training, independent from search.") }}</li>
         <li>{{ t("ChatGPT-User: user-triggered actions; robots rules may not apply. Not search inclusion evidence.") }}</li></ul>
-      <p>{{ t("Current crawl records do not preserve agent-specific robots rules. Generic crawl robots status and Google/Bing meta directives cannot establish any of these agents' access. Independently verified bot visits and credible external mentions are unavailable.") }}
+      <p>{{ t("Generic crawl robots status and Google/Bing meta directives cannot establish any of these agents' access; each agent's own robots.txt rules from the chosen crawl are shown below. Independently verified bot visits and credible external mentions are unavailable.") }}
         <a [routerLink]="['/app/bot-logs', organizationId, projectId]">{{ t("Optional authorized partial logs (UA-only unverified)") }}</a>.
-        <a href="https://developers.openai.com/api/docs/bots" target="_blank" rel="noopener noreferrer">{{ t("Official provider guidance (reviewed2026-10-01)") }}</a>.</p>
+        <a href="https://developers.openai.com/api/docs/bots" target="_blank" rel="noopener noreferrer">{{ t("OpenAI's official crawler guidance (reviewed 2026-10-01; covers OpenAI agents only)") }}</a>.</p>
       @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private project sources.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }
       @if (evidence(); as data) {
@@ -131,6 +132,7 @@ const discoverabilityTurkish: Record<string, string> = {
             }
           </li>
         } @empty { <li>{{ t("No recorded technical proposals for the selected source. Choose a stored snapshot and explicitly record candidates; absence here does not prove accessibility or AI visibility.") }}</li> }</ul>
+        @if (data.diagnostics.length) { <app-discoverability-ai-readiness [language]="uiLanguage()" [organizationId]="organizationId" [projectId]="projectId" [evidence]="data" /> }
         <h2>{{ t("Human factual concerns — not verified business truth") }}</h2>
         <p>{{ t("No approved business-fact registry exists. Check business records and original expertise before changing content; missing concerns are not factual approval.") }}</p>
         <ul class="record-list">@for (row of data.human_factual_concerns; track row.review_id + ':' + $index) {

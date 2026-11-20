@@ -50,9 +50,13 @@ class FetchLimitExceeded(FetchError):
 class CrawlScope:
     hosts: frozenset[str]
     kind: str = "project"
+    # C06.2 `tenancy.project_scope.ProjectScope` for the project kind only: it decides the fetch boundary
+    # (`allows_host`) and page inclusion (`contains`). `hosts` stays the configured hosts, which snapshots hash.
+    policy: object = None
 
     @classmethod
     def for_project(cls, project, *, competitor_origin=None):
+        policy = None
         if competitor_origin is not None:
             try:
                 competitor_origin = normalize_origin(competitor_origin)
@@ -69,7 +73,25 @@ class CrawlScope:
         hosts = frozenset(_origin_host(origin) for origin in origins)
         if not hosts:
             raise FetchDenied("empty_scope")
-        return cls(hosts=hosts, kind=kind)
+        if kind == "project":
+            from tenancy.project_scope import ProjectScope
+
+            try:
+                policy = ProjectScope.for_project(project)
+            except ValidationError:
+                raise FetchDenied("invalid_scope") from None
+        return cls(hosts=hosts, kind=kind, policy=policy)
+
+    def contains(self, url):
+        """C06.2 page inclusion for `path`/`exact_url` scopes. Every other scope includes each URL `validate_url`
+        accepts (the host and protocol boundary), so the default scope keeps its pre-C06.2 page set."""
+        from tenancy.project_scope import EXACT_URL, PATH
+
+        return self.policy is None or self.policy.mode not in {PATH, EXACT_URL} or self.policy.contains(url)
+
+    def seed_url(self):
+        """The normalized first crawl URL of a project scope."""
+        return self.validate_url(self.policy.seed_url())
 
     def validate_url(self, value):
         if not isinstance(value, str) or not value or len(value) > 4096:
@@ -93,7 +115,7 @@ class CrawlScope:
             or (port is not None and port != expected_port)
         ):
             raise FetchDenied("invalid_url")
-        if hostname not in self.hosts:
+        if not (self.policy.allows_host(scheme, hostname, port) if self.policy is not None else hostname in self.hosts):
             raise FetchDenied("outside_scope")
         host = f"[{hostname}]" if ":" in hostname else hostname
         path = quote(parsed.path or "/", safe="/%:@-._~!$&'()*+,;=")
@@ -577,6 +599,7 @@ class RobotsResult:
     sitemap_urls: tuple[str, ...] = ()
     denied_sitemaps: int = 0
     error_code: str = ""
+    text: str = field(default="", repr=False)  # Read by the AI robots matrix (jobs/ai_robots.py); never re-fetched.
     _parser: RobotFileParser | None = field(default=None, repr=False)
     _scope: CrawlScope | None = field(default=None, repr=False)
 
@@ -624,6 +647,7 @@ def discover_robots(fetcher, origin):
         status="available",
         sitemap_urls=tuple(sitemaps),
         denied_sitemaps=denied,
+        text=text,
         _parser=parser,
         _scope=fetcher.scope,
     )

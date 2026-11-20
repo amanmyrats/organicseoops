@@ -47,6 +47,7 @@ type Mapping = { id: number; connection_id: number; property_id: string; stream_
           <button type="submit" class="secondary-button" [disabled]="busy()">{{ t("Find landing pages without key events") }}</button>
         </form>
         <p class="field-help">{{ t("Uses only fully synced, mapped days (at most 31). Results appear as review candidates in project findings; they are not proof of a broken conversion path.") }}</p>
+        @if (scopeNarrows) { <p class="field-help">{{ t("Pages outside the project scope are not recorded.") }}</p> }
         @if (notice()) { <p role="status">{{ notice() }}</p> }
       }
       @if (canManage && origins.length) {
@@ -70,6 +71,8 @@ type Mapping = { id: number; connection_id: number; property_id: string; stream_
 export class Ga4StreamMapping implements OnChanges {
   @Input() organizationId = 0; @Input() projectId = 0; @Input() connectionId = 0;
   @Input() origins: string[] = []; @Input() canManage = false; @Input() language: 'en' | 'tr' = 'en';
+  /** C06.2d2c: the conversion-candidates response has no `scope` block, so the parent passes the saved path/exact-URL state. */
+  @Input() scopeNarrows = false;
   @Output() changed = new EventEmitter<void>();
   readonly mappings = signal<Mapping[]>([]); readonly attestation = signal('');
   readonly busy = signal(false); readonly error = signal(''); readonly notice = signal('');
@@ -78,7 +81,7 @@ export class Ga4StreamMapping implements OnChanges {
   constructor(private readonly api: AccountApi) {}
   uiLanguage() { return draftProductLanguage(this.language); }
   t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(mappingTurkish, text) : text; }
-  ngOnChanges(changes: SimpleChanges) { if (Object.keys(changes).some((key) => key !== 'language')) void this.load(); }
+  ngOnChanges(changes: SimpleChanges) { if (Object.keys(changes).some((key) => key !== 'language' && key !== 'scopeNarrows')) void this.load(); }
   async load() {
     const generation = ++this.generation; this.error.set('');
     try {
@@ -162,6 +165,7 @@ const mappingTurkish: Readonly<Record<string, string>> = {
   "To": "Bitiş",
   "Find landing pages without key events": "Önemli etkinliği olmayan açılış sayfalarını bul",
   "Uses only fully synced, mapped days (at most 31). Results appear as review candidates in project findings; they are not proof of a broken conversion path.": "Yalnızca tamamen eşitlenmiş, eşlenmiş günleri kullanır (en çok 31). Sonuçlar proje bulgularında inceleme adayı olarak görünür; bozuk bir dönüşüm yolunun kanıtı değildir.",
+  "Pages outside the project scope are not recorded.": "Proje kapsamı dışındaki sayfalar kaydedilmez.",
   "Review candidates recorded:": "Kaydedilen inceleme adayları:",
   "Candidates were not recorded. Sync every mapped day in the window first.": "Adaylar kaydedilmedi. Önce aralıktaki her eşlenmiş günü eşitleyin.",
 };

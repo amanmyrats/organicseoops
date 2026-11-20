@@ -62,7 +62,7 @@ Angular 22 frontend (public pages: semantic HTML/native CSS, build-time prerende
 
 ## Verification Cadence
 
-Active (D459). Focused checks on changed behavior first (`./backend-dev.sh quicktest LABEL`, focused frontend specs), affected regression once a feature is stable, full suites only in the final validation step. Reuse existing meaningful tests; add tests only for uncovered changed behavior or risk (D427). Don't launch duplicate long checks; wait for a running one instead. Never call an unrun or failed check passed.
+Active (D459). Backend tests here are slow integration tests (1–3 s each), so keep session testing small: run only the tests you wrote or changed, by name (`./backend-dev.sh quicktest app.test_module.Class.test_name`), and the changed component's spec. No wide regression or full-suite runs unless the user asks; runner sessions follow `docs/RUNNER_PLAN.md` rule 7. Reuse existing meaningful tests; add tests only for uncovered changed behavior or risk (D427). Don't launch duplicate long checks; wait for a running one instead. Never call an unrun or failed check passed.
 
 ## Continuing And Stopping
 
@@ -77,7 +77,7 @@ Active (D459). Focused checks on changed behavior first (`./backend-dev.sh quick
 - `.agents/skills/`: provider-neutral skills. `.agents/references/`: document maps.
 - `.agents/roles/`: the eight read-only reviewers (`seo-reviewer`, `plan-reviewer`, `django-tenancy-reviewer`, `angular-ui-reviewer`, `jobs-integrations-reviewer`, `billing-entitlements-reviewer`, `security-reviewer`, `deployment-reviewer`). `.opencode/agents/`, `.codex/agents/` and `.claude/agents/` are thin host adapters; model assignments live in `.agents/README.md`. The 7-minute cron runner launches Claude Code sessions (D465); Claude reviewers run on `haiku` (angular-ui) or `sonnet` (others).
 - Use a reviewer only when a card's review gate or a real specialist risk needs it, with a bounded question and paths. `security-reviewer` runs only for a ledger **Security review gate** or a direct user request. The parent agent owns edits and decisions.
-- `CLAUDE.md` imports this file. Keep shared guidance provider-neutral; adding a reviewer role requires matching adapters for all three hosts. Don't pin primary-agent models in project config (the runner script `scripts/agent-runner.sh` is the documented exception: Opus 5.5 with the Fable 5.2 advisor).
+- `CLAUDE.md` imports this file. Keep shared guidance provider-neutral; adding a reviewer role requires matching adapters for all three hosts. Don't pin primary-agent models in project config (the runner script `scripts/agent-runner.sh` is the documented exception: per D468, Sonnet 5.5 at high effort writes the code with the Fable 5.2 advisor, Opus 5.5 takes sensitive or failed tasks and reviews every Sonnet result).
 
 ### Reviewer File Access
 

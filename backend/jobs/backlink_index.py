@@ -107,6 +107,40 @@ def validate_job(job, *, current=False):
         raise ValidationError("Backlink source, operator review or budget month changed.")
 
 
+SCOPE_APPLIES_TO = ["rows", "referring_hosts", "anchors"]
+SCOPE_PROPERTY_WIDE = ["provider_reported_total", "provider_rows_returned", "excluded_records", "has_more"]
+
+
+def scoped_sample(job, output, source):
+    """C06.2c4 read-time project-scope view of a stored own-project sample (`source` is a `SourceScope`).
+
+    Only `project` snapshots in path/exact-URL scope are filtered, by the row's own target URL (`url_to`); competitor
+    snapshots and every default-scope response come back untouched. Stored evidence is never changed. Referring hosts
+    and anchor groups are recomputed from the kept rows; provider totals and exclusion counters stay property-wide.
+    An invalid stored scope fails closed (no rows).
+    """
+    if job.input_snapshot.get("scope") != "project" or not source.applied:
+        return output
+    rows = [row for row in output["rows"] if source.keep(row.get("url_to"))]
+    hosts = Counter(row["referring_host"] for row in rows)
+    anchors = {}
+    for row in rows:
+        sha = row.get("anchor_sha256")
+        if sha is not None:
+            group = anchors.setdefault(sha, {"anchor": row.get("anchor"), "anchor_sha256": sha,
+                "truncated": row.get("anchor_truncated"), "retained_rows": 0})
+            group["retained_rows"] += 1
+    return {**output, "rows": rows, "referring_hosts": [{"hostname": host, "retained_rows": amount} for host, amount in sorted(hosts.items())],
+        "anchors": [anchors[key] for key in sorted(anchors)]}
+
+
+def scope_block(job, source):
+    """The `scope` block served beside a scoped own-project sample, or None when nothing was filtered."""
+    if job.input_snapshot.get("scope") != "project" or not source.applied:
+        return None
+    return source.describe(applies_to=SCOPE_APPLIES_TO, property_wide=SCOPE_PROPERTY_WIDE)
+
+
 def source_current(job):
     try:
         validate_job(job)

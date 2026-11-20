@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { VisibilityCompare } from './visibility-compare';
 
 type Observation = { id: number; project_id: number; comparison_key: string; context: Record<string, unknown>;
   schedule_id?: number | null; scheduled_for?: string | null;
@@ -68,7 +69,7 @@ const visibilityHistoryTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-visibility-history', imports: [RouterLink],
+  selector: 'app-visibility-history', imports: [RouterLink, VisibilityCompare],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="history-title">
       <h1 id="history-title">{{ t("AI answer history") }}</h1>
@@ -84,6 +85,7 @@ const visibilityHistoryTurkish: Record<string, string> = {
         <p>{{ t("Active project:") }} <span lang="">{{ name() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t(", project") }} <span lang="en">{{ projectId }}</span>).</p>
         <h2>{{ t("Identifiable AI referrals — unavailable") }}</h2>
         <p>{{ t("No authorized exact-origin analytics/referrer/campaign grain. Visits, conversions and revenue are unavailable, not zero. Direct/unknown traffic and answer mentions never create inferred AI visits. Consent, missing referrers and attribution gaps limit any future source.") }}</p>
+        <app-visibility-compare [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" />
         <h2>{{ t("Dated observations (up to20 on this page)") }}</h2>
         <p>{{ t("Comparison groups on this page:") }} <span lang="en">{{ page.comparison_groups.length }}</span>{{ t(". Older-page context is not inferred. Latest human corrections annotate original collection dates retrospectively; they do not rewrite collection time.") }}</p>
         <ol>@for (row of page.observations; track row.id) {

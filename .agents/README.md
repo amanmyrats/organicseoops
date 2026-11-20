@@ -112,7 +112,7 @@ D465 (2026-11-16): the one-minute systemd launcher described below has been **re
 
 The current runner is `scripts/agent-runner.sh`, started by user cron every 7 minutes. Control it with `scripts/agent-cron.sh enable|disable|status|pause|resume`; state, logs and the `PAUSE` file are in the ignored `.agent/`.
 - **Per run:** at most one [RUNNER_PLAN](../docs/RUNNER_PLAN.md) task, in a visible GNOME Terminal Claude Code session.
-  - Models: Opus 5.5 plus the Fable 5.2 advisor.
+  - Models (D468 trial): Sonnet 5.5 at high effort executes, with the Fable 5.2 advisor; Opus 5.5 executes security/tenancy/auth/billing tasks and any task Sonnet failed once, and reviews every Sonnet "done" read-only (a reject unticks the task). Routing and review: `scripts/runner-models.sh`; `RUN_MODEL=opus REVIEW=0` restores Opus-only.
   - Permissions: `dontAsk` with an allowlist; no commit, push, credentials or curl.
   - A Stop hook marks the end of the task; the window stays open until the next run starts.
   - Headless `claude -p` when no desktop session is available.

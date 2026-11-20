@@ -240,6 +240,7 @@ def _project_payload(project, role):
 _CONFIGURATION_STRING_FIELDS = {
     "target_country", "business_goal", "timezone", "audience", "offer", "brand_voice",
     "contact_details", "business_hours", "local_eligibility_notes", "measurement_notes", "source_choice", "current_step",
+    "scope_mode", "scope_path", "scope_protocol",
 }
 _CONFIGURATION_LIST_FIELDS = {
     "target_languages", "seed_topics", "prohibited_claims", "conversion_goals", "brand_aliases",
@@ -248,7 +249,8 @@ _CONFIGURATION_LIST_FIELDS = {
     "facet_query_parameters", "rss_feed_urls",
 }
 _CONFIGURATION_INTEGER_FIELDS = {"crawl_page_limit", "query_variant_limit"}
-_CONFIGURATION_FIELDS = _CONFIGURATION_STRING_FIELDS | _CONFIGURATION_LIST_FIELDS | _CONFIGURATION_INTEGER_FIELDS
+_CONFIGURATION_FIELDS = (_CONFIGURATION_STRING_FIELDS | _CONFIGURATION_LIST_FIELDS | _CONFIGURATION_INTEGER_FIELDS
+                         | {"competitor_names"})
 
 
 def _configuration_fields(payload):
@@ -268,6 +270,13 @@ def _configuration_fields(payload):
     ):
         raise ValidationError("Check the submitted fields.")
     if "query_variant_limit" in payload and type(payload["query_variant_limit"]) is not int:
+        raise ValidationError("Check the submitted fields.")
+    if "competitor_names" in payload and (
+        not isinstance(payload["competitor_names"], list)
+        or any(not isinstance(entry, dict) or set(entry) != {"origin", "names"} or not isinstance(entry["origin"], str)
+               or not isinstance(entry["names"], list) or any(not isinstance(name, str) for name in entry["names"])
+               for entry in payload["competitor_names"])
+    ):
         raise ValidationError("Check the submitted fields.")
 
 
@@ -289,10 +298,14 @@ def _configuration_payload(project, configuration=None):
         "brand_aliases": configuration.brand_aliases,
         "measurement_notes": configuration.measurement_notes,
         "competitor_origins": configuration.competitor_origins,
+        "competitor_names": configuration.competitor_names,
         "research_allowed_origins": configuration.research_allowed_origins,
         "research_blocked_origins": configuration.research_blocked_origins,
         "rss_feed_urls": configuration.rss_feed_urls,
         "crawl_page_limit": configuration.crawl_page_limit,
+        "scope_mode": configuration.scope_mode,
+        "scope_path": configuration.scope_path,
+        "scope_protocol": configuration.scope_protocol,
         "ignored_query_parameters": configuration.ignored_query_parameters,
         "pagination_query_parameters": configuration.pagination_query_parameters,
         "facet_query_parameters": configuration.facet_query_parameters,

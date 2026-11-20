@@ -4,6 +4,10 @@ from .repository_patches_api import project_repository_patches
 from .serp_api import project_serp, project_serp_overlap
 from .keyword_discovery_api import project_keywords
 from .backlink_index_api import project_backlinks
+from .backlink_compare import project_backlink_compare
+from .backlink_broken import project_backlink_broken, project_backlink_broken_findings
+from .backlink_anchors import project_backlink_anchors
+from .backlink_changes import project_backlink_changes
 from .traffic_estimate_api import project_traffic
 
 from .competitor_date_candidate_api import project_competitor_date_candidates
@@ -11,10 +15,20 @@ from .competitor_api import project_competitor_date_candidate_comparison, projec
 from .api import job_cancel, job_detail, job_retry, jobs, schedule_detail, schedules
 from .ai_text_api import project_ai_text, project_ai_text_history, project_ai_text_job
 from .indexation_api import project_indexation
+from .rank_tracking_api import (project_backlink_link_gap, project_rank_tracking, project_rank_tracking_alerts,
+                                project_rank_tracking_competitor_candidates, project_rank_tracking_cost_preview,
+                                project_rank_tracking_gsc_candidates, project_rank_tracking_history,
+                                project_rank_tracking_keyword, project_rank_tracking_keyword_gap,
+                                project_rank_tracking_keywords, project_rank_tracking_keywords_bulk,
+                                project_rank_tracking_metrics)
+from .site_health_api import (project_site_health, project_site_health_compare, project_site_health_custom_issue,
+                              project_site_health_custom_issues, project_site_health_detail,
+                              project_site_health_segment, project_site_health_segments,
+                              project_site_health_suppression_revoke, project_site_health_suppressions)
 from .performance_api import (project_performance_audit_cancel, project_performance_audit_detail,
                               project_performance_audits)
 from .findings_api import (project_findings, project_finding_review, project_import_findings,
-                            project_indexation_findings, project_performance_findings,
+                            project_gsc_opportunity_findings, project_indexation_findings, project_performance_findings,
                              project_page_change_findings, project_query_change_findings, project_technical_findings)
 from .intent_api import project_intent_cluster, project_intent_clusters
 from .action_api import project_action, project_actions
@@ -24,6 +38,7 @@ from .local_assessment_api import project_local_assessment, project_local_assess
 from .local_feedback_api import project_local_feedback
 from .local_visibility_api import project_local_visibility
 from .report_api import project_report_download, project_reports
+from .report_document_api import project_report_document, project_report_documents
 from .summary_preference_api import project_summary_preferences, project_crux_alert_preferences
 from .alert_preference_api import project_alert_preferences
 from .summary_history_api import project_summary_deliveries
@@ -31,6 +46,8 @@ from .alert_digest_history_api import project_alert_deliveries
 from .crux_digest_history_api import project_crux_alert_deliveries
 from .support_job_reference_api import project_support_job_reference
 from .failure_source_api import project_crawl_failures
+from .crawl_pages_compare import project_crawl_pages_compare
+from .change_calendar import project_change_calendar
 from .crux_history_source_api import project_crux_history_source, project_material_crux_source
 from .report_share_api import project_report_share_revoke, project_report_shares, shared_report_download
 from .research_api import project_research, project_research_job
@@ -44,10 +61,14 @@ from .topic_api import project_topic_job, project_topic_review, project_topics
 from .youtube_api import project_youtube_search
 from .visibility_prompt_api import project_visibility_prompts
 from .visibility_collection_api import project_visibility_samples
-from .visibility_schedule_api import project_visibility_schedules
+from .visibility_schedule_api import project_visibility_schedule_estimate, project_visibility_schedules
 from .visibility_manual_api import project_manual_visibility
 from .visibility_entities_api import project_visibility_entities
-from .visibility_history_api import project_visibility_history
+from .visibility_sentiment_api import project_visibility_sentiment, project_visibility_sentiment_proposals
+from .brand_profile_api import project_brand_profile_proposals
+from .competitor_check_api import project_competitor_checks
+from .visibility_classification_api import project_visibility_classification_proposals, project_visibility_prompt_classifications
+from .visibility_history_api import project_visibility_compare, project_visibility_history
 from .visibility_discoverability_api import project_visibility_discoverability
 from .bot_log_api import project_bot_logs
 from .authority_api import project_authority_prospects
@@ -72,6 +93,18 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/repository-analysis/<int:job_id>/patches/<int:draft_id>/", project_repository_patches, name="project-repository-patch"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/", project_backlinks, name="project-backlinks"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/jobs/<int:job_id>/", project_backlinks, name="project-backlink-job"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/compare/", project_backlink_compare,
+         name="project-backlink-compare"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/changes/", project_backlink_changes,
+         name="project-backlink-changes"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/anchors/", project_backlink_anchors,
+         name="project-backlink-anchors"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/broken/", project_backlink_broken,
+         name="project-backlink-broken"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/broken/findings/",
+         project_backlink_broken_findings, name="project-backlink-broken-findings"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/backlinks/link-gap/", project_backlink_link_gap,
+         name="project-backlink-link-gap"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/", project_traffic, name="project-traffic-estimates"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/jobs/<int:job_id>/", project_traffic, name="project-traffic-estimate-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keywords/", project_keywords, name="project-keywords"),
@@ -267,6 +300,10 @@ urlpatterns = [
          project_alert_preferences, name="project-alert-preference"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/crawl-failures/",
          project_crawl_failures, name="project-crawl-failures"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/crawl-pages/compare/",
+         project_crawl_pages_compare, name="project-crawl-pages-compare"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/change-calendar/",
+         project_change_calendar, name="project-change-calendar"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/summary-deliveries/",
          project_summary_deliveries, name="project-summary-deliveries"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/summary-preference/",
@@ -294,13 +331,21 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/bot-logs/<int:job_id>/", project_bot_logs, name="project-bot-log-import"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-discoverability/", project_visibility_discoverability, name="project-visibility-discoverability"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/", project_visibility_history, name="project-visibility-history"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/compare/", project_visibility_compare, name="project-visibility-compare"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-samples/<int:job_id>/entities/", project_visibility_entities, name="project-visibility-entities"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-samples/<int:job_id>/sentiment/", project_visibility_sentiment, name="project-visibility-sentiment"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-samples/<int:job_id>/sentiment-proposals/", project_visibility_sentiment_proposals, name="project-visibility-sentiment-proposals"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/brand-profile-proposals/", project_brand_profile_proposals, name="project-brand-profile-proposals"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/competitor-checks/", project_competitor_checks, name="project-competitor-checks"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-samples/", project_visibility_samples, name="project-visibility-samples"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-schedules/", project_visibility_schedules, name="project-visibility-schedules"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-schedules/<int:schedule_id>/", project_visibility_schedules, name="project-visibility-schedule"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-schedules/estimate/", project_visibility_schedule_estimate, name="project-visibility-schedule-estimate"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-samples/<int:job_id>/", project_visibility_samples, name="project-visibility-sample"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-prompts/", project_visibility_prompts, name="project-visibility-prompts"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-prompts/<uuid:set_id>/", project_visibility_prompts, name="project-visibility-prompt-history"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-prompts/<uuid:set_id>/classifications/", project_visibility_prompt_classifications, name="project-visibility-prompt-classifications"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-prompts/<uuid:set_id>/classification-proposals/", project_visibility_classification_proposals, name="project-visibility-classification-proposals"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/youtube-search/", project_youtube_search, name="project-youtube-search"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/topics/", project_topics, name="project-topics"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/topics/jobs/<int:job_id>/", project_topic_job, name="project-topic-job"),
@@ -348,6 +393,10 @@ urlpatterns = [
          project_reports, name="project-reports"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/reports/<int:report_id>/download/",
          project_report_download, name="project-report-download"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/report-documents/",
+         project_report_documents, name="project-report-documents"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/report-documents/<int:document_id>/",
+         project_report_document, name="project-report-document"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/local-assessments/",
          project_local_assessments, name="project-local-assessments"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/local-assessments/<str:location_digest>/",
@@ -368,6 +417,8 @@ urlpatterns = [
          name="project-findings"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/findings/imports/<int:connection_id>/<int:import_id>/",
           project_import_findings, name="project-import-findings"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/findings/search-console-opportunity/<int:connection_id>/",
+         project_gsc_opportunity_findings, name="project-gsc-opportunity-findings"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/findings/query-changes/<int:connection_id>/",
          project_query_change_findings, name="project-query-change-findings"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/findings/page-changes/<int:connection_id>/",
@@ -382,6 +433,47 @@ urlpatterns = [
          project_finding_review, name="project-finding-review"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/indexation/", project_indexation,
          name="project-indexation"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/", project_site_health,
+         name="project-site-health"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/compare/",
+         project_site_health_compare, name="project-site-health-compare"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/<int:crawl_run_id>/",
+         project_site_health_detail, name="project-site-health-detail"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/suppressions/",
+         project_site_health_suppressions, name="project-site-health-suppressions"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/suppressions/"
+         "<int:suppression_id>/revoke/", project_site_health_suppression_revoke,
+         name="project-site-health-suppression-revoke"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/segments/",
+         project_site_health_segments, name="project-site-health-segments"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/segments/<int:segment_id>/",
+         project_site_health_segment, name="project-site-health-segment"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/custom-issues/",
+         project_site_health_custom_issues, name="project-site-health-custom-issues"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/site-health/custom-issues/"
+         "<int:custom_issue_id>/", project_site_health_custom_issue, name="project-site-health-custom-issue"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/", project_rank_tracking,
+         name="project-rank-tracking"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/cost-preview/",
+         project_rank_tracking_cost_preview, name="project-rank-tracking-cost-preview"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/metrics/",
+         project_rank_tracking_metrics, name="project-rank-tracking-metrics"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/alerts/",
+         project_rank_tracking_alerts, name="project-rank-tracking-alerts"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/history/",
+         project_rank_tracking_history, name="project-rank-tracking-history"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/keywords/",
+         project_rank_tracking_keywords, name="project-rank-tracking-keywords"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/keywords/bulk/",
+         project_rank_tracking_keywords_bulk, name="project-rank-tracking-keywords-bulk"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/gsc-candidates/",
+         project_rank_tracking_gsc_candidates, name="project-rank-tracking-gsc-candidates"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/competitor-candidates/",
+         project_rank_tracking_competitor_candidates, name="project-rank-tracking-competitor-candidates"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/keyword-gap/",
+         project_rank_tracking_keyword_gap, name="project-rank-tracking-keyword-gap"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/keywords/<int:keyword_id>/",
+         project_rank_tracking_keyword, name="project-rank-tracking-keyword"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/performance/", project_performance_audits,
          name="project-performance-audits"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/performance/<int:job_id>/", project_performance_audit_detail,

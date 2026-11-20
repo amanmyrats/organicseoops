@@ -19,6 +19,10 @@ type Completion = { state: 'unknown' | 'not_observed_for_project' | 'recorded'; 
 const completionScope = 'historical_organization_first_bounded_completion_within_selected_project_not_current_use_or_first_value';
 type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: string;
   source_digest?: string; elapsed_milliseconds?: number };
+/** C06.2d2f: a `crawl_site` job the crawler cancelled with `scope_revoked` (its start page or next page left the project scope). */
+export const CRAWL_SCOPE_REVOKED_NOTE = 'This crawl was cancelled because the project scope was narrowed or removed and its pages no longer fall inside it. '
+  + 'Pages outside the current scope were not crawled; any pages recorded before the cancellation are partial evidence. '
+  + 'Start a new crawl to check the pages inside the current scope.';
 
 @Component({
   selector: 'app-first-audit',
@@ -58,6 +62,7 @@ type Timing = { state: string; tracking_started_at?: string; acknowledged_at?: s
             <ul class="record-list">@for (job of crawls(); track job.id) {
               <li>{{ t("Audit") }} {{ job.id }} · <span lang="en">{{ job.status }}</span> · {{ job.attempted_units }} {{ t("recorded units from up to") }} {{ job.estimated_units }} {{ t("reserved") }} · {{ job.updated_at }}.
                 @if (job.error_category) { <span> <span lang="en">{{ job.error_category }}</span>; {{ t("results may be partial or unknown.") }}</span> }
+                @if (isScopeRevokedCrawl(job)) { <p class="field-help">{{ t(crawlScopeRevokedNote) }}</p> }
                 <button type="button" (click)="refresh(job.id)" [disabled]="busy()">{{ t("Refresh audit") }} {{ job.id }}</button>
                 @if (canLaunch() && ['queued', 'running'].includes(job.status) && !job.cancel_requested) {
                   <button type="button" (click)="cancel(job.id)" [disabled]="busy()">{{ t("Request cancellation") }}</button>
@@ -153,6 +158,9 @@ export class FirstAudit implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
   t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(firstAuditTurkish, text) : text; }
+  readonly crawlScopeRevokedNote = CRAWL_SCOPE_REVOKED_NOTE;
+  /** Crawl-only: `audit_performance` and other handlers also use `scope_revoked`, but this wording describes crawled pages. */
+  isScopeRevokedCrawl(job: Job) { return job.handler === 'crawl_site' && job.error_category === 'scope_revoked'; }
   readonly projectName = signal('');
   readonly loading = signal(true);
   readonly busy = signal(false);
@@ -440,6 +448,9 @@ const firstAuditTurkish: Readonly<Record<string, string>> = {
   "recorded units from up to": "kaydedilmiş birim; en fazla",
   "reserved": "ayrıldı",
   "results may be partial or unknown.": "sonuçlar kısmi veya bilinmiyor olabilir.",
+  [CRAWL_SCOPE_REVOKED_NOTE]: "Proje kapsamı daraltıldığı veya kaldırıldığı ve sayfaları artık kapsamın içinde kalmadığı için bu tarama iptal edildi. "
+    + "Güncel kapsamın dışındaki sayfalar taranmadı; iptalden önce kaydedilen sayfalar varsa kısmi kanıttır. "
+    + "Güncel kapsamdaki sayfaları kontrol etmek için yeni bir tarama başlatın.",
   "Refresh audit": "Denetimi yenile",
   "Request cancellation": "İptal iste",
   "Inspect technical and indexation observations, then record only actual finding candidates": "Teknik ve dizine eklenme gözlemlerini inceleyin, ardından yalnızca gerçek bulgu adaylarını kaydedin",

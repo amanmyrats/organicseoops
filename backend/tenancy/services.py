@@ -502,6 +502,13 @@ def update_project(
             aliases=desired_aliases,
             project=project,
         )
+        configuration = ProjectConfiguration.objects.select_for_update().filter(project=project).first()
+        if configuration is not None:
+            # C06.2: a stored scope that the new origin would invalidate is rejected, never silently reset.
+            from .project_scope import validate_scope
+
+            validate_scope(mode=configuration.scope_mode, path=configuration.scope_path,
+                           protocol=configuration.scope_protocol, canonical_origin=canonical_origin)
         if name is not None:
             project.name = name
         project.canonical_origin = canonical_origin

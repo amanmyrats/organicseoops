@@ -7,7 +7,7 @@
 #   - no other Claude Code session in this repo is busy (~/.claude/sessions registry)
 #   - nobody else has edited the repo in the last IDLE_MIN minutes
 #   - RUNNER_PLAN.md still has an open task
-#   - the 5-hour and weekly Claude usage limits are not used up (USAGE_LIMIT, default 100%)
+#   - 5-hour Claude usage is below USAGE_LIMIT_5H (95%) and weekly below USAGE_LIMIT_7D (90%)
 # DRY_RUN=1 runs every check (including the usage probe) but doesn't start the coding run.
 #
 # Visible runs: when a desktop session is logged in, the run opens in its own GNOME Terminal
@@ -16,8 +16,12 @@
 # WINDOW=0) the run is headless (`claude -p`). Either way the session is saved and can be
 # reopened with `claude --resume`.
 #
-# Models: Opus 5.5 does the work and can consult Fable 5.2 through Claude Code's advisor tool
-# (--advisor). ADVISOR_MODEL= (empty) turns the advisor off; RUN_MODEL= (empty) uses your default.
+# Models (trial since 2026-11-17, see scripts/runner-models.sh): RUN_MODEL=auto routes each task.
+# Sonnet 5.5 (--effort high) writes the code; security/tenancy/RLS/auth/billing tasks, `[opus]` tasks
+# and a task Sonnet failed once go to Opus 5.5. An Opus review checks every Sonnet "done" (runs
+# don't commit here, so a rejected review unticks the task for the next run to fix). The executor
+# can consult Fable 5.2 through the advisor tool (--advisor). ADVISOR_MODEL= (empty) turns the
+# advisor off. RUN_MODEL=opus REVIEW=0 is the setup before the trial.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,13 +35,16 @@ LAST_END="$STATE_DIR/last-run-end"
 WINDOW_PID="$STATE_DIR/window.pid"
 SESSIONS_DIR="${SESSIONS_DIR:-$HOME/.claude/sessions}"  # Claude Code session registry (busy check)
 
-USAGE_LIMIT="${USAGE_LIMIT:-1.00}"            # skip only when a window is used up (e.g. 0.90 keeps a reserve)
+USAGE_LIMIT_5H="${USAGE_LIMIT_5H:-${USAGE_LIMIT:-0.95}}"  # skip when the 5-hour window is at/above this
+USAGE_LIMIT_7D="${USAGE_LIMIT_7D:-${USAGE_LIMIT:-0.90}}"  # skip when the weekly window is at/above this (USAGE_LIMIT sets both)
 USAGE_MAX_AGE_MIN="${USAGE_MAX_AGE_MIN:-15}"  # refresh usage with a tiny probe when older
 IDLE_MIN="${IDLE_MIN:-10}"                    # someone else edited the repo within this many minutes -> skip
 RUN_TIMEOUT_MIN="${RUN_TIMEOUT_MIN:-60}"
 DRY_RUN="${DRY_RUN:-0}"
 WINDOW="${WINDOW:-1}"                         # 1 = visible terminal when a desktop session exists
-RUN_MODEL="${RUN_MODEL-opus}"                 # executor; empty = your default model
+RUN_MODEL="${RUN_MODEL-auto}"                 # executor: auto = route per task (runner-models.sh), or a model
+SONNET_TRIES="${SONNET_TRIES:-1}"             # Sonnet attempts per task before Opus (rule 11 blocks after 2 INCOMPLETE)
+REVIEW_EXTRA="${REVIEW_EXTRA:-Also check Runner rule 5 (every query, endpoint, job, cache key and export is project-scoped; roles enforced; paid providers off by default) and, for every new customer/project-owned model, the rule 6 wiring (customer_inventory, customer_export digest, deletion/closure, job recovery) and migrations.}"
 ADVISOR_MODEL="${ADVISOR_MODEL-fable}"        # advisor; empty = no advisor
 
 # Cron starts with a bare PATH: find node/claude from nvm.
@@ -139,9 +146,10 @@ if [ "$usage_age_min" -ge "$USAGE_MAX_AGE_MIN" ]; then
     --model haiku --tools "" > "$probe" 2>/dev/null
   save_usage "$probe"
 fi
-verdict="$(python3 -I - "$USAGE_FILE" "$USAGE_LIMIT" <<'PY'
+verdict="$(python3 -I - "$USAGE_FILE" "$USAGE_LIMIT_5H" "$USAGE_LIMIT_7D" <<'PY'
 import json, sys, time
-path, limit = sys.argv[1], float(sys.argv[2])
+path = sys.argv[1]
+limits = {'five_hour': float(sys.argv[2]), 'seven_day': float(sys.argv[3])}
 try:
     data = json.load(open(path))
 except (OSError, ValueError):
@@ -155,6 +163,7 @@ for name in ('five_hour', 'seven_day'):
     used = float(w.get('utilization') or 0)
     if (w.get('resetsAt') or 0) <= now:
         used = 0.0  # that window has reset since the reading
+    limit = limits[name]
     parts.append(f'{name}={used:.0%}')
     if used >= limit:
         print(f'skip: {name} usage {used:.0%} >= {limit:.0%}'); sys.exit()
@@ -165,12 +174,21 @@ PY
 )"
 if [[ "$verdict" == skip:* ]]; then log "$verdict"; exit 0; fi
 
-if [ "$DRY_RUN" = 1 ]; then log "dry-run: would start a run ($verdict, $open_tasks open tasks, net $NET)"; exit 0; fi
+PLAN_PATH="$REPO_DIR/$PLAN_FILE"
+# shellcheck source=runner-models.sh
+source "$SCRIPT_DIR/runner-models.sh"
+trial_route   # TASK_ID, EXEC_MODEL, ROUTE_WHY, ATTEMPT, EXEC_ARGS
+[ -n "$ADVISOR_MODEL" ] && EXEC_ARGS+=(--advisor "$ADVISOR_MODEL")
+reviewer=none; [ "$REVIEW" = 1 ] && [ "$EXEC_MODEL" = sonnet ] && reviewer="$REVIEW_MODEL"
+MODELS="model $EXEC_MODEL for $TASK_ID ($ROUTE_WHY, attempt $ATTEMPT), advisor ${ADVISOR_MODEL:-none}, review $reviewer"
+
+if [ "$DRY_RUN" = 1 ]; then log "dry-run: would start a run ($verdict, $open_tasks open tasks, net $NET, $MODELS)"; exit 0; fi
 
 # 6. One coding run.
 stamp="$(date +%Y%m%d-%H%M%S)"
 
 PROMPT="${RUN_PROMPT:-You are the unattended runner for OrganicSEOOps. Read AGENTS.md and docs/RUNNER_PLAN.md, then follow the \"Runner rules\" in docs/RUNNER_PLAN.md exactly: do only the first available task, run its check, update its checkbox and the Log in docs/RUNNER_PLAN.md, then stop. Never commit or push. Choose the recommended option for routine choices without asking. End your reply with one line: RESULT: <task id> <done|incomplete|blocked> - <short reason>.}"
+PROMPT+="$(trial_prompt_note)"
 
 CLAUDE_ARGS=(
   --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "TodoWrite" "Agent"
@@ -192,9 +210,8 @@ CLAUDE_ARGS=(
     "Bash(ssh *)" "Bash(gh *)" "Bash(curl *)" "Bash(./backend-dev.sh down*)"
     "Read(./.credentials/**)" "Read(./backend/.env*)" "Read(./.env)" "Read(./.env.check-*)"
 )
-[ -n "$RUN_MODEL" ] && CLAUDE_ARGS+=(--model "$RUN_MODEL")
-[ -n "$ADVISOR_MODEL" ] && CLAUDE_ARGS+=(--advisor "$ADVISOR_MODEL")
-MODELS="model ${RUN_MODEL:-default}, advisor ${ADVISOR_MODEL:-none}"
+# CLAUDE_ARGS holds tools only; the Opus review derives its read-only tool list from it.
+# Model, effort and advisor are in EXEC_ARGS (set by trial_route above).
 
 # Last "RESULT: ..." line in a log/transcript, ignoring the template inside the prompt itself.
 result_of() { grep -o 'RESULT: [^"\\]*' "$1" 2>/dev/null | grep -vF '<task id>' | tail -1; }
@@ -227,6 +244,8 @@ close_window() {
   rm -f "$WINDOW_PID"
 }
 
+trial_snapshot   # temp-index snapshot so the Opus review sees only this run's changes
+
 if gui_env; then
   # Visible run in a GNOME Terminal window.
   close_window  # a new run is starting: close the previous run's window
@@ -248,7 +267,7 @@ if gui_env; then
     echo "cd $(printf '%q' "$REPO_DIR") || exit 1"
     printf 'exec claude'
     printf ' %q' "$PROMPT" --session-id "$sid" --name "organicseoops runner $stamp" \
-      --permission-mode dontAsk --settings "$settings" "${CLAUDE_ARGS[@]}"
+      --permission-mode dontAsk --settings "$settings" "${CLAUDE_ARGS[@]}" "${EXEC_ARGS[@]}"
     echo
   } > "$launcher"
   rm -f "$WINDOW_PID"
@@ -271,19 +290,21 @@ if gui_env; then
   touch "$LAST_END"
   result="$(result_of "$transcript")"
   log "end: $how ${result:-no RESULT line}"
+  trial_after "$result"   # Opus review of a Sonnet "done"; a reject unticks the task
 else
   # Headless run (no desktop session).
   run_log="$LOG_DIR/run-$stamp.jsonl"
   log "start: $verdict, $open_tasks open tasks, net $NET, $MODELS, headless, log $run_log"
   timeout "${RUN_TIMEOUT_MIN}m" claude -p "$PROMPT" \
     --output-format stream-json --verbose \
-    --permission-mode dontAsk "${CLAUDE_ARGS[@]}" \
+    --permission-mode dontAsk "${CLAUDE_ARGS[@]}" "${EXEC_ARGS[@]}" \
     > "$run_log" 2>&1
   code=$?
   save_usage "$run_log"
   touch "$LAST_END"
   result="$(result_of "$run_log")"
   log "end: exit $code ${result:-no RESULT line}"
+  trial_after "$result"
 fi
 
 find "$LOG_DIR" -name 'run-*.jsonl' -mtime +14 -delete 2>/dev/null

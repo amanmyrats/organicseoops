@@ -13,8 +13,9 @@ export type WorkspaceIcon = 'home' | 'check' | 'search' | 'trend' | 'pen' | 'sen
   | 'target' | 'branch' | 'folder' | 'users' | 'gear' | 'card' | 'key' | 'download' | 'archive';
 
 export const projectSections: readonly WorkspaceSection[] = [
-  { id: 'overview', label: 'Overview', icon: 'home', related: ['jobs'], items: [
+  { id: 'overview', label: 'Overview', icon: 'home', related: ['jobs', 'setup-wizard', 'brand-profile'], items: [
     { segment: 'dashboard', label: 'Dashboard' },
+    { segment: 'change-calendar', label: 'Change calendar' },
     { segment: 'onboarding', label: 'Setup and sources' },
     { segment: 'first-audit', label: 'First audit' },
     { segment: 'jobs', label: 'Job progress', devOnly: true },
@@ -37,6 +38,8 @@ export const projectSections: readonly WorkspaceSection[] = [
   { id: 'research', label: 'Market research', icon: 'trend', items: [
     { segment: 'keywords', label: 'Keywords' },
     { segment: 'serp', label: 'Search results' },
+    { segment: 'rank-tracking', label: 'Rank tracking' },
+    { segment: 'gaps', label: 'Competitor gaps' },
     { segment: 'backlinks', label: 'Backlinks' },
     { segment: 'traffic-estimates', label: 'Traffic estimates' },
     { segment: 'youtube', label: 'YouTube' },
@@ -76,6 +79,7 @@ export const projectSections: readonly WorkspaceSection[] = [
     { segment: 'visibility-discoverability', label: 'Discoverability' },
   ] },
   { id: 'technical', label: 'Technical checks', icon: 'shield', items: [
+    { segment: 'site-health', label: 'Site health' },
     { segment: 'indexation', label: 'Crawl and indexation' },
     { segment: 'page-speed', label: 'Page speed' },
     { segment: 'passive-headers', label: 'Headers' },
@@ -88,7 +92,7 @@ export const projectSections: readonly WorkspaceSection[] = [
     ] },
     { segment: 'bot-logs', label: 'Bot logs' },
   ] },
-  { id: 'competitors', label: 'Competitors', icon: 'target', items: [
+  { id: 'competitors', label: 'Competitors', icon: 'target', related: ['competitor-suggestions'], items: [
     { segment: 'competitor-roots', label: 'Home pages' },
     { segment: 'competitor-pages', label: 'Pages', children: [
       { segment: 'competitor-pages', label: 'Metadata' },
@@ -160,12 +164,12 @@ export const iconPaths: Readonly<Record<WorkspaceIcon, string>> = {
 };
 
 export const workspaceTurkish: Readonly<Record<string, string>> = {
-  'Overview': 'Genel bakış', 'Dashboard': 'Pano', 'Setup and sources': 'Kurulum ve kaynaklar', 'First audit': 'İlk denetim',
+  'Overview': 'Genel bakış', 'Dashboard': 'Pano', 'Change calendar': 'Değişiklik takvimi', 'Setup and sources': 'Kurulum ve kaynaklar', 'First audit': 'İlk denetim',
   'Job progress': 'İş ilerlemesi', 'Actions': 'Eylemler', 'Intent mapping': 'Niyet eşlemesi', 'Reports and shares': 'Raporlar ve paylaşımlar',
-  'Search engines': 'Arama motorları', 'Market research': 'Pazar araştırması', 'Search results': 'Arama sonuçları',
-  'Keywords': 'Anahtar kelimeler', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',
+  'Search engines': 'Arama motorları', 'Market research': 'Pazar araştırması', 'Search results': 'Arama sonuçları', 'Rank tracking': 'Sıralama takibi',
+  'Competitor gaps': 'Rakip boşlukları', 'Keywords': 'Anahtar kelimeler', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',
   'Performance and sync': 'Performans ve eşitleme', 'Query and page pairs': 'Sorgu ve sayfa eşleri', 'Findings': 'Bulgular',
-  'Crawl and indexation': 'Tarama ve dizine ekleme', 'Page speed': 'Sayfa hızı', 'First response': 'İlk yanıt',
+  'Crawl and indexation': 'Tarama ve dizine ekleme', 'Site health': 'Site sağlığı', 'Page speed': 'Sayfa hızı', 'First response': 'İlk yanıt',
   'HTTP to HTTPS': 'HTTP’den HTTPS’e', 'Answer samples': 'Yanıt örnekleri', 'Pages': 'Sayfalar', 'Metadata': 'Meta veriler',
   'Sub-pages': 'Alt sayfalar', 'Backlinks': 'Geri bağlantılar', 'Traffic estimates': 'Trafik tahminleri',
   'Bing': 'Bing', 'Yandex': 'Yandex', 'YouTube': 'YouTube', 'Content': 'İçerik', 'Topics': 'Konular', 'Research': 'Araştırma',

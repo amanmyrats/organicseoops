@@ -822,8 +822,9 @@ class TenancyTests(TransactionTestCase):
             "target_country": "", "target_languages": [], "business_goal": "", "timezone": "UTC",
             "audience": "", "offer": "", "brand_voice": "", "seed_topics": [],
             "prohibited_claims": [], "conversion_goals": [], "brand_aliases": [], "measurement_notes": "",
-            "competitor_origins": [], "research_allowed_origins": [], "research_blocked_origins": [], "rss_feed_urls": [],
-            "crawl_page_limit": None, "business_locations": [], "service_areas": [],
+            "competitor_origins": [], "competitor_names": [], "research_allowed_origins": [], "research_blocked_origins": [],
+            "rss_feed_urls": [], "crawl_page_limit": None, "business_locations": [], "service_areas": [],
+            "scope_mode": "domain", "scope_path": "", "scope_protocol": "http_and_https",
             "ignored_query_parameters": [], "pagination_query_parameters": [], "facet_query_parameters": [],
             "query_variant_limit": 5,
             "contact_details": "", "business_hours": "", "profile_urls": [],
@@ -931,6 +932,100 @@ class TenancyTests(TransactionTestCase):
         outsider = self.client_for(self.outsider)
         self.assertEqual(outsider.get(path, secure=True).status_code, 404)
         self.assertEqual(self.request(outsider, "patch", path, {"revision": 2, "query_variant_limit": 5}).status_code, 404)
+
+    def test_competitor_names_belong_to_one_configured_competitor_origin(self):
+        path = f"/api/organizations/{self.organization.pk}/projects/{self.open_project.pk}/onboarding/"
+        owner = self.client_for(self.owner)
+        saved = self.request(owner, "patch", path, {
+            "revision": 0, "brand_aliases": ["Example Transfers"],
+            "competitor_origins": ["https://rival.example", "https://other.example"],
+            "competitor_names": [{"origin": "HTTPS://Rival.Example/", "names": [" Rival Rides ", "RR Transfers"]}],
+        })
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.json()["configuration"]["competitor_names"],
+                         [{"origin": "https://rival.example", "names": ["Rival Rides", "RR Transfers"]}])
+        for invalid in (
+            [{"origin": "https://unlisted.example", "names": ["Unlisted"]}],
+            [{"origin": "https://rival.example", "names": []}],
+            [{"origin": "https://rival.example", "names": ["A"]}],
+            [{"origin": "https://rival.example", "names": ["One", "Two", "Three", "Four"]}],
+            [{"origin": "https://rival.example", "names": ["Rival Rides", "rival rides"]}],
+            [{"origin": "https://rival.example", "names": ["Shared"]}, {"origin": "https://other.example", "names": ["SHARED"]}],
+            [{"origin": "https://rival.example", "names": ["example transfers"]}],
+            [{"origin": "https://rival.example", "names": ["Rival"]}, {"origin": "https://rival.example/", "names": ["Other"]}],
+            [{"origin": "https://rival.example", "names": ["Rival"], "extra": True}],
+            [{"origin": "https://rival.example", "names": "Rival"}],
+            ["https://rival.example Rival"],
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.request(owner, "patch", path, {"revision": 1, "competitor_names": invalid}).status_code, 400)
+        # Removing an origin that still has names is rejected, never a silent drop of the names.
+        removed = self.request(owner, "patch", path, {"revision": 1, "competitor_origins": ["https://other.example"]})
+        self.assertEqual(removed.status_code, 400)
+        both = self.request(owner, "patch", path, {"revision": 1, "competitor_origins": ["https://other.example"], "competitor_names": []})
+        self.assertEqual(both.status_code, 200, both.content)
+        self.assertEqual(both.json()["configuration"]["competitor_names"], [])
+        self.assertEqual(self.request(self.client_for(self.member), "patch", path, {
+            "revision": 2, "competitor_names": [{"origin": "https://other.example", "names": ["Other"]}]}).status_code, 403)
+
+    def test_project_scope_is_manager_writable_served_and_never_invalidated_by_an_origin_change(self):
+        """C06.2b2: scope fields through the onboarding API; `update_project` rejects an origin the stored scope
+        cannot use instead of silently resetting the scope."""
+        path = f"/api/organizations/{self.organization.pk}/projects/{self.open_project.pk}/onboarding/"
+        owner = self.client_for(self.owner)
+        saved = self.request(owner, "patch", path, {
+            "revision": 0, "scope_mode": "path", "scope_path": " /blog/ ", "scope_protocol": "configured_only"})
+        self.assertEqual(saved.status_code, 200, saved.content)
+        served = owner.get(path, secure=True).json()["configuration"]
+        self.assertEqual((served["scope_mode"], served["scope_path"], served["scope_protocol"], served["revision"]),
+                         ("path", "/blog", "configured_only", 1))
+        for invalid in (
+            {"scope_mode": "path", "scope_path": ""},
+            {"scope_path": "/"},
+            {"scope_path": "/blog?page=1"},
+            {"scope_path": "/a/../b"},
+            {"scope_mode": "everything"},
+            {"scope_protocol": "ftp"},
+            {"scope_mode": "domain"},  # Leaving path mode needs `scope_path: ""` in the same PATCH.
+            {"scope_mode": None},
+            {"scope_path": ["/blog"]},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.request(owner, "patch", path, {"revision": 1, **invalid}).status_code, 400)
+        self.assertEqual(ProjectConfiguration.objects.get(project=self.open_project).revision, 1)
+        left = self.request(owner, "patch", path, {"revision": 1, "scope_mode": "domain", "scope_path": ""})
+        self.assertEqual(left.status_code, 200, left.content)
+        self.assertEqual((left.json()["configuration"]["scope_mode"], left.json()["configuration"]["scope_path"]),
+                         ("domain", ""))
+
+        change = {"revision": 2, "scope_mode": "subdomains"}
+        self.assertEqual(self.request(self.client_for(self.member), "patch", path, change).status_code, 403)
+        self.assertEqual(self.request(self.client_for(self.other_member), "patch", path, change).status_code, 403)
+        self.assertEqual(self.request(self.client_for(self.outsider), "patch", path, change).status_code, 404)
+        foreign = create_project(organization=self.other_organization, user=self.outsider, name="Foreign",
+                                 canonical_origin="https://foreign.example.com")
+        for organization_id in (self.organization.pk, self.other_organization.pk):
+            with self.subTest(organization_id=organization_id):
+                self.assertEqual(self.request(
+                    owner, "patch", f"/api/organizations/{organization_id}/projects/{foreign.pk}/onboarding/",
+                    change).status_code, 404)
+        self.assertFalse(ProjectConfiguration.objects.filter(project=foreign).exists())
+        subdomains = self.request(owner, "patch", path, change)
+        self.assertEqual(subdomains.status_code, 200, subdomains.content)
+
+        project_path = f"/api/organizations/{self.organization.pk}/projects/{self.open_project.pk}/"
+        for origin in ("https://192.0.2.10", "https://localhost"):
+            with self.subTest(origin=origin):
+                self.assertEqual(self.request(owner, "patch", project_path, {"canonical_origin": origin}).status_code, 400)
+        with self.assertRaises(ValidationError):
+            update_project(project=self.open_project, user=self.owner, canonical_origin="https://192.0.2.10")
+        self.open_project.refresh_from_db()
+        self.assertEqual(self.open_project.canonical_origin, "https://open.example.com")
+        self.assertEqual(ProjectConfiguration.objects.get(project=self.open_project).scope_mode, "subdomains")
+        # The same origin change is accepted once the scope no longer depends on the origin.
+        self.assertEqual(self.request(owner, "patch", path, {"revision": 3, "scope_mode": "domain"}).status_code, 200)
+        moved = self.request(owner, "patch", project_path, {"canonical_origin": "https://192.0.2.10"})
+        self.assertEqual(moved.status_code, 200, moved.content)
 
     def test_role_action_matrix_and_project_scope_are_deny_by_default(self):
         admin = self.create_user("admin@example.com")

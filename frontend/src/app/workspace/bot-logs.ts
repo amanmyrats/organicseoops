@@ -4,11 +4,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { isWholeProperty, readSourceScope, SOURCE_SCOPE_TURKISH, scopedEmptyText, sourceScopeNotes } from './source-scope';
 
 type Group = { agent: string; identity: string; known_url: string | null; request_count: number; status_counts: Record<string, number>; first_seen: string; last_seen: string };
 type Summary = { origin: string; rows_seen: number; window: { start: string; end: string }; groups: Group[] };
 type Import = { id: number; project_id: number; status: string; created_at: string; updated_at: string; source_current: boolean; error_category: string;
-  cancel_requested: boolean; inventory_id: number | null; crawl_run_id: number | null;
+  cancel_requested: boolean; inventory_id: number | null; crawl_run_id: number | null; scope?: unknown;
   evidence: { summary: Summary; request_candidates: { unmatched_inventory_requests: number; redirect_or_error_requests: number };
     inventory_families: { agent: string; representative_inventory_url: string; known_urls: number; request_count: number; redirect_or_error_requests: number }[] } | null };
 type Inventory = { id: number; crawl_run_id: number; observed_at: string; origins: { origin: string; url_count: number }[] };
@@ -21,8 +22,9 @@ const botLogsTurkish: Record<string, string> = {
   "Ownership, sources and indexation": "Sahiplik, kaynaklar ve dizine ekleme",
   "Discoverability proposals": "Keşfedilebilirlik önerileri",
   "Partial customer-supplied request counts, not analytics visits, users or verified bot identities. Imports are separate observations: overlapping files must not be added as total traffic. Missing requests never prove that a URL was never visited. Bot requests and HTTP success never prove indexing, citations or training membership.": "Müşterinin sağladığı kısmi istek sayıları; analitik ziyaretler, kullanıcılar veya doğrulanmış bot kimlikleri değil. İçe aktarmalar ayrı gözlemlerdir: örtüşen dosyalar toplam trafik olarak eklenmemelidir. Eksik istekler, URL'nin hiç ziyaret edilmediğini kanıtlamaz. Bot istekleri ve HTTP başarısı; dizine ekleme, atıf veya eğitim verisine dahil olmayı kanıtlamaz.",
-  "OAI-SearchBot: search/retrieval. GPTBot: potential training. ChatGPT-User: user-triggered actions; robots may not apply and it is not search inclusion evidence.": "OAI-SearchBot: arama/erişim. GPTBot: olası eğitim. ChatGPT-User: kullanıcının tetiklediği eylemler; robots geçerli olmayabilir ve aramaya dahil olma kanıtı değildir.",
-  "Official guidance, reviewed2026-10-01": "Resmî rehber, incelenme tarihi2026-10-01",
+  "AI agents counted by their user-agent token (unverified): GPTBot (training), OAI-SearchBot (search) and ChatGPT-User (user-triggered) from OpenAI; PerplexityBot (search) and Perplexity-User (user-triggered) from Perplexity; ClaudeBot (training), Claude-SearchBot (search) and Claude-User (user-triggered) from Anthropic; CCBot (open web dataset) from Common Crawl. Purposes are pending confirmation against each vendor's documentation. User-triggered agents may not follow robots.txt, and none of these requests is search inclusion evidence. Google-Extended and Applebot-Extended are robots.txt control tokens with no visits of their own, so they are never counted.": "Kullanıcı aracı belirteciyle sayılan yapay zekâ araçları (doğrulanmamış): OpenAI’den GPTBot (eğitim), OAI-SearchBot (arama) ve ChatGPT-User (kullanıcı tetiklemeli); Perplexity’den PerplexityBot (arama) ve Perplexity-User (kullanıcı tetiklemeli); Anthropic’ten ClaudeBot (eğitim), Claude-SearchBot (arama) ve Claude-User (kullanıcı tetiklemeli); Common Crawl’dan CCBot (açık web veri kümesi). Amaçlar her sağlayıcının belgelerine göre doğrulanmayı bekliyor. Kullanıcı tetiklemeli araçlar robots.txt’ye uymayabilir ve bu isteklerin hiçbiri aramaya dahil olma kanıtı değildir. Google-Extended ve Applebot-Extended kendi ziyareti olmayan robots.txt denetim belirteçleridir; bu yüzden hiçbir zaman sayılmaz.",
+  "Imports made before the list grew to these nine agents counted the six newer ones as unclassified and are not reclassified.": "Liste bu dokuz araca genişlemeden önce yapılan içe aktarmalar, altı yeni aracı sınıflandırılmamış olarak saydı ve yeniden sınıflandırılmaz.",
+  "OpenAI's official crawler guidance (reviewed 2026-10-01; covers OpenAI agents only)": "OpenAI’nin resmî tarayıcı rehberi (incelenme tarihi 2026-10-01; yalnızca OpenAI araçlarını kapsar)",
   "Only derived counts, HTTP statuses, first/last UTC times and existing inventory paths are stored. Raw logs, IPs, cookies, query/fragment values, referrers, full user agents and unmatched paths are discarded before job staging. Derived evidence follows customer retention/export/deletion: 90-day retained access after lapse, active deletion within30days after that or closure, then up to35days of backup rotation. Closure activation and legal release review remain unfinished.": "Yalnızca türetilmiş sayılar, HTTP durumları, ilk/son UTC zamanları ve mevcut envanter yolları saklanır. Ham günlükler, IP'ler, çerezler, sorgu/parça değerleri, yönlendirenler, tam kullanıcı aracı dizeleri ve eşleşmeyen yollar iş hazırlığından önce atılır. Türetilmiş kanıt müşteri saklama/dışa aktarma/silmeye tabidir: erişim süresi bittikten sonra 90 günlük saklanan erişim, bundan veya kapatmadan sonraki30gün içinde aktif silme, ardından en fazla35gün yedek rotasyonu. Kapatma etkinleştirmesi ve yasal yayın incelemesi tamamlanmadı.",
   "Loading current private logfile sources.": "Güncel özel günlük dosyası kaynakları yükleniyor.",
   "Submitting one minimized import request. No automatic resubmission.": "Tek en aza indirilmiş içe aktarma isteği gönderiliyor. Otomatik yeniden gönderim yoktur.",
@@ -79,6 +81,10 @@ const botLogsTurkish: Record<string, string> = {
   "Upload denied, invalid, allowance reached or response unknown. Refresh history before a new request; never automatically resend raw logs.": "Yükleme reddedildi, geçersiz, kullanım hakkına ulaşıldı veya yanıt bilinmiyor. Yeni istekten önce geçmişi yenileyin; ham günlükleri hiçbir zaman otomatik yeniden göndermeyin.",
   "Cancellation unavailable; refresh current status.": "İptal kullanılamıyor; güncel durumu yenileyin.",
   "Current indexation handoff unavailable; no state can be inferred from logs.": "Güncel dizine ekleme devri kullanılamıyor; günlüklerden durum çıkarılamaz.",
+  ...SOURCE_SCOPE_TURKISH,
+  "stored inventory groups left out (a group count, not a request or page count).": "kayıtlı envanter grubu dışarıda bırakıldı (grup sayısıdır; istek veya sayfa sayısı değil).",
+  "Whole property: the request total and window above are not filtered by the project scope.": "Tüm mülk: yukarıdaki istek toplamı ve pencere proje kapsamına göre süzülmez.",
+  "Every stored inventory group falls outside the project scope, so none are shown.": "Kayıtlı envanter gruplarının tümü proje kapsamının dışında kalıyor; bu yüzden hiçbiri gösterilmiyor.",
 };
 
 @Component({
@@ -90,8 +96,9 @@ const botLogsTurkish: Record<string, string> = {
         <a [routerLink]="['/app/onboarding', organizationId, projectId]">{{ t("Ownership, sources and indexation") }}</a> ·
         <a [routerLink]="['/app/visibility-discoverability', organizationId, projectId]">{{ t("Discoverability proposals") }}</a></p>
       <p>{{ t("Partial customer-supplied request counts, not analytics visits, users or verified bot identities. Imports are separate observations: overlapping files must not be added as total traffic. Missing requests never prove that a URL was never visited. Bot requests and HTTP success never prove indexing, citations or training membership.") }}</p>
-      <p>{{ t("OAI-SearchBot: search/retrieval. GPTBot: potential training. ChatGPT-User: user-triggered actions; robots may not apply and it is not search inclusion evidence.") }}
-        <a href="https://developers.openai.com/api/docs/bots" target="_blank" rel="noopener noreferrer">{{ t("Official guidance, reviewed2026-10-01") }}</a>.</p>
+      <p>{{ t("AI agents counted by their user-agent token (unverified): GPTBot (training), OAI-SearchBot (search) and ChatGPT-User (user-triggered) from OpenAI; PerplexityBot (search) and Perplexity-User (user-triggered) from Perplexity; ClaudeBot (training), Claude-SearchBot (search) and Claude-User (user-triggered) from Anthropic; CCBot (open web dataset) from Common Crawl. Purposes are pending confirmation against each vendor's documentation. User-triggered agents may not follow robots.txt, and none of these requests is search inclusion evidence. Google-Extended and Applebot-Extended are robots.txt control tokens with no visits of their own, so they are never counted.") }}</p>
+      <p>{{ t("Imports made before the list grew to these nine agents counted the six newer ones as unclassified and are not reclassified.") }}
+        <a href="https://developers.openai.com/api/docs/bots" target="_blank" rel="noopener noreferrer">{{ t("OpenAI's official crawler guidance (reviewed 2026-10-01; covers OpenAI agents only)") }}</a>.</p>
       <p>{{ t("Only derived counts, HTTP statuses, first/last UTC times and existing inventory paths are stored. Raw logs, IPs, cookies, query/fragment values, referrers, full user agents and unmatched paths are discarded before job staging. Derived evidence follows customer retention/export/deletion: 90-day retained access after lapse, active deletion within30days after that or closure, then up to35days of backup rotation. Closure activation and legal release review remain unfinished.") }}</p>
       @if (loading()) { <p role="status" class="is-loading">{{ t("Loading current private logfile sources.") }}</p> }
       @if (busy()) { <p role="status">{{ t("Submitting one minimized import request. No automatic resubmission.") }}</p> }
@@ -131,6 +138,9 @@ const botLogsTurkish: Record<string, string> = {
               <p>{{ t("Exact origin") }} <span lang="">{{ evidence.summary.origin }}</span> {{ t("· partial window [") }}<span lang="en">{{ evidence.summary.window.start }}</span>, <span lang="en">{{ evidence.summary.window.end }}</span>{{ t(") UTC ·") }} <span lang="en">{{ evidence.summary.rows_seen }}</span> {{ t("requests.") }}</p>
               <p><span lang="en">{{ evidence.request_candidates.unmatched_inventory_requests }}</span> {{ t("requests unmatched to the selected inventory (paths not retained);") }}
                 <span lang="en">{{ evidence.request_candidates.redirect_or_error_requests }}</span> {{ t("redirect/error requests. Distribution candidates, not proven crawl waste.") }}</p>
+              @for (note of scopeNotes(row); track $index) { <p>{{ note }}</p> }
+              @if (wholeProperty(row)) { <p>{{ t("Whole property: the request total and window above are not filtered by the project scope.") }}</p> }
+              @if (scopedEmpty(row); as empty) { <p>{{ t(empty) }}</p> }
               <p>{{ t("Known-inventory families group the same first path segment, per agent. Unknown paths never contribute a retained family label.") }}</p>
               <ul>@for (family of evidence.inventory_families; track $index) {
                 <li><span lang="en">{{ family.agent }}</span> {{ t("· family represented by existing URL") }} <span lang="">{{ family.representative_inventory_url }}</span> · <span lang="en">{{ family.known_urls }}</span> {{ t("known URLs ·") }}
@@ -194,6 +204,19 @@ export class BotLogs implements OnInit {
     this.uploadForm?.nativeElement.reset();
   }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) { this.clear(); this.loading.set(false); this.error.set('Private evidence cleared while hidden. Refresh to recheck authority.'); } }
+  /** C06.2d2d: the per-job `scope` block (path/exact-URL mode only); a malformed block reads as absent. */
+  private scopeOf(row: Import) { return readSourceScope(row.scope); }
+  scopeNotes(row: Import) {
+    return sourceScopeNotes(this.scopeOf(row), (text) => this.t(text), (value) => String(value), 'stored inventory groups left out (a group count, not a request or page count).');
+  }
+  wholeProperty(row: Import) { const scope = this.scopeOf(row); return !!scope?.applied && isWholeProperty(scope, 'evidence.summary.rows_seen'); }
+  /** Replaces nothing silently: shown only when the scope, not the import, left no group to list. */
+  scopedEmpty(row: Import) {
+    if (row.evidence?.summary.groups.length) return null;
+    const text = scopedEmptyText(this.scopeOf(row));
+    return text === 'Every stored row falls outside the project scope, so none are shown.'
+      ? 'Every stored inventory group falls outside the project scope, so none are shown.' : text;
+  }
   statuses(row: Group) { return Object.entries(row.status_counts).map(([code, count]) => `${code}: ${count}`).join(', '); }
   frequency(row: Group, summary: Summary) { return (row.request_count / ((Date.parse(summary.window.end) - Date.parse(summary.window.start)) / 3600000)).toFixed(2); }
   private acceptJob(row: Import) { return row.project_id === this.projectId && Number.isSafeInteger(row.id) && row.id > 0

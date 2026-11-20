@@ -14,6 +14,7 @@ from integrations.ga4_mapping import active_mapping, mapping_reference
 from integrations.ga4_mapping_models import GA4StreamOriginMapping
 from integrations.models import GA4LandingPageSnapshot, IntegrationConnection
 from tenancy.models import Organization, Project
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 from .findings import _store_snapshot_candidate
 from .models import JobStatus
@@ -50,6 +51,9 @@ def record_ga4_conversion_findings(*, project, actor, connection_id, date_start,
         if not mappings:
             raise ValidationError("Confirm a GA4 stream→origin mapping first.")
         findings = []
+        # C06.2c2: rows outside the project scope are left out before aggregation and the cut; stored findings
+        # are never rewritten, and the evidence fields do not depend on the scope (replays stay identical).
+        scope = SourceScope(project)
         for mapping in mappings:
             snapshots = list(_snapshots(project, mapping, start, end)[:MAX_DAYS * 2])
             days = {row.day for row in snapshots}
@@ -63,6 +67,8 @@ def record_ga4_conversion_findings(*, project, actor, connection_id, date_start,
                 for item in row.result.get("rows", []):
                     path = item.get("path")
                     if type(path) is not str or not path.startswith("/") or len(path) > 1024 or "?" in path:
+                        continue
+                    if not scope.keep(mapping.origin + path):
                         continue
                     try:
                         sessions, events = int(item.get("sessions") or 0), Decimal(str(item.get("key_events") or 0))

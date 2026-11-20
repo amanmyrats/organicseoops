@@ -88,7 +88,7 @@ class AIVisibilityPromptSetAdmin(InspectOnlyAdmin):
 
 from .models import (
     AIUsageRecord, Artifact, ContentBriefSnapshot, ContentItem, ContentRevision, CrawlPageSnapshot, CrawlRun, Finding, IndexationEvidenceSnapshot, JobCancellation, JobRun, JobSchedule,
-    JobStep, Opportunity, PerformanceObservationSnapshot, Recommendation, RenderAttempt, RenderedPageSnapshot, SourceCitation, TechnicalDiagnosticsSnapshot, TopicCandidateSnapshot,
+    JobStep, Opportunity, PerformanceObservationSnapshot, ProjectReportDocument, RankObservation, RankTrackingCampaign, Recommendation, RenderAttempt, TrackedKeyword, RenderedPageSnapshot, SiteHealthCustomIssue, SiteHealthSegment, SiteHealthSnapshot, SiteHealthSuppression, SourceCitation, TechnicalDiagnosticsSnapshot, TopicCandidateSnapshot,
     UsageReservation, TopicReview,
 )
 
@@ -205,6 +205,65 @@ class IndexationEvidenceSnapshotAdmin(InspectOnlyAdmin):
     list_display = ("id", "project_id", "crawl_run_id", "method_version", "observed_at")
     search_fields = ("=id", "=project__id", "=crawl_run__id")
     fields = ("crawl_run", "project", "diagnostics", "input_hash", "method_version", "observed_at")
+
+
+@admin.register(SiteHealthSnapshot)
+class SiteHealthSnapshotAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "crawl_run_id", "method_version", "score", "band", "created_at")
+    search_fields = ("=id", "=project__id", "=crawl_run__id")
+    fields = ("crawl_run", "project", "diagnostics", "method_version", "score", "band", "created_at")
+
+
+@admin.register(SiteHealthSuppression)
+class SiteHealthSuppressionAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "issue_type", "created_at", "revoked_at")
+    search_fields = ("=id", "=project__id")
+    fields = ("project", "issue_type", "url", "reason", "actor", "created_at", "revoked_by", "revoked_at")
+
+
+@admin.register(ProjectReportDocument)
+class ProjectReportDocumentAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "template", "size_bytes", "created_at")
+    search_fields = ("=id", "=project__id")
+    fields = ("project", "created_by", "template", "title", "content_sha256", "size_bytes", "created_at")
+
+
+@admin.register(SiteHealthSegment)
+class SiteHealthSegmentAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "path_prefix", "created_at")
+    search_fields = ("=id", "=project__id")
+    fields = ("project", "name", "path_prefix", "created_by", "created_at")
+
+
+@admin.register(SiteHealthCustomIssue)
+class SiteHealthCustomIssueAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "severity", "created_at")
+    search_fields = ("=id", "=project__id")
+    fields = ("project", "name", "severity", "conditions", "created_by", "created_at")
+
+
+@admin.register(RankTrackingCampaign)
+class RankTrackingCampaignAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "cadence", "enabled", "updated_at")
+    search_fields = ("=id", "=project__id")
+    fields = ("project", "cadence", "monthly_budget_usd", "enabled", "enabled_by", "enabled_at", "created_by",
+              "created_at", "updated_at")
+
+
+@admin.register(TrackedKeyword)
+class TrackedKeywordAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "location_code", "language_code", "device", "created_at")
+    search_fields = ("=id", "=project__id")
+    fields = ("project", "keyword", "location_code", "language_code", "device", "tags", "target_url", "created_by",
+              "created_at")
+
+
+@admin.register(RankObservation)
+class RankObservationAdmin(InspectOnlyAdmin):
+    list_display = ("id", "project_id", "keyword_id", "position", "ai_overview", "observed_at")
+    search_fields = ("=id", "=project__id", "=keyword__id")
+    fields = ("project", "keyword", "job", "method_version", "period_start", "observed_at", "origin", "position",
+              "rank_absolute", "ai_overview", "ai_overview_cited", "created_at")
 
 
 @admin.register(TopicCandidateSnapshot)

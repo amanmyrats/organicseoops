@@ -122,9 +122,15 @@ Run only when the user asks. Local code for these is written to work once real v
 - [ ] Claude (D464): add an `anthropic` provider + encrypted platform key in the UI, catalog `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-5-5` with capabilities and prices, then one structured AI-text job and one web-search research job on a real key.
 - [ ] Other providers: OpenAI/compatible models, DataForSEO SERP/keywords/backlinks/traffic estimates (commercial review before enabling), Yandex, Bing, GitHub App, WordPress, Meta, with real accounts/terms/cost.
 - [ ] Real-site crawl and passive security checks on a verified owned domain.
+- [ ] AI agent purposes (CI-02): check each token's purpose in `backend/jobs/ai_robots.py` against the official OpenAI, Perplexity, Anthropic, Apple and Common Crawl crawler pages (the runner's web fetch was denied; only Google's page was read, 2026-11-16), record the URLs and date, then set `purposes_confirmed` to `true` in `jobs/visibility_discoverability.py` so the Discoverability and bot-log pages stop showing "pending confirmation" (the bot-log sentence in `workspace/bot-logs.ts` is static copy and needs the same edit).
+- [ ] Rank tracking provider docs (CI-03, 2026-11-16): read docs.dataforseo.com (blocked to the runner) for Google Organic Standard `task_post`/`task_get` vs Live Advanced (fields, max depth, depth billing, result retention, AI Overview item and reference fields) and the Google Organic price page (Standard normal/high priority and Live per SERP and per depth step; only the index page's "starting price $0.0006 per SERP" was read), and choose a published CTR-by-position source with its date and reuse terms for the C03.4 visibility table (all three candidate pages were unreadable). Record the URLs and date in the C03.x Contract. Then enter that table in Django admin → SERP configuration → "Organic CTR table by position" (C03.4b1 shape: version, as_of, source, `source_url`, rates "1"–"10" as decimal strings); without `source_url` it shows as pending confirmation, and until it is entered visibility % reads unavailable.
+- [ ] Rank observation AI Overview shape (CI-03 C03.3, 2026-11-16): `serp._ai_overview` assumes `asynchronous_ai_overview` and `references[].url`/`domain` (on the item and its `items`); confirm against the docs and one real Live Advanced response, then adjust the parser and fixtures in `jobs/test_rank_tracking.py`. Citations stay "not loaded" while the request sends `load_async_ai_overview: false`; turning it on needs a reviewed price change first.
+- [ ] Rank tracking scheduler live run (CI-03 C03.2a, 2026-11-16): with a reviewed `SerpConfiguration` and real credentials, enable one small campaign (low cap) and confirm the Beat tick queues one observation per minute, the provider-reported cost stays within `estimated_task_cost_usd`, the campaign pauses at its cap and resumes next month. Only fixtures with dispatch patched were run locally.
+- [ ] Rank alerts in the daily digest (CI-03 C03.5a, 2026-11-16): with `ALERT_DIGEST_DELIVERY_ENABLED` and real SMTP, opt one test recipient into the `rank_tracking` family, let a real campaign record a drop or an outranked target, and confirm the next day's digest arrives once with the EN/TR rank sentence and per-kind counts and no keyword text or URLs. Only the reservation and message text were tested locally (`jobs/test_rank_alert_source.py`).
 - [ ] Website API connector (D463): set `SITE_API_ENCRYPTION_KEYS`/`SITE_API_PUBLISHING_ENABLED=1`, create a non-staff `blogger` login on the website, add and verify the connector in staff admin, assign it to the organization, verify the site origin, then validate and create one real draft and review it in the website admin.
 - [ ] Live deployment: EC2 containers, S3/CloudFront, migrations, backup/restore, alarms.
 - [ ] Managed data cutover (P15-02), only when measured need and explicit authorization exist: deploy `deploy/managed-data-stack.json`, rehearse restore into RDS, cut over per `deploy/README.md`, add worker/second API hosts.
+- [ ] Search Console history retention (CI-09, C09.1a): stored GSC daily reports are never purged today (only with project deletion); the draft `provider_observations` retention class (365 days) has no reader. When the operator publishes a retention value, decide whether Search Console history may be kept past 16 months and build a purge that honours it.
 - [ ] Enter/approve real values in the D456 coded features: publish confirmed legal identity/retention policy (P02-06c), publish the consent policy (P3A-11aa), set support hours/targets and staff (P03-03aj), confirm GA4 stream→origin mappings per project (P06-05c), run the automated accessibility audit and the manual screen-reader walkthrough (P08-06d).
 
 ## Blog Pipeline Ideas (user-deferred 2026-10-23; start only when the user asks)
@@ -143,28 +149,28 @@ Keyword → research → brief → draft → approved push to the user's own sit
 Source: [docs/COMPETITOR_REVIEW_SEMRUSH_AHREFS.md](docs/COMPETITOR_REVIEW_SEMRUSH_AHREFS.md). Run-sized tasks, checks and the run log: [docs/RUNNER_PLAN.md](docs/RUNNER_PLAN.md). A row is ticked when its last plan task is done. Before starting an item, confirm the gap in current source (the "we lack it" claims came from grep), then check DataForSEO field definitions and prices where the item uses them. Provider numbers are always labelled as provider estimates, and every formula is shown in the methodology panel.
 
 High:
-- [ ] CI-01 Site health score and unified issue list. Tie Technical checks, Findings and First audit together:
+- [x] CI-01 Site health score and unified issue list. Tie Technical checks, Findings and First audit together:
   - one crawl-based score with the formula shown, plus area tiles (crawlability, HTTPS/TLS, international, performance/CrUX, internal links, schema, AI readiness);
   - a severity, a "why / how to fix" note and the affected URLs on each issue;
   - "N new / N fixed since last crawl", a sparkline and a comparison of any two crawls;
   - issue suppression with a recorded reason, excluded from the score;
   - saved-filter custom issues and segments (e.g. /blog).
-- [ ] CI-02 AI-search readiness checks:
+- [x] CI-02 AI-search readiness checks:
   - a robots.txt matrix of AI agent token × path, reusing `RobotsResult.allows()`; this fills the `unavailable_no_agent_specific_robots_evidence` slot;
   - per-bot policy consistency, JS-only content, page weight, JSON-LD validity and stale Last-Modified;
   - an llms.txt check labelled as an emerging convention;
   - more AI bots recognised in bot logs.
   - Never crawl while pretending to be an AI bot.
-- [ ] CI-03 Continuous rank tracking:
+- [x] CI-03 Continuous rank tracking:
   - a standing keyword × location × device set, with tags and a target URL per keyword;
   - a daily, every-3-days or weekly cadence under a monthly budget cap with a cost preview, and never a paid catch-up run;
   - metrics: visibility % (published CTR table), share of voice against tracked competitors, average position with "not in top N" shown separately, position buckets, and new/lost/improved/declined;
   - SERP features owned, including AI Overview presence and citation;
   - the landing URL, an "outranked" alert and a cannibalization health figure;
   - the GSC average position shown alongside;
-  - chart notes from Repository PR and deploy events.
+  - chart notes from Repository PR and deploy events (done for the app's own draft PRs, the only change events stored; no merge or deploy records exist, see the C03.6f Contract in `docs/RUNNER_PLAN.md`).
   - Data: DataForSEO SERP plus GSC.
-- [ ] CI-04 Compare and changes everywhere:
+- [x] CI-04 Compare and changes everywhere:
   - a "vs previous snapshot/date" view with new/lost/improved/declined chips on keywords, pages, backlinks, GSC and AI visibility;
   - a per-day change calendar covering rank moves, pages gained or lost, referring domains, audit issues and CrUX regressions;
   - a GSC change digest in the weekly summary.
@@ -191,13 +197,13 @@ Medium:
 - [ ] CI-07 Keyword gap and link gap (you plus up to 4 competitors) via DataForSEO `domain_intersection`/`page_intersection`:
   - keyword gap categories shared / missing / weak / strong / untapped / unique, with an overlap diagram, sent to Topics, Briefs or tracking;
   - link gap categories best / weak / strong / shared / unique, with a "matches" count, sent to Prospects (research only).
-- [ ] CI-08 Backlink change feed:
+- [x] CI-08 Backlink change feed:
   - new/lost referring domains, with the reason each link was lost;
   - broken backlinks to our 404s, cross-checked with our crawl, becoming "redirect or restore" Actions;
   - anchor distribution with over-optimisation flags;
   - a user-defined "best links" filter.
   - No disavow automation.
-- [ ] CI-09 GSC history and opportunity views:
+- [x] CI-09 GSC history and opportunity views:
   - keep GSC history beyond 16 months from the day of connection (needs a retention-policy check);
   - position-bucket charts;
   - CTR-vs-position outliers becoming title/meta Actions;

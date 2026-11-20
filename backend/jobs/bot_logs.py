@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
 from tenancy.models import normalize_origin
+from .ai_robots import AGENTS as AI_AGENTS
 
 METHOD = "bot-log-jsonl-v1"
 MAX_BYTES = 1024 * 1024
@@ -14,7 +15,10 @@ MAX_ROWS = 1000
 MAX_LINE_BYTES = 8192
 MAX_GROUPS = 100
 MAX_SUMMARY_BYTES = 24 * 1024  # Leaves room for scope/authorization in existing 32 KiB job snapshots.
-AGENTS = ("OAI-SearchBot", "GPTBot", "ChatGPT-User")
+# One AI agent list (C02.3a): the robots matrix tokens that send requests. Robots-only control tokens
+# (Google-Extended, Applebot-Extended) have no request user agent, so a UA claiming one stays unclassified.
+# Older summaries hold only the three OpenAI agents (a subset); METHOD/LIMITS stay so they still validate.
+AGENTS = tuple(agent for agent, _operator, purpose in AI_AGENTS if purpose != "training_control_token")
 LIMITS = "Unverified UA claims/request counts, not bot identity, analytics visits/users, indexing, citations or training membership. Partial absence is not never visited; overlapping imports cannot be summed as complete traffic."
 
 

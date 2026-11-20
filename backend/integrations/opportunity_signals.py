@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from django.core.exceptions import PermissionDenied, ValidationError
 
 from tenancy.models import Project, ProjectConfiguration
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 
 from .models import ImportRun, IntegrationConnection, SearchMetricObservation, SourceDimension
@@ -38,6 +39,9 @@ def search_opportunity_signals(*, project, user, connection, import_id):
     omissions = {"missing_metrics": 0, "ambiguous_zero": 0, "unsupported_search_type": 0,
                  "unsafe_page_url": 0}
     candidates = []
+    # C06.2c1b: page rows outside the project scope are dropped before the candidate cut, so the preview and
+    # `record_csv_findings` (which records exactly these candidates) agree; omission counts stay property-wide.
+    scope = SourceScope(project)
     for row in rows:
         if row.search_type != SearchMetricObservation.SearchType.WEB or row.dimension != dimension:
             omissions["unsupported_search_type"] += 1
@@ -50,6 +54,8 @@ def search_opportunity_signals(*, project, user, connection, import_id):
             continue
         if dimension == SourceDimension.PAGE and (urlsplit(row.page).query or urlsplit(row.page).fragment):
             omissions["unsafe_page_url"] += 1
+            continue
+        if dimension == SourceDimension.PAGE and not scope.keep(row.page):
             continue
         rules = []
         if Decimal(4) <= row.position <= Decimal(20):
@@ -78,4 +84,7 @@ def search_opportunity_signals(*, project, user, connection, import_id):
                          "separate_query_and_page_grains": True},
             "candidates": sorted(candidates, key=lambda item: (-item["impressions"], item["detector"],
                                                                item["query"] or item["page"]))[:100],
-            "truncated_candidates": len(candidates) > 100}
+            "truncated_candidates": len(candidates) > 100,
+            "scope": (scope.describe(applies_to=["candidates"], property_wide=["coverage"])
+                      if dimension == SourceDimension.PAGE
+                      else scope.describe(applies_to=[], property_wide=["candidates", "coverage"]))}

@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from django.core.exceptions import PermissionDenied, ValidationError
 
 from tenancy.models import Project, ProjectConfiguration
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 
 from .models import ImportRun, IntegrationConnection, SearchMetricObservation, SourceDimension
@@ -62,10 +63,15 @@ def _comparison_signals(*, project, user, connection, previous_import_id, curren
     missing_previous = 0
     unavailable_metrics = 0
     ambiguous_zero_rows = 0
+    # C06.2c1b: page rows outside the project scope yield no observed change (before the 300/100 cuts); the
+    # coverage counters stay property-wide because `_record_comparison_findings` stores them in finding evidence
+    # and compares it on replay, so a scope change must never alter them. The query report is unchanged.
+    scope = SourceScope(project) if dimension == SourceDimension.PAGE else None
     for row in latest:
         subject = getattr(row, key)
         if dimension == SourceDimension.PAGE and (urlsplit(subject).query or urlsplit(subject).fragment):
             continue
+        in_scope = scope is None or scope.keep(subject)
         before = previous_by_key.get((subject, row.search_type))
         if before is None:
             missing_previous += 1
@@ -75,6 +81,8 @@ def _comparison_signals(*, project, user, connection, previous_import_id, curren
             continue
         if 0 in (row.clicks, row.impressions, before.clicks, before.impressions):
             ambiguous_zero_rows += 1
+            continue
+        if not in_scope:
             continue
         for metric in ("clicks", "impressions"):
             old, new = getattr(before, metric), getattr(row, metric)
@@ -127,4 +135,5 @@ def _comparison_signals(*, project, user, connection, previous_import_id, curren
         "truncated_candidates": len(compared) > 100,
         "observed_changes": changes[:300],
         "truncated_observed_changes": len(changes) > 300,
+        **({"scope": scope.describe(applies_to=["observed_changes"], property_wide=["coverage"])} if scope else {}),
     }

@@ -3,6 +3,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/route
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
+import { BACKLINK_LEFT_OUT, BACKLINK_SCOPE_EMPTY, BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY } from './backlink-compare';
 import { ProjectBacklinks } from './project-backlinks';
 
 const METHOD = 'dataforseo-backlink-host-sample-v1';
@@ -59,7 +60,8 @@ describe('External backlink index observations', () => {
 
   it('shows the operator-review state when backlinks are not enabled', async () => {
     const { root } = await setup(page({ capabilities: null }));
-    expect(root.querySelector('form')).toBeNull();
+    // No paid collection form (the sample compare's own picker form stays).
+    expect(root.querySelector('#backlink-target')).toBeNull();
     expect(root.textContent).toContain('Backlink collection is disabled until the operator separately reviews');
   });
 
@@ -85,11 +87,77 @@ describe('External backlink index observations', () => {
     expect(root.textContent).toContain('internal_or_parent_host');
   });
 
+  it('offers only succeeded snapshots with a current source to the sample compare', async () => {
+    const { component, root } = await setup(page({ jobs: [job(), { ...job(), id: 6, status: 'queued' }, { ...job(), id: 4, source_current: false }] }));
+    expect(component.compareSnapshots()).toEqual([{ job_id: 5, scope: 'project', hostname: 'example.com', created_at: '2026-10-22T10:00:00+00:00' }]);
+    const targets = Array.from(root.querySelectorAll<HTMLOptionElement>('#blc-target option')).map((option) => option.value);
+    expect(targets).toEqual(['5']);
+  });
+
   it('withholds a snapshot whose links leave the selected host', async () => {
     const { api, component, root, fixture } = await setup();
     api.backlinks.mockImplementationOnce(async () => ({ status: 200, body: { project_id: 9, method: METHOD,
       job: job({ ...evidence, rows: [{ ...row, url_to: 'https://elsewhere.example.net/' }] }) } }));
     await component.inspect(5); fixture.detectChanges();
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('Snapshot withheld or unavailable');
+  });
+
+  it('C06.2d2 words the snapshot scope block in EN and TR and never reads a scope-emptied sample as no backlinks', async () => {
+    const block = (overrides: Record<string, unknown> = {}) => ({ method: 'project-scope-source-filter-v1', state: 'valid', mode: 'path',
+      path: '/guide', protocol: 'https', applied: true, rows_outside_scope: 3, applies_to: ['rows', 'referring_hosts', 'anchors'],
+      property_wide: ['provider_reported_total', 'provider_rows_returned', 'excluded_records', 'has_more'], rule: 'Path scope.', ...overrides });
+    const emptied = { rows: [], referring_hosts: [], anchors: [] };
+    async function inspected(language: 'en' | 'tr', patch: Record<string, unknown>, scope?: unknown) {
+      TestBed.resetTestingModule();
+      const { api, component, root, fixture } = await setup();
+      component.productLanguage.set(language);
+      api.backlinks.mockImplementationOnce(async () => ({ status: 200, body: { project_id: 9, method: METHOD,
+        job: { ...job({ ...evidence, ...patch }), ...(scope === undefined ? {} : { scope }) } } }));
+      const seen = new Set<string>(), original = component.t.bind(component);
+      vi.spyOn(component, 't').mockImplementation((text: string) => { seen.add(text); return original(text); });
+      await component.inspect(5); fixture.detectChanges();
+      return { text: root.textContent ?? '', seen: [...seen] };
+    }
+    const turkish = (seen: string[]) => seen.filter((text) => !Object.hasOwn(BACKLINK_SCOPE_TURKISH, text) && /project scope|sample rows left out/i.test(text));
+    const none = ['No retained referring hosts', 'No known retained anchors', 'No supported retained rows'];
+
+    // Applied with rows left: stored sample rows (never links or pages) and a whole-property label for the provider figures.
+    let result = await inspected('en', {}, block());
+    expect(result.text).toContain(`Filtered to the project scope: 3 ${BACKLINK_LEFT_OUT}`);
+    expect(result.text).toContain(BACKLINK_WHOLE_PROPERTY);
+    result = await inspected('tr', {}, block());
+    expect(result.text).toContain('Proje kapsamına göre süzüldü: 3 kayıtlı örneklem satırı dışarıda bırakıldı');
+    expect(result.text).toContain('Tüm mülk: sağlayıcının bildirdiği toplamlar');
+    expect(turkish(result.seen)).toEqual([]);
+
+    // The scope emptied the sample: each empty list says so instead of "no retained rows" or "no anchors".
+    result = await inspected('en', emptied, block({ rows_outside_scope: 1 }));
+    expect(result.text.split(BACKLINK_SCOPE_EMPTY)).toHaveLength(4);
+    for (const text of none) expect(result.text).not.toContain(text);
+    result = await inspected('tr', emptied, block({ rows_outside_scope: 1 }));
+    expect(result.text).toContain('Kayıtlı örneklem satırlarının tümü proje kapsamının dışında kalıyor');
+    expect(turkish(result.seen)).toEqual([]);
+
+    // An invalid stored scope withholds every row and says so.
+    const withheld = block({ state: 'invalid_scope_rows_withheld', mode: null, path: null, protocol: null, rows_outside_scope: 1 });
+    result = await inspected('en', emptied, withheld);
+    expect(result.text).toContain('The stored project scope is invalid, so these page rows are withheld');
+    expect(result.text.split('No rows are shown while the project scope is invalid.')).toHaveLength(4);
+    for (const text of none) expect(result.text).not.toContain(text);
+    result = await inspected('tr', emptied, withheld);
+    expect(result.text).toContain('Proje kapsamı geçersiz olduğu sürece satır gösterilmez.');
+    expect(turkish(result.seen)).toEqual([]);
+
+    // Nothing was left out of a sample that really had no rows: the reader's own lines stay.
+    result = await inspected('en', emptied, block({ rows_outside_scope: 0 }));
+    for (const text of none) expect(result.text).toContain(text);
+    expect(result.text).not.toContain(BACKLINK_SCOPE_EMPTY);
+
+    // No block (default scope, competitor sample) and a malformed block read as absent: no scope note.
+    for (const scope of [undefined, { state: 'bogus' }]) {
+      result = await inspected('en', {}, scope);
+      expect(result.text).not.toContain('project scope');
+      expect(result.text).not.toContain('Whole property');
+    }
   });
 });

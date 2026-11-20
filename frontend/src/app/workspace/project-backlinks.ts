@@ -5,6 +5,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { BacklinkAnchors } from './backlink-anchors';
+import { BacklinkBroken } from './backlink-broken';
+import { BacklinkFeed } from './backlink-feed';
+import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkCompare, BacklinkSnapshotOption, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty } from './backlink-compare';
 
 type Scope = 'project' | 'competitor';
 type Sample = { scope: Scope; origin: string; max_cost_usd: string; acknowledge_paid_disclosure: true };
@@ -25,7 +29,7 @@ type Evidence = { method: string; provider: string; provider_task_id: string; co
 type Job = { id: number; project_id: number; status: string; request_key: string; selection: Sample;
   source: { revision: number; limit: number; review_reference: string; target_source: Proof };
   source_current: boolean; created_at: string; error_category: string; cancel_requested: boolean;
-  attempted: boolean; reported_cost_usd: string | null; evidence: Evidence | null };
+  attempted: boolean; reported_cost_usd: string | null; evidence: Evidence | null; scope?: unknown };
 type Capability = { provider: string; revision: number; limit: number; estimated_task_cost_usd: string;
   reviewed_until: string; hard_provider_cost_cap: false };
 type Page = { project_id: number; method: string; can_manage: boolean; can_collect: boolean; capabilities: Capability | null;
@@ -51,7 +55,7 @@ const safeUrl = (value: unknown): value is string => {
 };
 
 @Component({
-  selector: 'app-project-backlinks', imports: [RouterLink],
+  selector: 'app-project-backlinks', imports: [RouterLink, BacklinkCompare, BacklinkFeed, BacklinkBroken, BacklinkAnchors],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="backlinks-title">
       <h1 id="backlinks-title">{{ t('External backlink index observations') }}</h1>
@@ -100,6 +104,10 @@ const safeUrl = (value: unknown): value is string => {
         } @empty { <li>{{ t('No index snapshots on this page. Missing evidence is unknown, not zero backlinks.') }}</li> }</ul>
         @if (data.next_before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load(data.next_before)">{{ t('Older snapshots') }}</button> }
         @if (before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load()">{{ t('Newest snapshots') }}</button> }
+        <app-backlink-compare [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" />
+        <app-backlink-feed [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" />
+        <app-backlink-broken [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" [canManage]="data.can_manage" />
+        <app-backlink-anchors [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" />
       }
       @for (key of pending(); track key) { <p>{{ t('Unconfirmed request:') }} <span lang="">{{ key }}</span>.
         <button type="button" [disabled]="busy() || loading()" (click)="load(null, key)">{{ t('Look up this request without another paid call') }}</button></p> }
@@ -110,15 +118,17 @@ const safeUrl = (value: unknown): value is string => {
             {{ t('Provider-reported matching index records:') }} {{ evidence.provider_reported_total ?? t('unknown') }};
             {{ t('returned:') }} {{ evidence.provider_rows_returned }}; {{ t('retained:') }} {{ evidence.rows.length }}.
             @if (evidence.has_more) { {{ t('Coverage is partial or unknown; no next page is purchased.') }} }</p>
+          @for (note of scopeNotes(job); track $index) { <p>{{ note }}</p> }
+          @if (wholeProperty(job)) { <p>{{ t(wholePropertyText) }}</p> }
           <ul>@for (item of entries(evidence.excluded_records); track item[0]) { <li>{{ t('Excluded records:') }} <span lang="en">{{ item[0] }}</span> · {{ item[1] }}</li> }</ul>
           <h3>{{ t('Observed referring hosts within this retained sample only') }}</h3>
           <ul>@for (item of evidence.referring_hosts; track item.hostname) { <li><span lang="">{{ item.hostname }}</span> · {{ item.retained_rows }} {{ t('retained rows') }}</li> }
-            @empty { <li>{{ t('No retained referring hosts; complete index coverage is unavailable.') }}</li> }</ul>
+            @empty { <li>{{ t(emptyText(job, 'No retained referring hosts; complete index coverage is unavailable.')) }}</li> }</ul>
           <h3>{{ t('Observed anchor groups within this retained sample only') }}</h3>
           <p>{{ t('These counts group retained rows, not all links or all referring domains. Missing anchors remain unknown; empty anchors are distinct. Only256 characters are displayed per anchor, with a full-anchor fingerprint to keep different truncated texts separate. No market/device or provider-definition revision is established.') }}</p>
           <ul>@for (item of evidence.anchors; track item.anchor_sha256) { <li><span lang="">{{ item.anchor }}</span>@if (item.anchor === '') { {{ t('(empty anchor)') }} } · {{ item.retained_rows }} {{ t('retained rows') }}.
             @if (item.truncated) { {{ t('Anchor text is truncated.') }} } <code lang="">{{ item.anchor_sha256 }}</code></li> }
-            @empty { <li>{{ t('No known retained anchors; this does not prove missing links.') }}</li> }</ul>
+            @empty { <li>{{ t(emptyText(job, 'No known retained anchors; this does not prove missing links.')) }}</li> }</ul>
           <h3>{{ t('Individual provider index observations') }}</h3>
           <ul class="record-list">@for (row of evidence.rows; track row.url_from) {
             <li><p><code lang="">{{ row.url_from }}</code> → <code lang="">{{ row.url_to }}</code> · <span lang="en">{{ row.link_kind }}</span></p>
@@ -132,7 +142,7 @@ const safeUrl = (value: unknown): value is string => {
               <p>{{ t('Provider source/target HTTP status:') }} {{ row.source_status_code ?? t('unavailable') }} / {{ row.target_status_code ?? t('unavailable') }}.
                 {{ t('Provider same-page link count:') }} {{ row.provider_same_page_links_count ?? t('unknown') }}{{ t('. Neither status nor count is independently verified here.') }}</p>
             </li>
-          } @empty { <li>{{ t('No supported retained rows. Exclusions and index limits remain gaps, not a clean backlink assessment.') }}</li> }</ul>
+          } @empty { <li>{{ t(emptyText(job, 'No supported retained rows. Exclusions and index limits remain gaps, not a clean backlink assessment.')) }}</li> }</ul>
           <p>{{ t('Private response fingerprint:') }} <code lang="">{{ evidence.source_sha256 }}</code>.
             {{ t('Compare only genuinely compatible source/method/target snapshots. Changed source scope or an absent row never establishes a lost link. Current useful-destination recovery and outreach decisions require separate human review and permitted source verification.') }}</p>
         } @else { <p>{{ t('No deliverable evidence yet. Refresh history and current target access.') }}</p> }
@@ -152,6 +162,10 @@ export class ProjectBacklinks implements OnInit {
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly selected = signal<Job | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C04.2d: only succeeded snapshots whose target source is still current can be compared (the server answers 404 otherwise). */
+  readonly compareSnapshots = computed<BacklinkSnapshotOption[]>(() => (this.page()?.jobs ?? [])
+    .filter((job) => job.status === 'succeeded' && job.source_current)
+    .map((job) => ({ job_id: job.id, scope: job.selection.scope, hostname: job.source.target_source.hostname, created_at: job.created_at })));
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('External backlink index observations')} — OrganicSEOOps`));
   }
@@ -177,6 +191,12 @@ export class ProjectBacklinks implements OnInit {
   private prefix() { return `${this.organizationId}:${this.projectId}:`; }
   pending() { return [...this.api.backlinkPendingRequests].filter(([key]) => key.startsWith(this.prefix())).map(([, key]) => key); }
   entries(values: Record<string, number>) { return Object.entries(values); }
+  /** C06.2d2e: the snapshot's own `scope` block (own-project sample in path/exact-URL scope only); a malformed block reads as absent. */
+  readonly wholePropertyText = BACKLINK_WHOLE_PROPERTY;
+  scopeNotes(job: Job) { return backlinkScopeNotes(job.scope, (text) => this.t(text)); }
+  wholeProperty(job: Job) { return backlinkWholeProperty(job.scope); }
+  /** The reader's own "nothing retained" line, unless the project scope emptied the sample (then it says so, never "no backlinks"). */
+  emptyText(job: Job, fallback: string) { return job.evidence && !job.evidence.rows.length ? backlinkScopeEmptyText(job.scope) ?? fallback : fallback; }
   private validJob(value: unknown): value is Job {
     if (!value || typeof value !== 'object') return false;
     const job = value as Job, sample = job.selection, proof = job.source?.target_source, evidence = job.evidence;
@@ -297,6 +317,7 @@ export class ProjectBacklinks implements OnInit {
 }
 
 const backlinkTurkish: Readonly<Record<string, string>> = {
+  ...BACKLINK_SCOPE_TURKISH,
   'Only the first100 configured project targets are listed; additional targets are not shown.': 'Yalnızca yapılandırılmış ilk 100 proje hedefi listelenir; ek hedefler gösterilmez.',
   'External backlink index observations': 'Harici geri bağlantı indeksi gözlemleri',
   'Return to project dashboard': 'Proje panosuna dön',

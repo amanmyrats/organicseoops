@@ -18,6 +18,11 @@ from .services import cancel_job
 from .news import SUPPORTED_PHRASE
 
 
+def _units(data):
+    return (len(data["feeds"]) + int(data["connection_id"] is not None) + int(data.get("news") is not None)
+            + int(data.get("visibility") is not None))
+
+
 def _review(row):
     return {"id": row.pk, "project_id": row.project_id, "snapshot_id": row.snapshot_id,
         "candidate_index": row.candidate_index, "revision": row.revision, "label": row.label,
@@ -46,12 +51,12 @@ def project_topic_job(request, organization_id, project_id, job_id):
     except (ValidationError, ValueError, TypeError, UnicodeError):
         return _result({"message": "Discovery cancellation unavailable."}, HTTPStatus.CONFLICT)
     snapshot = TopicCandidateSnapshot.objects.filter(job=job, project=project).first()
-    steps = list(job.steps.order_by("sequence")[:7])
+    steps = list(job.steps.order_by("sequence")[:8])
     return _result({"project_id": project.pk, "job": {"id": job.pk, "project_id": project.pk,
         "status": job.status, "error_category": job.error_category or job.dispatch_error,
         "cancel_requested": JobCancellation.objects.filter(job=job).exists(),
         "snapshot_id": snapshot.pk if snapshot else None, "output": job.output,
-        "estimated_units": len(job.input_snapshot["feeds"]) + int(job.input_snapshot["connection_id"] is not None) + int(job.input_snapshot.get("news") is not None),
+        "estimated_units": _units(job.input_snapshot),
         "attempted_units": _step_count(job), "steps": [{"name": step.name, "status": step.status,
             "error_category": step.error_category} for step in steps]}})
 
@@ -100,7 +105,7 @@ def project_topics(request, organization_id, project_id, snapshot_id=None, candi
                 return _result({"project_id": project.pk, "review": _review(row)}, HTTPStatus.CREATED)
             if snapshot:
                 raise ValidationError("Choose a specific candidate.")
-            data = _payload(request, {"feeds", "connection_id", "previous_import_id", "current_import_id", "idempotency_key"}, optional={"news"})
+            data = _payload(request, {"feeds", "connection_id", "previous_import_id", "current_import_id", "idempotency_key"}, optional={"news", "visibility"})
             connection = None
             if data["connection_id"] is not None:
                 if type(data["connection_id"]) is not int or data["connection_id"] < 1:
@@ -109,9 +114,10 @@ def project_topics(request, organization_id, project_id, snapshot_id=None, candi
                 if connection is None:
                     raise PermissionDenied
             job = queue_topic_discovery(project=project, actor=request.user, feeds=data["feeds"], connection=connection,
-                previous_import_id=data["previous_import_id"], current_import_id=data["current_import_id"], idempotency_key=data["idempotency_key"], news=data.get("news"))
+                previous_import_id=data["previous_import_id"], current_import_id=data["current_import_id"], idempotency_key=data["idempotency_key"],
+                news=data.get("news"), visibility=data.get("visibility"))
             return _result({"project_id": project.pk, "job_id": job.pk, "status": job.status,
-                             "estimated_units": len(data["feeds"]) + int(connection is not None) + int(data.get("news") is not None)}, HTTPStatus.ACCEPTED)
+                             "estimated_units": _units(job.input_snapshot)}, HTTPStatus.ACCEPTED)
         except PermissionDenied:
             return _result({"message": "Topic source or role unavailable."}, HTTPStatus.FORBIDDEN)
         except UsageLimitError as error:

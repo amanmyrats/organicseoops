@@ -24,6 +24,8 @@ from .usage import require_billable_access, settle_usage, usage_denial
 HANDLER = "collect_serp"
 METHOD = "dataforseo-google-top10-v1"
 STAGE = "Attempt one paid SERP observation"
+# One unfinished paid request at a time across these provider handlers, platform-wide.
+SHARED_PROVIDER_HANDLERS = (HANDLER, "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic")
 
 
 class SerpCapacityError(ValidationError):
@@ -126,7 +128,7 @@ def queue_observation(*, project, actor, data, revision, request_key, schedule=N
         if JobRun.objects.filter(project=project, handler=HANDLER, input_snapshot=data,
             status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
             raise ValidationError("This exact observation already has unfinished work.")
-        if JobRun.objects.filter(handler__in=[HANDLER, "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic"], status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
+        if JobRun.objects.filter(handler__in=SHARED_PROVIDER_HANDLERS, status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
             raise SerpCapacityError("The shared provider already has unfinished work; wait before another paid request.")
         config.budget_month, config.reserved_exposure_usd = month, reserved + money(data["max_cost_usd"])
         config.save(update_fields=["budget_month", "reserved_exposure_usd", "updated_at"])
@@ -191,6 +193,47 @@ def _url(value):
     return parts
 
 
+AI_OVERVIEW_HOSTS = 20
+_HOST = re.compile(r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+
+
+def _reference_host(reference):
+    if type(reference) is not dict:
+        raise ValueError
+    try:
+        host = _url(reference.get("url")).hostname.lower()
+    except (ValueError, AttributeError):
+        host = reference.get("domain").lower() if type(reference.get("domain")) is str else None
+    return host if host and _HOST.fullmatch(host) else None
+
+
+def _ai_overview(item):
+    """C03.3: AI Overview state and the hosts it cites. Never raises, so an unexpected shape never fails the paid job.
+
+    The item shape is assumed (the provider's docs were not readable from the runner; `TODO.md` Live Verification):
+    `asynchronous_ai_overview: true` means the content was not loaded (the request sends `load_async_ai_overview:
+    false`); otherwise `references` lists, on the item or its `items`, carry `url`/`domain`. Anything else is
+    `unknown`, never "not cited".
+    """
+    unknown = {"state": "unknown", "reference_hosts": [], "reference_hosts_truncated": False}
+    try:
+        if item.get("asynchronous_ai_overview") is True:
+            return {**unknown, "state": "not_loaded"}
+        nested = item.get("items")
+        if not (type(item.get("references")) is list or type(nested) is list) or nested is not None and type(nested) is not list:
+            return unknown
+        references = list(item.get("references") or [])
+        for child in nested or []:
+            if type(child) is not dict or child.get("references") is not None and type(child["references"]) is not list:
+                return unknown
+            references.extend(child.get("references") or [])
+        hosts = sorted({host for host in map(_reference_host, references) if host})
+        return {"state": "loaded", "reference_hosts": hosts[:AI_OVERVIEW_HOSTS],
+                "reference_hosts_truncated": len(hosts) > AI_OVERVIEW_HOSTS}
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        return unknown
+
+
 def parse_observation(payload, data):
     try:
         if payload.get("status_code") != 20000 or type(payload.get("tasks")) is not list or len(payload["tasks"]) != 1:
@@ -216,12 +259,16 @@ def parse_observation(payload, data):
         items = result.get("items")
         if type(items) is not list or len(items) > 200:
             raise ValueError
-        rows, features, seen = [], set(), set()
+        rows, features, seen, ai_overview = [], set(), set(), None
         for item in items:
             feature = item.get("type")
             if type(feature) is not str or not re.fullmatch(r"[a-z_]{1,64}", feature):
                 raise ValueError
             features.add(feature)
+            if feature == "ai_overview":
+                # More than one AI Overview item is a shape we have not seen: keep presence, drop the citations.
+                ai_overview = _ai_overview(item) if ai_overview is None else {
+                    "state": "unknown", "reference_hosts": [], "reference_hosts_truncated": False}
             if feature != "organic":
                 continue
             rank = item.get("rank_group")
@@ -246,7 +293,11 @@ def parse_observation(payload, data):
             "coverage": "provider_returned_top10_organic_only_not_universal_or_personalized_rank",
             "not_found_means": "not_observed_in_returned_top10_not_unranked", "backfill": False,
             "features": sorted(features), "rows": rows, "reported_cost_usd": _reported_cost(payload),
+            # C03.3, additive: null when the provider returned no AI Overview item.
+            "ai_overview": ai_overview,
             "source_sha256": sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()}
+        if ai_overview and len(json.dumps(output).encode()) > 24576:
+            output["ai_overview"] = {"state": "unknown", "reference_hosts": [], "reference_hosts_truncated": False}
         if len(json.dumps(output).encode()) > 24576:
             raise ValueError
         return output
@@ -283,6 +334,9 @@ def _finish(job_id, *, output=None, error="", cost=None):
         job.error_category = (denied or "cancelled") if cancelled else error
         job.status = JobStatus.CANCELLED if cancelled else JobStatus.FAILED if error or not output else JobStatus.SUCCEEDED
         job.save(update_fields=["status", "output", "error_category", "updated_at"])
+        if job.status == JobStatus.SUCCEEDED and job.idempotency_key.startswith("rank-"):
+            from .rank_tracking import record_observation_safely
+            record_observation_safely(job)  # C03.3; a recording failure is logged and never changes this outcome.
         if step:
             step.status = JobStep.Status.SUCCEEDED if output else JobStep.Status.FAILED
             step.progress_percent = 100

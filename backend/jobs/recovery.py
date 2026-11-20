@@ -361,6 +361,10 @@ def reconcile_diagnostic_jobs():
         "research": reconcile_stuck_research(),
         "content_generation": reconcile_stuck_content_generation(),
         "visibility_samples": reconcile_stuck_visibility_samples(),
+        "visibility_classification_proposals": reconcile_stuck_classification_proposals(),
+        "visibility_sentiment_proposals": reconcile_stuck_sentiment_proposals(),
+        "brand_profile_proposals": reconcile_stuck_brand_profile_proposals(),
+        "competitor_checks": reconcile_stuck_competitor_checks(),
         "static_link_sources": reconcile_stuck_static_link_sources(),
         "competitor_roots": reconcile_stuck_competitor_roots(),
         "competitor_synthesis": reconcile_stuck_competitor_synthesis(),
@@ -424,6 +428,70 @@ def reconcile_stuck_visibility_samples(*, limit=100, stale_seconds=90):
         raise ValidationError("Invalid visibility sample recovery limit.")
     from .crawler import _crawl_execution_lock
     from .visibility_collection import HANDLER, _finish
+    cutoff = timezone.now() - timedelta(seconds=stale_seconds)
+    ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
+        updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
+    recovered = 0
+    for job_id in ids:
+        with _crawl_execution_lock(job_id) as acquired:
+            if acquired and JobRun.objects.filter(pk=job_id, status=JobStatus.RUNNING, updated_at__lte=cutoff).exists():
+                recovered += bool(_finish(job_id, error="request_outcome_unknown"))
+    return recovered
+
+
+def reconcile_stuck_classification_proposals(*, limit=100, stale_seconds=90):
+    if type(limit) is not int or not 1 <= limit <= 100 or type(stale_seconds) is not int or stale_seconds < 75:
+        raise ValidationError("Invalid classification proposal recovery limit.")
+    from .crawler import _crawl_execution_lock
+    from .visibility_classification_job import HANDLER, _finish
+    cutoff = timezone.now() - timedelta(seconds=stale_seconds)
+    ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
+        updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
+    recovered = 0
+    for job_id in ids:
+        with _crawl_execution_lock(job_id) as acquired:
+            if acquired and JobRun.objects.filter(pk=job_id, status=JobStatus.RUNNING, updated_at__lte=cutoff).exists():
+                recovered += bool(_finish(job_id, error="request_outcome_unknown"))
+    return recovered
+
+
+def reconcile_stuck_sentiment_proposals(*, limit=100, stale_seconds=90):
+    if type(limit) is not int or not 1 <= limit <= 100 or type(stale_seconds) is not int or stale_seconds < 75:
+        raise ValidationError("Invalid sentiment proposal recovery limit.")
+    from .crawler import _crawl_execution_lock
+    from .visibility_sentiment_job import HANDLER, _finish
+    cutoff = timezone.now() - timedelta(seconds=stale_seconds)
+    ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
+        updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
+    recovered = 0
+    for job_id in ids:
+        with _crawl_execution_lock(job_id) as acquired:
+            if acquired and JobRun.objects.filter(pk=job_id, status=JobStatus.RUNNING, updated_at__lte=cutoff).exists():
+                recovered += bool(_finish(job_id, error="request_outcome_unknown"))
+    return recovered
+
+
+def reconcile_stuck_brand_profile_proposals(*, limit=100, stale_seconds=90):
+    if type(limit) is not int or not 1 <= limit <= 100 or type(stale_seconds) is not int or stale_seconds < 75:
+        raise ValidationError("Invalid brand profile proposal recovery limit.")
+    from .crawler import _crawl_execution_lock
+    from .brand_profile_job import HANDLER, _finish
+    cutoff = timezone.now() - timedelta(seconds=stale_seconds)
+    ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
+        updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
+    recovered = 0
+    for job_id in ids:
+        with _crawl_execution_lock(job_id) as acquired:
+            if acquired and JobRun.objects.filter(pk=job_id, status=JobStatus.RUNNING, updated_at__lte=cutoff).exists():
+                recovered += bool(_finish(job_id, error="request_outcome_unknown"))
+    return recovered
+
+
+def reconcile_stuck_competitor_checks(*, limit=100, stale_seconds=90):
+    if type(limit) is not int or not 1 <= limit <= 100 or type(stale_seconds) is not int or stale_seconds < 75:
+        raise ValidationError("Invalid competitor check recovery limit.")
+    from .crawler import _crawl_execution_lock
+    from .competitor_check_job import HANDLER, _finish
     cutoff = timezone.now() - timedelta(seconds=stale_seconds)
     ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
         updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])

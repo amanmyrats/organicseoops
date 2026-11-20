@@ -8,6 +8,7 @@ import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ModelUse, modelRecommendation } from '../model-recommendations';
 import type { TopicReview } from './project-topics';
+import { GapResearchHandoff, HANDOFF_TEXT, handoffTurkish, readGapResearchHandoff } from './gap-research-handoff';
 
 type Model = { id: number; provider_id: number; name: string; access_tier: string; max_output_tokens: number | null;
   price_known: boolean; privacy_policy_url: string };
@@ -24,6 +25,7 @@ type ResearchJob = { id: number; project_id: number; status: string; topic: stri
     synthesis: { summary: string; claims: Claim[] } | null; provider_search: string } | null };
 
 const projectResearchTurkish: Record<string, string> = {
+  ...handoffTurkish,
   "Sourced topic research": "Kaynaklı konu araştırması",
   "Research a project topic with explicit sources": "Bir proje konusunu açık kaynaklarla araştırın",
   "Return to project evidence": "Proje kanıtlarına dönün",
@@ -123,6 +125,7 @@ const projectResearchTurkish: Record<string, string> = {
           <button type="button" (click)="detachTopic()" [disabled]="busy()">{{ t("Use standalone editable topic instead") }}</button>
         }
         @if (handoffError()) { <p role="alert" [attr.lang]="t(handoffError()) === handoffError() ? 'en' : uiLanguage()">{{ t(handoffError()) }}</p> }
+        @if (gapHandoff() && canLaunch()) { <p role="status" class="field-help">{{ t(gapNote) }}</p> }
         @if (canLaunch()) {
           <p>{{ t("Up to six internal units may be reserved (one per selected source and one model attempt). Estimated USD ceiling is operator-price-based, not a provider charge. A failed or uncertain request is never replayed automatically.") }}</p>
           @if (!models().length || !accounts().length) { <p>{{ t("No eligible priced structured-output model and account are configured. Configure them before requesting synthesis.") }}</p> }
@@ -242,6 +245,9 @@ export class ProjectResearch implements OnInit {
   readonly selectedSources = signal('');
   readonly topicReview = signal<TopicReview | null>(null);
   readonly handoffError = signal('');
+  /** C07.3c: a keyword or linking pages prefilled from the competitor gaps screen (draft only; the person still launches). */
+  readonly gapHandoff = signal<GapResearchHandoff | null>(null);
+  readonly gapNote = HANDOFF_TEXT.note;
   readonly history = signal<History[]>([]);
   readonly hasMore = signal(false);
   readonly job = signal<ResearchJob | null>(null);
@@ -259,7 +265,7 @@ export class ProjectResearch implements OnInit {
       this.generation++;
       this.projectName.set(''); this.canLaunch.set(false); this.models.set([]); this.accounts.set([]);
       this.languages.set([]); this.mappings.set([]); this.selectedModel.set(null); this.selectedMapping.set(null);
-      this.selectedTopic.set(''); this.selectedLanguage.set(''); this.selectedSources.set(''); this.topicReview.set(null); this.handoffError.set(''); this.history.set([]); this.hasMore.set(false);
+      this.selectedTopic.set(''); this.selectedLanguage.set(''); this.selectedSources.set(''); this.topicReview.set(null); this.handoffError.set(''); this.gapHandoff.set(null); this.history.set([]); this.hasMore.set(false);
       this.job.set(null); this.error.set(''); this.message.set(''); this.busy.set(false);
       if (Number.isSafeInteger(this.organizationId) && this.organizationId > 0 && Number.isSafeInteger(this.projectId) && this.projectId > 0) void this.load();
       else { this.loading.set(false); this.error.set('Select a current project.'); }
@@ -293,7 +299,7 @@ export class ProjectResearch implements OnInit {
     this.loading.set(true); this.error.set(''); this.job.set(null);
     this.canLaunch.set(false); this.models.set([]); this.accounts.set([]); this.selectedModel.set(null);
     this.history.set([]); this.hasMore.set(false);
-    this.topicReview.set(null); this.handoffError.set(''); this.selectedSources.set('');
+    this.topicReview.set(null); this.handoffError.set(''); this.selectedSources.set(''); this.gapHandoff.set(null);
     this.selectedMapping.set(null); this.selectedTopic.set(''); this.selectedLanguage.set(''); this.mappings.set([]);
     try {
       const context = await this.api.projectOnboarding(this.organizationId, this.projectId);
@@ -361,6 +367,14 @@ export class ProjectResearch implements OnInit {
             this.selectedSources.set(typeof evidence?.['url'] === 'string' ? this.safeSourceUrl(evidence['url']) : '');
           }
         }
+      }
+      // A gaps-screen draft never overrides a bound topic review or a chosen mapping, and only a role that can launch receives it.
+      const draft = requestedReview === null && !selected && this.canLaunch() ? readGapResearchHandoff(globalThis.history?.state) : null;
+      if (draft && generation === this.generation) {
+        if (draft.topic) this.selectedTopic.set(draft.topic);
+        if (draft.language && this.languages().includes(draft.language)) this.selectedLanguage.set(draft.language);
+        if (draft.sources.length) this.selectedSources.set(draft.sources.join('\n'));
+        this.gapHandoff.set(draft);
       }
     } catch { if (generation === this.generation) { this.canLaunch.set(false); this.error.set('Current project research context is unavailable or access was revoked.'); } }
     finally { if (generation === this.generation) this.loading.set(false); }

@@ -8,9 +8,11 @@ from django.db import IntegrityError
 from django.views.decorators.http import require_http_methods
 
 from tenancy.models import DomainAlias
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 from .ai_text_api import _project
-from .backlink_index import HANDLER, METHOD, LIMIT, _hostname, configuration, queue_snapshot, source_current
+from .backlink_index import (HANDLER, METHOD, LIMIT, _hostname, configuration, queue_snapshot, scope_block, scoped_sample,
+    source_current)
 from .models import JobCancellation, JobRun
 from .research_api import _result
 from .serp_api import _body
@@ -21,12 +23,20 @@ from .usage import UsageLimitError, require_billable_access
 def job_payload(job, *, detailed=False):
     current = source_current(job)
     step = job.steps.filter(sequence=1).first()
-    return {"id": job.pk, "project_id": job.project_id, "status": job.status, "request_key": job.idempotency_key,
+    evidence = job.output if current and detailed and job.output else None
+    scope = None
+    if evidence is not None:
+        source = SourceScope(job.project)
+        evidence, scope = scoped_sample(job, evidence, source), scope_block(job, source)
+    payload = {"id": job.pk, "project_id": job.project_id, "status": job.status, "request_key": job.idempotency_key,
         "selection": job.input_snapshot, "source": job.config_snapshot, "source_current": current,
         "created_at": job.created_at.isoformat(), "error_category": job.error_category or job.dispatch_error,
         "cancel_requested": JobCancellation.objects.filter(job=job).exists(), "attempted": step is not None,
         "reported_cost_usd": step.output.get("reported_cost_usd") if step else None,
-        "evidence": job.output if current and detailed and job.output else None}
+        "evidence": evidence}
+    if scope is not None:
+        payload["scope"] = scope
+    return payload
 
 
 def _capabilities():

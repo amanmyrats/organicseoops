@@ -63,6 +63,22 @@ describe('GA4 stream to origin mapping', () => {
     await vi.waitFor(() => expect(api.revokeGa4StreamMapping).toHaveBeenCalledWith(7, 9, 3, 1, 'stream_serves_other_hosts'));
   });
 
+  it('C06.2d2: says pages outside a path or exact-URL project scope are not recorded, in English and Turkish, and only then', async () => {
+    const note = 'Pages outside the project scope are not recorded.';
+    const plain = await setup([active]);
+    expect(plain.root.textContent).not.toContain(note);
+    TestBed.resetTestingModule();
+    const scoped = await setup([active]);
+    const loads = scoped.api.ga4StreamMappings.mock.calls.length;
+    scoped.fixture.componentRef.setInput('scopeNarrows', true); scoped.fixture.detectChanges();
+    expect(scoped.root.textContent).toContain(note);
+    // A scope change alone never reloads the mappings.
+    await new Promise(resolve => setTimeout(resolve));
+    expect(scoped.api.ga4StreamMappings.mock.calls.length).toBe(loads);
+    scoped.fixture.componentRef.setInput('language', 'tr'); scoped.fixture.detectChanges();
+    expect(scoped.root.textContent).toContain('Proje kapsamı dışındaki sayfalar kaydedilmez.');
+  });
+
   it('hides management forms from readers and reports malformed responses', async () => {
     const reader = await setup([active], false);
     expect(reader.root.querySelector('form')).toBeNull();

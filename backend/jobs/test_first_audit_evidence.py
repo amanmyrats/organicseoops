@@ -54,6 +54,24 @@ class FirstAuditEvidenceTests(TransactionTestCase):
     def source(self, job, **changes):
         return first_audit_completion_source(**{"project": self.project, "actor": self.owner, "job_id": job.pk, **changes})
 
+    def test_url_evidence_check_follows_a_subdomains_scope_and_stays_exact_otherwise(self):
+        from .crawling import CrawlScope
+        from .first_audit_evidence import _url
+        canonical = self.project.canonical_origin
+        host = canonical.split("://", 1)[1]
+        origins = [canonical]
+        subdomain = f"https://blog.{host}/a"
+        _url(canonical + "/", CrawlScope.for_project(self.project), origins)
+        with self.assertRaises(ValidationError):
+            _url(subdomain, CrawlScope.for_project(self.project), origins)
+        ProjectConfiguration.objects.update_or_create(project=self.project, defaults={"scope_mode": "subdomains"})
+        scope = CrawlScope.for_project(self.project)
+        _url(subdomain, scope, origins)
+        _url(canonical + "/", scope, origins)
+        for outside in (f"https://blog.other-{host}/a", "https://unrelated.example.org/", f"http://{host}:8080/"):
+            with self.assertRaises(ValidationError):
+                _url(outside, scope, origins)
+
     def test_actual_worker_private_body_original_dates_read_only_and_not_first_value(self):
         job = self.crawl("actual-marked-audit")
         self.assertEqual(job.status, JobStatus.SUCCEEDED)

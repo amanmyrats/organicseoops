@@ -41,6 +41,35 @@ class BotLogParserTests(SimpleTestCase):
         self.assertEqual({row["agent"]: row["request_count"] for row in report["groups"]}, {"other_unclassified": 4, "GPTBot": 1})
         self.assertTrue(all(row["identity"] == "user_agent_only_unverified" for row in report["groups"]))
 
+    def test_full_ai_agent_list_from_robots_matrix_with_exact_token_boundaries(self):
+        from .ai_robots import AGENT_TOKENS
+        from .bot_logs import AGENTS, validate_summary
+        self.assertEqual(AGENTS, tuple(token for token in AGENT_TOKENS if token not in {"Google-Extended", "Applebot-Extended"}))
+        user_agents = {
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)": "ClaudeBot",
+            "Mozilla/5.0 (compatible; Claude-SearchBot/1.0)": "Claude-SearchBot", "Claude-User/1.0": "Claude-User",
+            "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)": "PerplexityBot",
+            "Perplexity-User/1.0": "Perplexity-User", "CCBot/2.0 (https://commoncrawl.org/faq/)": "CCBot",
+            "ClaudeBot-Evil": "other_unclassified", "FakePerplexityBot": "other_unclassified",
+            "ClaudeBot PerplexityBot": "other_unclassified", "Mozilla/5.0 (Applebot/0.1)": "other_unclassified",
+            "Applebot-Extended/1.0": "other_unclassified", "Google-Extended": "other_unclassified",
+        }
+        report = self.parse([{**self.row, "user_agent": value} for value in user_agents])
+        expected = {}
+        for agent in user_agents.values():
+            expected[agent] = expected.get(agent, 0) + 1
+        self.assertEqual({row["agent"]: row["request_count"] for row in report["groups"]}, expected)
+        self.assertEqual(validate_summary(report), report)
+        # A summary stored before C02.3a (three OpenAI agents only) still validates unchanged.
+        legacy = self.parse([self.row, {**self.row, "user_agent": "GPTBot/1.1"}, {**self.row, "user_agent": "ChatGPT-User/1.0"}])
+        self.assertEqual({row["agent"] for row in legacy["groups"]}, {"OAI-SearchBot", "GPTBot", "ChatGPT-User"})
+        self.assertEqual(validate_summary(legacy), legacy)
+        # The group cap is unchanged: more agents can reach it sooner, and it still fails, never truncates.
+        urls = [self.args["origin"] + f"/path-{index}" for index in range(12)]  # 9 agents × 12 URLs = 108 groups > 100
+        rows = [{**self.row, "target": f"/path-{index}", "user_agent": agent + "/1.0"} for index in range(12) for agent in AGENTS]
+        with self.assertRaisesRegex(BotLogError, "group_limit"):
+            self.parse(rows, known_urls=urls)
+
     def test_malformed_unsafe_foreign_duplicate_and_temporal_rows_fail_categorically(self):
         for change in ({"origin": "https://foreign.example.invalid"}, {"status": True}, {"status": 600},
                        {"target": "//foreign.example.invalid/secret"}, {"target": "/\\raw-secret"},

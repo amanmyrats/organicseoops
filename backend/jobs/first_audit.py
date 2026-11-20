@@ -38,6 +38,6 @@ def retry_first_audit(*, job, actor, idempotency_key):
         if (current.handler != "crawl_site"
             or current.config_snapshot.get("first_audit_entrypoint") != FIRST_AUDIT_ENTRYPOINT
             or type(pages) is not int or not 1 <= pages <= 5
-            or current.input_snapshot.get("seeds") != [CrawlScope.for_project(project).validate_url(project.canonical_origin)]):
+            or current.input_snapshot.get("seeds") != [CrawlScope.for_project(project).seed_url()]):
             raise ValidationError("Retry needs the original bounded audit and current project origin.")
         return retry_job(job=current, actor=actor, idempotency_key=idempotency_key)

@@ -38,6 +38,8 @@ SCHEMAS = {
     "jobs.AuthorityProspectReview": "d7001aee057f83e4",
     "jobs.AIVisibilityManualObservation": "8516d7dc1eccc900",
     "jobs.AIVisibilityAnswerReview": "b2a2c8d26db52d51",
+    "jobs.AIVisibilityAnswerSentiment": "7e15eb8f71437d03",
+    "jobs.AIVisibilityPromptClassification": "099d2a649334197a",
     "jobs.AIVisibilityPromptSet": "b4272f72a07d97ca",
     "jobs.TopicReview": "22fb85de0ec43417",
     "jobs.ContentItem": "ffa3717405f19430",
@@ -55,6 +57,7 @@ SCHEMAS = {
     "integrations.SearchAnalyticsQueryPageSnapshot": "c4f213e4042b25f0",
     "integrations.SearchConsoleBackfill": "1a50d2997fc64c07",
     "integrations.SearchConsoleCoverageObservation": "e999f4518686004c",
+    "integrations.SearchConsoleOwnershipEvidence": "a19853033064a269",
     "integrations.SearchMetricObservation": "39fcaa89c32b6079",
     "integrations.SyncCursor": "0d8dc9e438620120",
     "jobs.ActionOutcomeSnapshot": "109a753927b55afa",
@@ -65,7 +68,7 @@ SCHEMAS = {
     "jobs.CrawlRun": "f36023a6a203dab8",
     "jobs.FirstBoundedAuditCompletion": "c6facc7181b2472c",
     "jobs.FirstAuditValueAcknowledgment": "2eaa51ac0c2e10e9",
-    "jobs.Finding": "0c63b270b70f5570",
+    "jobs.Finding": "e529dd15df83502f",
     "jobs.IndexationEvidenceSnapshot": "a7ce6e45982c9442",
     "jobs.IntentClusterReview": "36e1180365284120",
     "jobs.JobCancellation": "c31a0556e7529fa6",
@@ -80,7 +83,7 @@ SCHEMAS = {
     "jobs.ProjectReportShare": "7758ab1c407d0723",
     "jobs.ProjectReportSnapshot": "0a89b7facb61be29",
     "jobs.ProjectSummaryPreference": "b747a00d2268b908",
-    "jobs.ProjectAlertPreference": "881d6da70e1941bc",
+    "jobs.ProjectAlertPreference": "7159ab6c1a29c21e",
     "jobs.ProjectCruxAlertPreference": "b747a00d2268b908",
     "jobs.ProjectCruxAlertDelivery": "60152aa63f40fd29",
     "jobs.ProjectCruxEpisodeClaim": "f52ceea43ec92a82",
@@ -92,6 +95,14 @@ SCHEMAS = {
     "jobs.RenderedPageSnapshot": "b17e1a7d8147270c",
     "jobs.SourceCitation": "db540cfa696f9fa2",
     "jobs.TechnicalDiagnosticsSnapshot": "ce4003e5decb8104",
+    "jobs.SiteHealthSnapshot": "46fca5b7ffc9d7f4",
+    "jobs.SiteHealthSuppression": "d5abdeff399562d9",
+    "jobs.ProjectReportDocument": "f619103aa65e51bb",
+    "jobs.SiteHealthSegment": "92edf36509e65895",
+    "jobs.SiteHealthCustomIssue": "a91f77612f14319c",
+    "jobs.RankTrackingCampaign": "020692a5b118ba9a",
+    "jobs.TrackedKeyword": "68a606a02432dd53",
+    "jobs.RankObservation": "06ecac6050e439a5",
     "jobs.TopicCandidateSnapshot": "8360bb14389ad5d3",
     "providers.AIProviderAccount": "ec704dab2b094ccd",
     "providers.AIRoutingPolicy": "be9df13dfe59d34a",
@@ -102,13 +113,13 @@ SCHEMAS = {
     "tenancy.OrganizationMembership": "068c72ed0662d78e",
     "tenancy.OwnershipTransfer": "8aac81774e5b0198",
     "tenancy.Project": "a827e6bfeae21419",
-    "tenancy.ProjectConfiguration": "f05aca2d3dd83d7a",
+    "tenancy.ProjectConfiguration": "bf8d9e200093864c",
     "tenancy.ProjectMembership": "6a0afb82840aa7e9",
     "tenancy.ProjectOriginVerification": "3d1ac26363ce1ea4",
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "2f692ebf0d423a15"
+FIELD_TYPES = "92baa433576f4a61"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",
@@ -209,6 +220,14 @@ def _row(record, fields):
                 row["output"] = {"state": "original_origin_unavailable"}
         if job.handler == "classify_competitor_heading_topics":
             row["scope"] = "historical_original_single_heading_facts_and_unverified_topic_hypotheses_not_current_use_semantic_truth_page_topics_gaps_intent_freshness_rankings_whole_site_or_human_approval"
+        if job.handler == "propose_visibility_prompt_classifications":
+            row["scope"] = "historical_unverified_ai_intent_funnel_suggestions_from_prompt_text_only_not_stored_classifications_or_human_approval"
+        if job.handler == "propose_visibility_answer_sentiment":
+            row["scope"] = "historical_unverified_ai_aspect_sentiment_suggestions_located_in_one_sampled_answer_not_stored_sentiment_market_opinion_or_human_approval"
+        if job.handler == "propose_brand_profile":
+            row["scope"] = "historical_unverified_ai_brand_profile_suggestions_checked_against_one_crawl_evidence_not_saved_configuration_or_human_approval"
+        if job.handler == "check_competitor_candidates":
+            row["scope"] = "historical_unverified_ai_same_business_verdicts_about_serp_candidate_sites_from_stored_counts_not_confirmed_competitors_saved_configuration_or_human_approval"
         if job.handler == "synthesize_competitor_headings_pair":
             row["scope"] = "historical_original_heading_facts_and_unverified_ai_notes_not_current_use_page_topics_content_gaps_freshness_or_human_approval"
         if job.handler == "synthesize_competitor_pair":
@@ -306,6 +325,8 @@ def _row(record, fields):
         row["scope"] = "historical_literal_location_fact_not_current_passive_use_authorization_followed_redirect_or_risk_severity"
     if record._meta.label == "jobs.Finding" and record.source_passive_redirect_chain_id:
         row["scope"] = "historical_literal_chain_fact_not_current_passive_use_authorization_availability_authenticated_http_browser_behavior_or_risk_severity"
+    if record._meta.label == "jobs.Finding" and record.source_backlink_id:
+        row["scope"] = "historical_index_claim_confirmed_by_one_project_crawl_not_current_link_or_page_state"
     if record._meta.label == "jobs.Opportunity" and record.passive_source_sha256:
         row["scope"] = "historical_human_passive_priority_not_current_use_risk_severity_approval_or_page_action"
     if record._meta.label == "jobs.AIVisibilityManualObservation":

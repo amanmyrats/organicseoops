@@ -8,12 +8,21 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 
 from tenancy.models import Project
-from . import alert_delivery_source as crawl, integration_alert_source as reconnect
+from . import alert_delivery_source as crawl, integration_alert_source as reconnect, rank_alert_source as rank
+from .alert_preferences import FAMILIES
 
 
 METHOD = "optional-daily-operational-digest-source-v1"
 _READERS = {"crawl_failure": crawl.current_daily_crawl_alert_source,
-            "integration_health": reconnect.current_daily_integration_alert_source}
+            "integration_health": reconnect.current_daily_integration_alert_source,
+            "rank_tracking": rank.current_daily_rank_alert_source}
+# Looked up at call time (as before), so module-level patches of a family's `_snapshot` still apply here.
+_SNAPSHOTS = {"crawl_failure": lambda *args: crawl._snapshot(*args),
+              "integration_health": lambda *args: reconnect._snapshot(*args),
+              "rank_tracking": lambda *args: rank._snapshot(*args)}
+_EPISODES = {"crawl_failure": lambda row: f"crawl:{row['job_id']}",
+             "integration_health": lambda row: f"reconnect:{row['grant_id']}:{row['grant_revision']}",
+             "rank_tracking": lambda row: f"rank:{row['observation_id']}:{row['kind']}"}
 
 
 def _day():
@@ -43,12 +52,15 @@ def _snapshot(project, families, start, end, intent_at):
     current = Project.objects.get(pk=project.pk, organization_id=project.organization_id)
     origins = sorted({current.canonical_origin, *current.domain_aliases.values_list("origin", flat=True)})
     return {"origins": origins, "families": {
-        family: (crawl._snapshot(current, start, end, intent_at) if family == "crawl_failure"
-                 else reconnect._snapshot(current, start, end, intent_at)) for family in families}}
+        family: _SNAPSHOTS[family](current, start, end, intent_at) for family in families}}
 
 
 def _binding(project, recipient):
-    return crawl._binding(project, recipient) or crawl._binding(project, recipient, "integration_health")
+    for family in FAMILIES:
+        binding = crawl._binding(project, recipient, family)
+        if binding is not None:
+            return binding
+    return None
 
 
 def current_daily_digest_source(*, project, recipient):
@@ -66,9 +78,7 @@ def current_daily_digest_source(*, project, recipient):
             or source["preference_revision"] != binding[1] or source["intent_updated_at"] != binding[3].isoformat()):
             raise PermissionDenied
         sources[family] = {key: value for key, value in source.items() if key != "assessed_at"}
-        for row in source["rows"]:
-            episodes.append(f"crawl:{row['job_id']}" if family == "crawl_failure"
-                            else f"reconnect:{row['grant_id']}:{row['grant_revision']}")
+        episodes.extend(_EPISODES[family](row) for row in source["rows"])
     result = {"method_version": METHOD, "project_id": project.pk, "day_start": start.isoformat(),
               "day_end": end.isoformat(), "preference_revision": binding[1],
               "intent_updated_at": binding[3].isoformat(), "source_families": list(families),

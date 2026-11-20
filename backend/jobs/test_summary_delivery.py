@@ -19,7 +19,7 @@ from tenancy.models import Organization, OrganizationMembership, OrganizationTri
 from tenancy.services import create_organization, create_project
 from . import test_weekly_summary as fixtures
 from .models import ProjectReportSnapshot, ProjectSummaryDelivery, ProjectSummaryPreference
-from .summary_delivery import deliver_weekly_summary, recover_weekly_summaries, reserve_weekly_summary
+from .summary_delivery import _message, deliver_weekly_summary, recover_weekly_summaries, reserve_weekly_summary
 from .summary_preferences import set_project_summary_preference
 
 
@@ -83,6 +83,30 @@ class WeeklyDeliveryTests(TransactionTestCase):
             self.assertNotIn(private, subject + body)
         row.refresh_from_db()
         self.assertEqual((row.source_metadata, row.source_fingerprint), original_source)
+
+    def test_sent_mail_carries_send_time_search_console_section_without_changing_the_source(self):
+        row_id = self.reserve()
+        row = ProjectSummaryDelivery.objects.get(pk=row_id)
+        original_source = (row.source_metadata, row.source_fingerprint)
+        digest = {"method": "weekly-gsc-digest-v1", "window_days": 7, "other_properties": 2,
+                  "current": {"start": "2026-11-05", "end": "2026-11-11", "days_with_report": 7},
+                  "previous": {"start": "2026-10-29", "end": "2026-11-04", "days_with_report": 7},
+                  "counts": {"improved": 4, "declined": 3, "entered": 2, "left": 5, "unchanged": 9}}
+        with patch("jobs.summary_delivery.gsc_change_digest", return_value=digest) as read, \
+                patch("jobs.summary_delivery.send_mail", return_value=1) as smtp:
+            self.assertEqual(deliver_weekly_summary(row_id), "sent")
+        read.assert_called_once_with(project=self.project, recipient=self.owner, week_start=row.week_start)
+        subject, body, sender, addresses = smtp.call_args.args
+        for text in ("No new analysis was run for this message.\n\nSearch Console query changes",
+                     "comparing 2026-11-05 to 2026-11-11 with 2026-10-29 to 2026-11-04",
+                     "queries with more clicks 4, fewer clicks 3, unchanged clicks 9",
+                     "entered the stored daily top rows 2, left them 5", "properties of this project not included: 2.",
+                     f"/app/search-console/{self.org.pk}/{self.project.pk}"):
+            self.assertIn(text, body)
+        row.refresh_from_db()
+        self.assertEqual((row.source_metadata, row.source_fingerprint), original_source)
+        # No stored Search Console reports: the same message has no section (unpatched read).
+        self.assertNotIn("Search Console", _message(row, self.project, self.owner)[1])
 
     @override_settings(DEBUG=False, TURKISH_PRODUCTION_SURFACES=frozenset())  # D458: English only when the email surface is off
     def test_genuine_concurrent_reservation_sql_dedupe_and_concurrent_transport_acceptance(self):

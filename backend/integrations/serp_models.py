@@ -1,11 +1,62 @@
 """Operator-owned DataForSEO configuration; customer evidence lives in scoped jobs."""
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 import re
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
+
+# CI-03 C03.4b1: the organic CTR-by-position table is operator input. No numbers ship with the code; it covers the
+# collected SERP depth (positions 1–10).
+CTR_POSITIONS = tuple(str(position) for position in range(1, 11))
+_CTR_KEYS = {"version", "as_of", "source", "source_url", "rates"}
+_CTR_RATE = re.compile(r"0(?:\.[0-9]{1,6})?|1(?:\.0{1,6})?")
+_CTR_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
+
+
+def parse_ctr_curve(value):
+    """The operator-entered CTR table, or None when empty; raises ValidationError when malformed.
+
+    Shape: {"version", "as_of" (YYYY-MM-DD, not in the future), "source" (label), "source_url" (optional https URL),
+    "rates": {"1": "<decimal 0–1>", …, "10": …}} with rates as decimal strings and position 1 above 0. Without a
+    `source_url` the table is served as pending confirmation.
+    """
+    if value in (None, {}):
+        return None
+    invalid = ValidationError("Enter the CTR table as version, as_of, source, optional https source_url and rates "
+                              "for positions 1-10 as decimal strings between 0 and 1.")
+    if type(value) is not dict or not set(value) <= _CTR_KEYS or not _CTR_KEYS - {"source_url"} <= set(value):
+        raise invalid
+    version, as_of, source = value["version"], value["as_of"], value["source"]
+    source_url, rates = value.get("source_url"), value["rates"]
+    if (type(version) is not str or not _CTR_VERSION.fullmatch(version)
+            or type(as_of) is not str or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", as_of)
+            or type(source) is not str or not 1 <= len(source.strip()) <= 200 or len(source) > 200
+            or any(ord(c) < 32 for c in source)
+            or type(rates) is not dict or set(rates) != set(CTR_POSITIONS)
+            or any(type(rate) is not str or not _CTR_RATE.fullmatch(rate) for rate in rates.values())):
+        raise invalid
+    try:
+        dated = date.fromisoformat(as_of)
+    except ValueError:
+        raise invalid from None
+    if dated > timezone.now().date():
+        raise invalid
+    if source_url is not None:
+        try:
+            parts = urlsplit(source_url) if type(source_url) is str else None
+        except ValueError:
+            parts = None
+        if (parts is None or len(source_url) > 500 or parts.scheme != "https" or not parts.hostname
+                or any(ord(c) < 33 for c in source_url)):
+            raise invalid
+    parsed = {position: Decimal(rates[position]) for position in CTR_POSITIONS}
+    if parsed["1"] <= 0:
+        raise invalid
+    return {"version": version, "as_of": as_of, "source": source.strip(), "source_url": source_url,
+            "confirmed": source_url is not None, "rates": {int(position): rate for position, rate in parsed.items()}}
 
 
 class SerpConfiguration(models.Model):
@@ -37,6 +88,11 @@ class SerpConfiguration(models.Model):
     traffic_reviewed_until = models.DateTimeField(null=True, blank=True)
     traffic_review_reference = models.CharField(max_length=100, blank=True,
         help_text="Non-secret P3A12- reference covering Labs traffic-estimation access, one-target pricing, commercial justification, terms, retention/export and the etv definition. Markets reuse the reviewed Labs keyword locations/languages.")
+    ctr_curve = models.JSONField(default=dict, blank=True,
+        help_text='Optional organic CTR-by-position table used for rank tracking visibility %. Shape: {"version": "LABEL", '
+                  '"as_of": "YYYY-MM-DD", "source": "PUBLISHER AND STUDY", "source_url": "https://PUBLISHED-TABLE-URL", '
+                  '"rates": {"1": "DECIMAL 0-1", ..., "10": "DECIMAL 0-1"}} with rates as decimal strings. Without source_url the '
+                  "table is shown as pending confirmation. Leave {} for no table: visibility stays unavailable.")
     updated_at = models.DateTimeField(auto_now=True)
 
     def clean(self):
@@ -79,6 +135,7 @@ class SerpConfiguration(models.Model):
             or type(self.keyword_locations) is not dict or not self.keyword_locations
             or type(self.keyword_languages) is not dict or not self.keyword_languages):
             raise ValidationError("Traffic estimates need a positive one-target price, reviewed Labs markets/languages and a current commercial/terms/export review expiring within30 days.")
+        parse_ctr_curve(self.ctr_curve)
 
     def save(self, *args, **kwargs):
         self.full_clean()

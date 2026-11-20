@@ -10,7 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .alert_digest_source import _binding, _day, _fingerprint, current_daily_digest_source
-from .models import ProjectAlertDelivery, ProjectAlertEpisodeClaim
+from .models import ALERT_EPISODES_PER_DELIVERY, ProjectAlertDelivery, ProjectAlertEpisodeClaim
 from .summary_delivery import _locked_scope
 
 
@@ -31,7 +31,7 @@ def _current(delivery, project, recipient):
     source = current_daily_digest_source(project=project, recipient=recipient)
     episodes = delivery.source_metadata["claimed_episodes"]
     claims = list(ProjectAlertEpisodeClaim.objects.filter(delivery=delivery).order_by("episode_key").values_list(
-        "project_id", "recipient_id", "episode_key")[:41])
+        "project_id", "recipient_id", "episode_key")[:ALERT_EPISODES_PER_DELIVERY + 1])
     if (source is None or not set(episodes) <= set(source["episodes"])
         or _source_identity(source, episodes) != (delivery.source_metadata, delivery.source_fingerprint)
         or claims != [(project.pk, recipient.pk, key) for key in sorted(episodes)]
@@ -70,22 +70,43 @@ def reserve_daily_alert_digest(*, project, recipient):
         return delivery.pk
 
 
+def _rank_counts(episodes):
+    kinds = [key.rsplit(":", 1)[1] for key in episodes if key.startswith("rank:")]
+    return kinds.count("lost"), kinds.count("outranked")
+
+
 def _message(delivery, project, recipient):
-    count = len(delivery.source_metadata["claimed_episodes"])
+    episodes = delivery.source_metadata["claimed_episodes"]
+    count = len(episodes)
+    lost, outranked = _rank_counts(episodes)
     link = f"{settings.FRONTEND_ORIGIN}/app/reports/{project.organization_id}/{project.pk}"
+    # C03.6e1: the keywords and URLs behind rank alerts are listed on the rank tracking page, not the reports page.
+    rank_link = f"{settings.FRONTEND_ORIGIN}/app/rank-tracking/{project.organization_id}/{project.pk}"
     if product_email_language(recipient) == "tr":
+        rank = (f" Sıra takibi: {lost} izlenen anahtar kelime önceki gözlemde dönen ilk 10 sonuçtaydı, bu gözlemde dönen "
+                f"ilk 10 sonuçta görülmedi (bu, sıralanmadığı anlamına gelmez); {outranked} izlenen anahtar kelimede "
+                "hedef sayfanın yerine sitenizin başka bir URL'si en iyi sırada görüldü. Sıralar sağlayıcının o andaki "
+                f"örnek sonucudur; anahtar kelimeleri ve URL'leri sıralama takibi sayfasında inceleyin: {rank_link}."
+                if lost or outranked else "")
         return ("[OrganicSEOOps] İsteğe bağlı günlük işlem özeti",
                 f"Bu özet, tamamlanan {delivery.day_start:%Y-%m-%d} UTC gününden {count} işlem kaynak kaydı seçer. "
                 "Bunlar seçtiğiniz kaynak aileleri ve sınırlı kapsam içindeki saklanan kök tarama başarısızlık durum "
-                "güncellemeleri veya Search Console yeniden bağlantı gereksinimi denetim kayıtlarıdır. Diğer kayıtlar bu "
+                "güncellemeleri, Search Console yeniden bağlantı gereksinimi denetim kayıtları veya sıra takibi "
+                f"gözlemleridir.{rank} Diğer kayıtlar bu "
                 "kapsamın dışında olabilir. Kayıt tarihleri değişmez olay zamanları değildir; bu seçimler güncel olayları, "
                 "önem derecesini, eskime süresini, doğrulanmış SEO gerilemelerini veya tam sağlayıcı kapsamını kanıtlamaz. "
                 f"Özgün tarihleri ve kapsamı özel uygulamada inceleyin: {link}. Kaynak kayıtlarını incelemek ve isteğe bağlı "
                 "günlük tercihinizi kapatmak için güncel proje erişiminizle giriş yapın. Bu ileti için yeni analiz çalıştırılmadı.")
+    rank = (f" Rank tracking: {lost} tracked keyword(s) were in the returned top 10 at the previous observation and "
+            "not observed in the returned top 10 this time (this does not mean unranked); for "
+            f"{outranked} tracked keyword(s) another of your URLs ranked best instead of the target page. Ranks are "
+            f"the provider's sampled result at that moment; review the keywords and URLs on the rank tracking page: "
+            f"{rank_link}." if lost or outranked else "")
     return ("[OrganicSEOOps] Optional daily operational digest",
             f"This digest selects {count} operational source records from the completed UTC day {delivery.day_start:%Y-%m-%d}. "
-            "They are retained root crawl failure status updates or Search Console reconnect-required audit records, "
-            "within your selected source families and bounded coverage. Other records may be outside that coverage. "
+            "They are retained root crawl failure status updates, Search Console reconnect-required audit records "
+            f"or rank tracking observations, within your selected source families and bounded coverage.{rank} "
+            "Other records may be outside that coverage. "
             "Record dates are not immutable incident times; these selections do not establish current incidents, "
             "severity, stale age, confirmed SEO regressions or complete provider coverage. "
             f"Review original dates and coverage in the private app: {link}. Sign in with current project access "

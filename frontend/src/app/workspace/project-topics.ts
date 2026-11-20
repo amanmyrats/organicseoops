@@ -14,7 +14,11 @@ export type TopicReview = { id: number; project_id: number; snapshot_id: number;
   report: { components: { name: string; score: number | null; maximum: number; basis: string; note?: string }[];
     existing_mapping: { preferred_page: string; page_kind: string; action: string } | null } };
 type Evidence = { kind: string; title?: string; query?: string; url?: string; source_feeds?: string[];
-  provider?: string; property?: string; click_change?: number; impression_change?: number; attribution_url?: string };
+  provider?: string; property?: string; click_change?: number; impression_change?: number; attribution_url?: string;
+  prompt_kind?: string; prompt_set_revision?: number; eligible_samples?: number; competitors_only_samples?: number;
+  sample_ids?: number[]; competitor_domains?: string[] };
+type PromptSet = { id: number; label: string; revision: number; prompt_count: number };
+const AI_TOPIC_KIND = 'ai_visibility_competitors_only';
 type Candidate = { index: number; evidence: Evidence; review: TopicReview | null };
 type Mapping = { review_id: number; label: string; language: string; market: string; page_kind: string;
   preferred_page: string; proposed_action: string; source_current: boolean };
@@ -35,7 +39,27 @@ const projectTopicsTurkish: Record<string, string> = {
   "(organization": "(kuruluş",
   "). First-party comparable query growth is measured; feed items are public observations. Relevance, value, coverage and trending/evergreen classification are human judgments. Competition, volume, ranking potential and duplication/cannibalization proof are unavailable, not zero. No AI classification or automatic publication.": "). Birinci taraf karşılaştırılabilir sorgu artışı ölçülür; akış öğeleri herkese açık gözlemlerdir. İlgililik, değer, kapsam ve trend/kalıcı sınıflandırması insan değerlendirmeleridir. Rekabet, hacim, sıralama potansiyeli ve çoğaltma/anahtar kelime çakışması kanıtı kullanılamıyor; sıfır değildir. Yapay zekâ sınıflandırması veya otomatik yayınlama yoktur.",
   "Choose bounded discovery sources": "Sınırlı keşif kaynaklarını seçin",
-  "Reserve one internal unit per feed, query comparison and selected news source (at most seven). Existing allowances and expiry apply.": "Her akış, sorgu karşılaştırması ve seçilen haber kaynağı için bir dahili birim ayırın (en fazla yedi). Mevcut kullanım hakları ve süre bitimi geçerlidir.",
+  "Reserve one internal unit per feed, query comparison, selected news source and AI visibility prompt set (at most eight). Existing allowances and expiry apply.": "Her akış, sorgu karşılaştırması, seçilen haber kaynağı ve yapay zekâ görünürlüğü istem seti için bir dahili birim ayırın (en fazla sekiz). Mevcut kullanım hakları ve süre bitimi geçerlidir.",
+  "Optional AI visibility answer samples": "İsteğe bağlı yapay zekâ görünürlüğü yanıt örnekleri",
+  "Reads the newest 100 sample jobs of the chosen prompt-set revision and lists prompts where answers in reviewed API samples named a configured competitor but not this project. Only human-reviewed, eligible answers count. These are sampled API text answers, not consumer AI visibility, rankings or demand.": "Seçilen istem seti sürümünün en yeni 100 örnek işini okur ve incelenmiş API örneklerindeki yanıtların yapılandırılmış bir rakibi adlandırıp bu projeyi adlandırmadığı istemleri listeler. Yalnızca insan tarafından incelenmiş, uygun yanıtlar sayılır. Bunlar örneklenmiş API metin yanıtlarıdır; tüketici yapay zekâ görünürlüğü, sıralama veya talep değildir.",
+  "AI visibility prompt set": "Yapay zekâ görünürlüğü istem seti",
+  "No AI visibility samples": "Yapay zekâ görünürlüğü örneği yok",
+  "revision": "sürüm",
+  "prompts": "istem",
+  "No AI visibility prompt set is reviewed yet.": "Henüz incelenmiş yapay zekâ görünürlüğü istem seti yok.",
+  "Review AI visibility prompts": "Yapay zekâ görünürlüğü istemlerini inceleyin",
+  "AI visibility prompt sets unavailable; other sources can still be selected.": "Yapay zekâ görünürlüğü istem setleri kullanılamıyor; diğer kaynaklar yine de seçilebilir.",
+  "Answers in reviewed API samples named a configured competitor but not this project:": "İncelenmiş API örneklerindeki yanıtlar yapılandırılmış bir rakibi adlandırdı ancak bu projeyi adlandırmadı:",
+  "eligible reviewed answers to this prompt.": "bu isteme verilen uygun incelenmiş yanıt.",
+  "Neutral prompt": "Tarafsız istem",
+  "Branded prompt": "Markalı istem",
+  "· prompt set revision": "· istem seti sürümü",
+  "Configured competitors named:": "Adlandırılan yapılandırılmış rakipler:",
+  "Reviewed samples": "İncelenmiş örnekler",
+  "Sample": "Örnek",
+  "Links to the newest": "En yeni",
+  "competitors-only samples.": "yalnızca rakip içeren örneğe bağlantı verilir.",
+  "Sampled API text answers, not consumer AI visibility, rankings or demand. Growth and freshness are not measured for this source.": "Örneklenmiş API metin yanıtlarıdır; tüketici yapay zekâ görünürlüğü, sıralama veya talep değildir. Bu kaynak için artış ve güncellik ölçülmez.",
   "Separate YouTube public-video search": "Ayrı YouTube herkese açık video araması",
   "uses its own key/quota and response-only lifecycle. Official Trends remains alpha with no configured supported contract; no unofficial scraping. Missing sources cannot establish zero demand.": "kendi anahtarını/kotasını ve yalnızca yanıt yaşam döngüsünü kullanır. Resmî Trends, yapılandırılmış desteklenen sözleşme olmadan alfa aşamasında kalır; resmî olmayan kazıma yoktur. Eksik kaynaklar sıfır talep kanıtlayamaz.",
   "Configured HTTPS feeds (optional)": "Yapılandırılmış HTTPS akışları (isteğe bağlı)",
@@ -133,7 +157,7 @@ const projectTopicsTurkish: Record<string, string> = {
   "Each known human judgment needs a rationale.": "Her bilinen insan değerlendirmesi gerekçe gerektirir.",
   "Human review saved; no content or site change approved.": "İnsan incelemesi kaydedildi; içerik veya site değişikliği onaylanmadı.",
   "Review unavailable or changed. Input retained; inspect current history before retrying.": "İnceleme kullanılamıyor veya değişti. Girdi korundu; tekrar denemeden önce güncel geçmişi inceleyin.",
-  "Select a configured feed, comparable query pair or bounded news source.": "Yapılandırılmış akış, karşılaştırılabilir sorgu çifti veya sınırlı haber kaynağı seçin.",
+  "Select a configured feed, comparable query pair, bounded news source or AI visibility prompt set.": "Yapılandırılmış akış, karşılaştırılabilir sorgu çifti, sınırlı haber kaynağı veya yapay zekâ görünürlüğü istem seti seçin.",
   "Discovery queued. Inspect job status before submitting again; collection cannot imply demand or business relevance.": "Keşif kuyruğa alındı. Tekrar göndermeden önce iş durumunu inceleyin; toplama, talep veya iş ilgililiği anlamına gelemez.",
   "Discovery outcome unknown; refresh job history before retrying.": "Keşif sonucu bilinmiyor; tekrar denemeden önce iş geçmişini yenileyin.",
   "Job status/cancellation unavailable; refresh history.": "İş durumu/iptali kullanılamıyor; geçmişi yenileyin.",
@@ -162,7 +186,7 @@ const projectTopicsTurkish: Record<string, string> = {
         <p>{{ t("Active project:") }} <span lang="">{{ projectName() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t("). First-party comparable query growth is measured; feed items are public observations. Relevance, value, coverage and trending/evergreen classification are human judgments. Competition, volume, ranking potential and duplication/cannibalization proof are unavailable, not zero. No AI classification or automatic publication.") }}</p>
         @if (canEdit()) {
           <section aria-labelledby="topic-sources-title"><h2 id="topic-sources-title">{{ t("Choose bounded discovery sources") }}</h2>
-            <p>{{ t("Reserve one internal unit per feed, query comparison and selected news source (at most seven). Existing allowances and expiry apply.") }}
+            <p>{{ t("Reserve one internal unit per feed, query comparison, selected news source and AI visibility prompt set (at most eight). Existing allowances and expiry apply.") }}
                <a [routerLink]="['/app/youtube', organizationId, projectId]">{{ t("Separate YouTube public-video search") }}</a> {{ t("uses its own key/quota and response-only lifecycle. Official Trends remains alpha with no configured supported contract; no unofficial scraping. Missing sources cannot establish zero demand.") }}</p>
             <form (submit)="discover($event)">
               <fieldset><legend>{{ t("Configured HTTPS feeds (optional)") }}</legend>
@@ -204,6 +228,20 @@ const projectTopicsTurkish: Record<string, string> = {
                   } @else { <p>{{ t("Configure a plain English seed phrase and approved publisher origin before selecting news.") }}</p> }
                 </fieldset>
               }
+              <fieldset><legend>{{ t("Optional AI visibility answer samples") }}</legend>
+                <p>{{ t("Reads the newest 100 sample jobs of the chosen prompt-set revision and lists prompts where answers in reviewed API samples named a configured competitor but not this project. Only human-reviewed, eligible answers count. These are sampled API text answers, not consumer AI visibility, rankings or demand.") }}</p>
+                @if (promptSets(); as sets) {
+                  @if (sets.length) {
+                    <label for="topic-visibility">{{ t("AI visibility prompt set") }}</label>
+                    <select id="topic-visibility" name="visibility_prompt_set_id" (change)="promptSet.set(+$any($event.target).value || null)">
+                      <option value="">{{ t("No AI visibility samples") }}</option>
+                      @for (row of sets; track row.id) { <option [value]="row.id">{{ row.label }} · {{ t("revision") }} {{ row.revision }} · {{ row.prompt_count }} {{ t("prompts") }}</option> }
+                    </select>
+                  } @else {
+                    <p>{{ t("No AI visibility prompt set is reviewed yet.") }} <a [routerLink]="['/app/visibility', organizationId, projectId]">{{ t("Review AI visibility prompts") }}</a></p>
+                  }
+                } @else { <p>{{ t("AI visibility prompt sets unavailable; other sources can still be selected.") }}</p> }
+              </fieldset>
               <button type="submit" [disabled]="busy()">{{ t("Reserve and discover selected topics") }}</button>
             </form>
           </section>
@@ -252,6 +290,25 @@ const projectTopicsTurkish: Record<string, string> = {
               <p>{{ t("Measured comparable click change") }} <span lang="en">{{ selected.evidence.click_change }}</span>{{ t("; impression change") }} <span lang="en">{{ selected.evidence.impression_change }}</span>.
                 <span lang="en">{{ selected.evidence.provider }}</span> · <span lang="">{{ selected.evidence.property }}</span>{{ t(". Growth is not market-wide demand.") }}</p>
             }
+            @if (selected.evidence.kind === aiKind) {
+              <div class="ai-evidence">
+                <p>{{ t("Answers in reviewed API samples named a configured competitor but not this project:") }}
+                  <strong><span lang="en">{{ selected.evidence.competitors_only_samples }}</span> {{ t("of") }} <span lang="en">{{ selected.evidence.eligible_samples }}</span></strong>
+                  {{ t("eligible reviewed answers to this prompt.") }}</p>
+                <p>{{ t(selected.evidence.prompt_kind === 'branded' ? "Branded prompt" : "Neutral prompt") }} {{ t("· prompt set revision") }} <span lang="en">{{ selected.evidence.prompt_set_revision }}</span>:</p>
+                <blockquote lang="">{{ selected.evidence.title }}</blockquote>
+                <p>{{ t("Configured competitors named:") }}</p>
+                <ul class="ai-domains">@for (domain of selected.evidence.competitor_domains; track domain) { <li lang="">{{ domain }}</li> }</ul>
+                <p>{{ t("Reviewed samples") }}:</p>
+                <ul class="ai-samples">@for (id of selected.evidence.sample_ids; track id) {
+                  <li><a [routerLink]="['/app/visibility-samples', organizationId, projectId, id]">{{ t("Sample") }} <span lang="en">{{ id }}</span></a></li>
+                }</ul>
+                @if ((selected.evidence.sample_ids?.length || 0) < (selected.evidence.competitors_only_samples || 0)) {
+                  <p>{{ t("Links to the newest") }} <span lang="en">{{ selected.evidence.sample_ids?.length }}</span> {{ t("of") }} <span lang="en">{{ selected.evidence.competitors_only_samples }}</span> {{ t("competitors-only samples.") }}</p>
+                }
+                <p>{{ t("Sampled API text answers, not consumer AI visibility, rankings or demand. Growth and freshness are not measured for this source.") }}</p>
+              </div>
+            }
             <details><summary>{{ t("Exact stored source / dates / windows") }}</summary><pre><span lang="en">{{ selected.evidence | json }}</span></pre></details>
             @if (!sourceCurrent()) { <p role="alert">{{ t("Source configuration or mapped intent changed. Historical evidence only; recollect sources or select a current mapping before research.") }}</p> }
             @if (currentReview(); as review) {
@@ -269,7 +326,7 @@ const projectTopicsTurkish: Record<string, string> = {
             }
             @if (canEdit()) {
               <form (submit)="save($event)">
-                <label for="topic-label">{{ t("Human topic label") }}</label><input lang="" id="topic-label" name="label" maxlength="480" required [value]="currentReview()?.label || selected.evidence.title || selected.evidence.query || ''" />
+                <label for="topic-label">{{ t("Human topic label") }}</label><input lang="" id="topic-label" name="label" maxlength="480" required [value]="currentReview()?.label || defaultLabel(selected.evidence)" />
                 <label for="topic-class">{{ t("Human classification (not measured demand)") }}</label><select id="topic-class" name="classification">
                   @for (value of ['unknown', 'trending', 'evergreen']; track value) { <option [value]="value" [selected]="value === (currentReview()?.classification || 'unknown')">{{ t(value) }}</option> }
                 </select>
@@ -302,7 +359,10 @@ const projectTopicsTurkish: Record<string, string> = {
       @if (saveError()) { <p role="alert" id="topic-save-error" tabindex="-1" [attr.lang]="t(saveError()) === saveError() ? 'en' : uiLanguage()">{{ t(saveError()) }}</p> }
     </section>
   `,
-  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]), textarea, select { width:min(100%,42rem); max-width:100% } section, li { overflow-wrap:anywhere } pre { white-space:pre-wrap } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } fieldset { min-width:0 }`,
+  styles: `label { display:block; margin-block:.6rem .2rem } input:not([type=checkbox]), textarea, select { width:min(100%,42rem); max-width:100% } section, li { overflow-wrap:anywhere } pre { white-space:pre-wrap } button { margin: var(--space-2) var(--space-2) var(--space-2) 0; } fieldset { min-width:0 }
+    .ai-evidence { border-inline-start: 3px solid var(--color-border-strong); padding-inline-start: var(--space-3); margin-block: var(--space-3) }
+    .ai-evidence blockquote { margin: var(--space-2) 0; font-style: italic }
+    .ai-domains, .ai-samples { display:flex; flex-wrap:wrap; gap: var(--space-2); list-style:none; padding:0; margin:0 }`,
 })
 export class ProjectTopics implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
@@ -315,11 +375,13 @@ export class ProjectTopics implements OnInit {
   readonly imports = signal<{ id: number; connection_id: number; start: string; end: string }[]>([]);
   readonly connection = signal<number | null>(null); readonly mappings = signal<Mapping[]>([]);
   readonly news = signal<{ phrases: string[]; publisher_origins: string[] } | null>(null); readonly newsEnabled = signal(false);
+  readonly promptSets = signal<PromptSet[] | null>(null); readonly promptSet = signal<number | null>(null);
   readonly snapshots = signal<{ id: number; created_at: string; candidate_count: number }[]>([]);
   readonly jobs = signal<{ id: number; status: string }[]>([]); readonly job = signal<TopicJob | null>(null); readonly hasMore = signal(false);
   readonly snapshotId = signal(0); readonly candidates = signal<Candidate[]>([]); readonly candidate = signal<Candidate | null>(null);
   readonly history = signal<TopicReview[]>([]); readonly sourceCurrent = signal(false); readonly coverage = signal<unknown>(null); readonly filter = signal('all');
   readonly humanComponents = ['relevance', 'business_value', 'geographic_language_fit', 'existing_coverage'];
+  readonly aiKind = AI_TOPIC_KIND;
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Source-aware topic review')} — OrganicSEOOps`));
@@ -361,6 +423,24 @@ export class ProjectTopics implements OnInit {
         && coverage['source_completeness'] === 'provider_export_unknown' && coverage['hidden_queries'] === 'unknown'
         && coverage['growth_is_not_business_relevance'] === true
         && ['missing_previous_queries', 'unavailable_metrics', 'ambiguous_zero_rows'].every((key) => Number.isSafeInteger(coverage[key]) && Number(coverage[key]) >= 0);
+    }
+    if (row['kind'] === AI_TOPIC_KIND) {
+      const ids = row['sample_ids'] as unknown[]; const domains = row['competitor_domains'] as unknown[];
+      const positive = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
+      return !('url' in row) && !('query' in row) && !('source_feeds' in row)
+        && typeof row['title'] === 'string' && !!row['title'].trim() && Array.from(row['title']).length <= 500
+        && typeof row['prompt_key'] === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(row['prompt_key'])
+        && ['neutral', 'branded'].includes(row['prompt_kind'] as string)
+        && positive(row['prompt_set_id']) && positive(row['prompt_set_revision'])
+        && typeof row['set_id'] === 'string' && !!row['set_id'] && row['set_id'].length <= 64
+        && positive(row['eligible_samples']) && positive(row['competitors_only_samples'])
+        && Number(row['competitors_only_samples']) <= Number(row['eligible_samples'])
+        && Array.isArray(ids) && ids.length >= 1 && ids.length <= 20 && ids.length <= Number(row['competitors_only_samples'])
+        && ids.every(positive) && new Set(ids).size === ids.length
+        && Array.isArray(domains) && domains.length >= 1 && domains.length <= 50
+        && domains.every((domain) => typeof domain === 'string' && !!domain && domain.length <= 253)
+        && new Set(domains).size === domains.length
+        && row['trend_state'] === 'not_measured' && row['evidence_basis'] === 'human_reviewed_api_text_samples_not_consumer_visibility';
     }
     if (!['public_feed_item', 'provider_news_article'].includes(row['kind'] as string)
       || typeof row['title'] !== 'string' || !row['title'].trim() || Array.from(row['title']).length > 240
@@ -417,10 +497,12 @@ export class ProjectTopics implements OnInit {
         return part && part.name === names[position] && part.maximum === maximum
           && typeof part.basis === 'string' && !!part.basis && part.basis.length <= 160
           && (part.score === null || Number.isSafeInteger(part.score) && part.score >= 0 && part.score <= maximum)
-          && (part.name !== 'growth' || part.score === null && part.basis === 'unavailable_feed_is_not_trend_measurement'
+          && (part.name !== 'growth' || part.score === null && ['unavailable_feed_is_not_trend_measurement',
+              'unavailable_ai_sample_is_not_trend_measurement'].includes(part.basis)
             || part.name === 'growth' && part.score === 1 && part.basis === 'one_point_for_observed_comparable_first_party_growth_not_strength')
           && (part.name !== 'freshness' || ['feed_reported_date_at_collection_not_verified_publication_or_current_freshness',
-            'provider_reported_date_not_verified_publication_or_current_freshness'].includes(part.basis))
+            'provider_reported_date_not_verified_publication_or_current_freshness'].includes(part.basis)
+            || part.score === null && part.basis === 'ai_sample_date_is_not_publication_freshness')
           && (part.name !== 'evidence' || part.score !== null && part.score >= 1
             && part.basis === 'bounded_source_observation_count_not_authority_confidence_or_demand')
           && (part.name !== 'competition' || part.score === null && part.basis === 'unavailable_no_connected_competition_provider')
@@ -435,6 +517,8 @@ export class ProjectTopics implements OnInit {
         || mapping.page_kind === 'existing_unverified' && typeof mapping.action === 'string'
           && ['keep', 'refresh', 'merge', 'redirect', 'retire'].includes(mapping.action));
   }
+  /** A prompt can hold 500 characters but a topic label only 240, so the prefill is cut at a code point. */
+  defaultLabel(evidence: Evidence) { return Array.from(evidence.title || evidence.query || '').slice(0, 240).join(''); }
   selectedImports() { return this.imports().filter((row) => row.connection_id === this.connection()); }
   filtered() { return this.candidates().filter((row) => this.filter() === 'all' || (row.review?.classification || 'unknown') === this.filter()); }
   safeUrl(value?: string) {
@@ -447,7 +531,7 @@ export class ProjectTopics implements OnInit {
     this.loading.set(true); this.busy.set(false); this.error.set(''); this.saveError.set(''); this.message.set('');
     this.projectName.set(''); this.canEdit.set(false); this.feeds.set([]); this.languages.set([]); this.connections.set([]); this.imports.set([]);
     this.connection.set(null); this.mappings.set([]); this.snapshots.set([]); this.jobs.set([]); this.job.set(null); this.hasMore.set(false);
-    this.news.set(null); this.newsEnabled.set(false);
+    this.news.set(null); this.newsEnabled.set(false); this.promptSets.set(null); this.promptSet.set(null);
     this.snapshotId.set(0); this.candidates.set([]); this.candidate.set(null); this.history.set([]); this.sourceCurrent.set(false); this.coverage.set(null); this.filter.set('all');
     try {
       if (![this.organizationId, this.projectId].every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error();
@@ -490,6 +574,21 @@ export class ProjectTopics implements OnInit {
       this.canEdit.set(['owner', 'admin', 'member'].includes(project['role']));
     } catch { if (generation === this.generation) this.error.set('Project topic context unavailable or access revoked.'); }
     finally { if (generation === this.generation) this.loading.set(false); }
+    if (generation === this.generation && this.canEdit()) await this.loadPromptSets(generation);
+  }
+  /** The launch picker only; an unavailable list never blocks the page or the other sources. */
+  private async loadPromptSets(generation: number) {
+    try {
+      const prompts = await this.api.visibilityPrompts(this.organizationId, this.projectId);
+      if (generation !== this.generation || prompts.status !== 200 || prompts.body['project_id'] !== this.projectId
+        || !Array.isArray(prompts.body['prompt_sets'])) return;
+      this.promptSets.set((prompts.body['prompt_sets'] as Record<string, unknown>[]).slice(0, 20).filter((row) => row
+        && row['project_id'] === this.projectId && Number.isSafeInteger(row['id']) && Number(row['id']) > 0
+        && typeof row['label'] === 'string' && !!row['label'].trim() && Array.from(row['label']).length <= 240
+        && Number.isSafeInteger(row['revision']) && Number(row['revision']) > 0 && Array.isArray(row['prompts']))
+        .map((row) => ({ id: Number(row['id']), label: String(row['label']), revision: Number(row['revision']),
+          prompt_count: (row['prompts'] as unknown[]).length })));
+    } catch { /* The picker says the prompt sets are unavailable. */ }
   }
   async openSnapshot(id: number) {
     if (this.busy() || !Number.isSafeInteger(id) || id < 1) return;
@@ -556,13 +655,15 @@ export class ProjectTopics implements OnInit {
     event.preventDefault(); const form = event.target as HTMLFormElement;
     if (this.busy() || !this.canEdit() || !form.reportValidity()) return;
     const fields = new FormData(form); const feeds = fields.getAll('feeds').map(String);
-    if (!feeds.length && !this.connection() && !this.newsEnabled()) { this.message.set('Select a configured feed, comparable query pair or bounded news source.'); return; }
+    const promptSet = this.promptSet();
+    if (!feeds.length && !this.connection() && !this.newsEnabled() && !promptSet) { this.message.set('Select a configured feed, comparable query pair, bounded news source or AI visibility prompt set.'); return; }
     const generation = this.generation; this.busy.set(true); this.message.set('');
     try {
       const response = await this.api.discoverProjectTopics(this.organizationId, this.projectId, { feeds, connection_id: this.connection(),
         previous_import_id: this.connection() ? Number(fields.get('previous_import_id')) : null,
         current_import_id: this.connection() ? Number(fields.get('current_import_id')) : null,
         ...(this.newsEnabled() ? { news: { phrase: String(fields.get('news_phrase')), publisher_origin: String(fields.get('news_publisher')), days: Number(fields.get('news_days')) } } : {}),
+        ...(promptSet ? { visibility: { prompt_set_id: promptSet } } : {}),
         idempotency_key: crypto.randomUUID().replaceAll('-', '') });
       if (generation !== this.generation) return;
       if (response.status !== 202 || response.body['project_id'] !== this.projectId || !Number.isSafeInteger(response.body['job_id'])
@@ -585,9 +686,9 @@ export class ProjectTopics implements OnInit {
         || typeof job.status !== 'string' || !JOB_STATUSES.includes(job.status) || typeof job.cancel_requested !== 'boolean'
         || typeof job.error_category !== 'string' || job.error_category.length > 64
         || job.snapshot_id !== null && (!Number.isSafeInteger(job.snapshot_id) || job.snapshot_id < 1)
-        || !Number.isSafeInteger(job.estimated_units) || job.estimated_units < 1 || job.estimated_units > 7
+        || !Number.isSafeInteger(job.estimated_units) || job.estimated_units < 1 || job.estimated_units > 8
         || !Number.isSafeInteger(job.attempted_units) || job.attempted_units < 0 || job.attempted_units > job.estimated_units
-        || !Array.isArray(job.steps) || job.steps.length > 7 || !job.steps.every((step) => step
+        || !Array.isArray(job.steps) || job.steps.length > 8 || !job.steps.every((step) => step
           && typeof step.name === 'string' && step.name.length > 0 && step.name.length <= 80
           && typeof step.status === 'string' && ['running', 'succeeded', 'failed'].includes(step.status)
           && typeof step.error_category === 'string' && step.error_category.length <= 64)) throw new Error();

@@ -17,15 +17,17 @@ from .news import collect_project_news, current_news_selection, validate_news_se
 from .models import JobCancellation, JobRun, JobStatus, JobStep, TopicCandidateSnapshot, UsageReservation
 from .topic_candidates import normalize_topic_candidates
 from .usage import settle_usage, usage_denial
+from .visibility_entities import competitors_only_prompts
 
 
 METHOD_VERSION = "topic-discovery-v2"
+VISIBILITY_STAGE = "Read AI visibility samples"
 MAX_STAGE_ITEMS = 20
 MAX_SNAPSHOT_CANDIDATES = 40
 
 
 def validate_topic_discovery_input(data):
-    if type(data) is not dict or set(data) - {"news"} != {
+    if type(data) is not dict or set(data) - {"news", "visibility"} != {
         "feeds", "connection_id", "previous_import_id", "current_import_id",
     }:
         raise ValidationError("Check the topic discovery source selection.")
@@ -51,17 +53,22 @@ def validate_topic_discovery_input(data):
         raise ValidationError("Query comparisons require one connection and two imports.")
     if data.get("news") is not None:
         validate_news_selection(data["news"])
-    if not feeds and ids[0] is None and data.get("news") is None:
+    visibility = data.get("visibility")
+    if visibility is not None and (type(visibility) is not dict or set(visibility) != {"prompt_set_id"}
+                                   or type(visibility["prompt_set_id"]) is not int or visibility["prompt_set_id"] < 1):
+        raise ValidationError("Choose one AI visibility prompt set.")
+    if not feeds and ids[0] is None and data.get("news") is None and visibility is None:
         raise ValidationError("Select at least one configured topic source.")
     return data
 
 
 def queue_topic_discovery(*, project, actor, feeds, connection=None, previous_import_id=None,
-                          current_import_id=None, idempotency_key, news=None):
+                          current_import_id=None, idempotency_key, news=None, visibility=None):
     data = validate_topic_discovery_input({
         "feeds": feeds, "connection_id": connection.pk if connection is not None else None,
         "previous_import_id": previous_import_id, "current_import_id": current_import_id,
         **({"news": news} if news is not None else {}),
+        **({"visibility": visibility} if visibility is not None else {}),
     })
     with transaction.atomic():
         organization = Organization.objects.select_for_update().get(pk=project.organization_id)
@@ -72,6 +79,8 @@ def queue_topic_discovery(*, project, actor, feeds, connection=None, previous_im
             raise ValidationError("Feeds must be configured for this project.")
         if news is not None:
             current_news_selection(project, actor, news)
+        if visibility is not None:
+            competitors_only_prompts(project=project, actor=actor, prompt_set_id=visibility["prompt_set_id"])
         if connection is not None:
             connection = IntegrationConnection.objects.filter(pk=connection.pk, project=project).first()
             if connection is None:
@@ -111,6 +120,9 @@ def _denial(job, *, check_query=False):
             current_news_selection(job.project, job.actor, job.input_snapshot["news"])
         except (PermissionDenied, ValidationError):
             return "source_scope_revoked"
+    visibility = job.input_snapshot.get("visibility")
+    if visibility is not None and not job.project.visibility_prompt_sets.filter(pk=visibility["prompt_set_id"]).exists():
+        return "source_scope_revoked"
     if check_query and connection_id is not None:
         connection = IntegrationConnection.objects.filter(pk=connection_id, project=job.project).first()
         if connection is None:
@@ -135,7 +147,7 @@ def _discard_revoked_query(job):
 
 def _step_count(job):
     return sum(step.output.get("state") != "not_collected" for step in JobStep.objects.filter(job=job, name__in=[
-        "Compare first-party queries", "Collect configured feed", "Collect selected news",
+        "Compare first-party queries", "Collect configured feed", "Collect selected news", VISIBILITY_STAGE,
     ]).only("output"))
 
 
@@ -157,7 +169,23 @@ def _candidate_output(job, steps):
                     market_language=news["market_language"])
             output["candidates"].extend(normalized["candidates"])
             output["coverage"]["source_labels"].append("provider_news_metadata_observation")
-    output["coverage"]["truncated"] |= any(step.output.get("truncated", False) or step.output.get("truncated_candidates", False) for step in steps)
+    visibility = next((step.output for step in steps if step.name == VISIBILITY_STAGE and step.status != JobStep.Status.RUNNING), None)
+    if data.get("visibility") is not None:
+        output["visibility"] = {key: value for key, value in (visibility or {"state": "not_collected"}).items() if key != "prompts"}
+        if visibility and visibility.get("state") == "complete_for_bounded_samples":
+            output["candidates"].extend({
+                "kind": "ai_visibility_competitors_only", "title": row["prompt_text"],
+                "prompt_set_id": visibility["prompt_set_id"], "set_id": visibility["set_id"],
+                "prompt_set_revision": visibility["prompt_set_revision"], "prompt_key": row["prompt_key"],
+                "prompt_kind": row["prompt_kind"], "eligible_samples": row["eligible_samples"],
+                "competitors_only_samples": row["competitors_only_samples"], "sample_ids": row["sample_ids"],
+                "competitor_domains": row["competitor_domains"], "trend_state": "not_measured",
+                "evergreen_state": "unknown", "business_relevance": "not_evaluated",
+                "evidence_basis": "human_reviewed_api_text_samples_not_consumer_visibility",
+            } for row in visibility["prompts"])
+            output["coverage"]["source_labels"].append("human_reviewed_api_text_sample")
+    output["coverage"]["truncated"] |= any(step.output.get("truncated", False) or step.output.get("truncated_candidates", False)
+                                           or step.output.get("truncated_prompts", False) for step in steps)
     output["coverage"]["truncated"] |= len(output["candidates"]) > MAX_SNAPSHOT_CANDIDATES
     output["coverage"]["query_source_error"] = next((step.error_category for step in steps if step.name == "Compare first-party queries" and step.status == JobStep.Status.FAILED), "")
     output["coverage"]["selected_feeds"] = len(data["feeds"])
@@ -178,7 +206,8 @@ def _candidate_output(job, steps):
     output["candidates"] = output["candidates"][:MAX_SNAPSHOT_CANDIDATES]
     failed = bool(output["coverage"]["failed_feeds"] or output["coverage"]["partial_feeds"]
                   or output["coverage"]["query_source_error"] or output["coverage"]["truncated"]
-                  or data.get("news") is not None and (news or {}).get("state") != "complete_for_bounded_feed")
+                  or data.get("news") is not None and (news or {}).get("state") != "complete_for_bounded_feed"
+                  or data.get("visibility") is not None and (visibility or {}).get("state") != "complete_for_bounded_samples")
     useful = any(step.status == JobStep.Status.SUCCEEDED for step in steps)
     return output, failed, useful
 
@@ -266,6 +295,8 @@ def _execute(job_id, *, fetcher_factory):
     stages.extend((index + 2, "Collect configured feed", url) for index, url in enumerate(data["feeds"]))
     if data.get("news") is not None:
         stages.append((7, "Collect selected news", "news"))
+    if data.get("visibility") is not None:
+        stages.append((8, VISIBILITY_STAGE, "visibility"))
     for sequence, name, url in stages:
         saved = JobStep.objects.filter(job_id=job_id, sequence=sequence).first()
         if saved is not None and saved.status != JobStep.Status.RUNNING:
@@ -291,7 +322,13 @@ def _execute(job_id, *, fetcher_factory):
                 )
         if denied:
             return _stop(job_id, category=denied, cancelled=True)
-        if name == "Collect selected news":
+        if name == VISIBILITY_STAGE:
+            try:
+                result = {**competitors_only_prompts(project=current.project, actor=current.actor,
+                    prompt_set_id=data["visibility"]["prompt_set_id"]), "state": "complete_for_bounded_samples"}
+            except (PermissionDenied, ValidationError):
+                result = {"state": "failed", "error": "source_scope_revoked"}
+        elif name == "Collect selected news":
             try:
                 def checkpoint():
                     current.refresh_from_db()

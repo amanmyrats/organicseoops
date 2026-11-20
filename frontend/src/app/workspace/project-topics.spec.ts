@@ -31,6 +31,9 @@ class TopicApi {
   intentClusters(_org: number, project: number): Promise<ApiResult> {
     return Promise.resolve({ status: 200, body: { project_id: project, clusters: [] } });
   }
+  prompts: ApiResult | Error = { status: 200, body: { project_id: 9, prompt_sets: [
+    { id: 41, set_id: 'set-1', revision: 2, project_id: 9, label: 'Synthetic prompt set', prompts: [{}, {}] }] } };
+  visibilityPrompts(): Promise<ApiResult> { return this.prompts instanceof Error ? Promise.reject(this.prompts) : Promise.resolve(this.prompts); }
   discoverProjectTopics(): Promise<ApiResult> { return Promise.resolve(this.acknowledgment); }
   saveProjectTopic(): Promise<ApiResult> { return Promise.resolve({ status: 403, body: {} }); }
   projectTopicJob(): Promise<ApiResult> { return this.jobPending || Promise.resolve({ status: 200,
@@ -450,7 +453,7 @@ describe('Current project topic controls', () => {
     const valid = api.detail;
     for (const change of [{ status: ['running'] }, { status: 'unknown' }, { cancel_requested: [false] },
       { error_category: [] }, { snapshot_id: 0 }, { snapshot_id: [80] }, { estimated_units: 0 },
-      { estimated_units: 8 }, { attempted_units: -1 }, { attempted_units: 2 }, { attempted_units: 0.5 },
+      { estimated_units: 9 }, { attempted_units: -1 }, { attempted_units: 2 }, { attempted_units: 0.5 },
       { steps: [{ name: 'Collect configured feed', status: ['running'], error_category: '' }] },
       { steps: [{ name: [], status: 'running', error_category: '' }] }, { steps: [null] }]) {
       api.detail = { ...valid, ...change }; await component.openJob(81);
@@ -471,6 +474,113 @@ describe('Current project topic controls', () => {
     const read = vi.spyOn(api, 'projectTopicJob');
     for (const id of [0, -1, 1.5]) await component.openJob(id);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  const aiEvidence = { kind: 'ai_visibility_competitors_only', title: 'Which synthetic service is best?', prompt_set_id: 41,
+    set_id: 'set-1', prompt_set_revision: 2, prompt_key: 'best-service', prompt_kind: 'neutral', eligible_samples: 5,
+    competitors_only_samples: 3, sample_ids: [72, 71], competitor_domains: ['rival.example.invalid'], trend_state: 'not_measured',
+    evergreen_state: 'unknown', business_relevance: 'not_evaluated', evidence_basis: 'human_reviewed_api_text_samples_not_consumer_visibility' };
+
+  it.each(['en', 'tr'] as const)('reads AI-visibility competitors-only evidence strictly and shows counts, competitors and sample links in %s', async (language) => {
+    const { harness, component } = await screen({ status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } });
+    const read = vi.spyOn(api, 'projectTopics');
+    for (const change of [{ title: 'x'.repeat(499) + '😀x' }, { title: ' ' }, { prompt_key: 'Bad key' }, { prompt_kind: 'other' },
+      { prompt_set_id: 0 }, { prompt_set_revision: [2] }, { set_id: 1 }, { eligible_samples: 0 }, { competitors_only_samples: 6 },
+      { competitors_only_samples: 1 }, { sample_ids: [] }, { sample_ids: [71, 71] }, { sample_ids: [0] },
+      { sample_ids: Array.from({ length: 21 }, (_, index) => index + 1), competitors_only_samples: 21, eligible_samples: 21 },
+      { competitor_domains: [] }, { competitor_domains: [''] }, { competitor_domains: [['rival.example.invalid']] },
+      { trend_state: 'measured_popularity' }, { evidence_basis: 'consumer_visibility' }, { url: 'https://source.example.invalid/story' },
+      { query: 'Unexpected query' }, { source_feeds: ['https://source.example.invalid/rss'] }]) {
+      read.mockResolvedValue(collection(null, { ...aiEvidence, ...change })); await component.openSnapshot(80);
+      expect(component.snapshotId(), JSON.stringify(change)).toBe(0); expect(component.candidates()).toEqual([]);
+    }
+    const long = { ...aiEvidence, title: 'x'.repeat(499) + '😀' };
+    for (const source of [aiEvidence, long, { ...aiEvidence, prompt_kind: 'branded' }]) {
+      read.mockResolvedValue(collection(null, source)); await component.openSnapshot(80);
+      expect(component.candidates()[0].evidence).toEqual(source);
+    }
+    read.mockResolvedValue(candidate([], true, long)); await component.openCandidate(0); harness.detectChanges();
+    expect(Array.from(harness.routeNativeElement!.querySelector<HTMLInputElement>('#topic-label')!.value)).toHaveLength(240);
+    read.mockResolvedValue(candidate([], true, aiEvidence)); await component.openCandidate(0); harness.detectChanges();
+    const page = harness.routeNativeElement!; const text = page.textContent!.replace(/\s+/g, ' ');
+    expect(text).not.toContain('iki dilli onay bekleniyor');
+    expect(text).toContain(language === 'tr' ? '3 / 5' : '3 of 5');
+    expect(text).toContain(language === 'tr' ? 'yapılandırılmış bir rakibi adlandırdı' : 'named a configured competitor but not this project');
+    expect(text).toContain(language === 'tr' ? 'En yeni 2 / 3' : 'Links to the newest 2 of 3');
+    expect(page.querySelector('blockquote')!.getAttribute('lang')).toBe('');
+    expect(page.querySelector('blockquote')!.textContent).toBe('Which synthetic service is best?');
+    expect([...page.querySelectorAll('.ai-domains li')].map((item) => [item.textContent, item.getAttribute('lang')])).toEqual([['rival.example.invalid', '']]);
+    expect([...page.querySelectorAll<HTMLAnchorElement>('.ai-samples a')].map((link) => link.getAttribute('href')))
+      .toEqual(['/app/visibility-samples/7/9/72', '/app/visibility-samples/7/9/71']);
+    expect(page.querySelector<HTMLInputElement>('#topic-label')!.value).toBe('Which synthetic service is best?');
+  });
+
+  it('accepts reviews scored with the AI-sample growth and freshness bases only as unknown', async () => {
+    const { component } = await screen(); const read = vi.spyOn(api, 'projectTopics');
+    const reviewed = (growth: Record<string, unknown>, freshness: Record<string, unknown>) => {
+      const row = review(); const parts = row.report.components as Record<string, unknown>[];
+      parts[4] = { ...parts[4], ...growth }; parts[5] = { ...parts[5], ...freshness }; return row;
+    };
+    const growth = { score: null, basis: 'unavailable_ai_sample_is_not_trend_measurement' };
+    const freshness = { score: null, basis: 'ai_sample_date_is_not_publication_freshness' };
+    read.mockResolvedValue(collection(reviewed(growth, freshness), aiEvidence)); await component.openSnapshot(80);
+    expect(component.candidates()).toHaveLength(1);
+    for (const row of [reviewed({ ...growth, score: 1 }, freshness), reviewed(growth, { ...freshness, score: 1 }),
+      reviewed({ ...growth, basis: 'measured_trend' }, freshness)]) {
+      read.mockResolvedValue(collection(row, aiEvidence)); await component.openSnapshot(80);
+      expect(component.candidates()).toEqual([]);
+    }
+  });
+
+  it('offers scoped prompt sets, launches visibility-only discovery and accepts eight units', async () => {
+    api.prompts = { status: 200, body: { project_id: 9, prompt_sets: [
+      { id: 41, set_id: 'set-1', revision: 2, project_id: 9, label: 'Synthetic prompt set', prompts: [{}, {}] },
+      { id: 42, set_id: 'set-2', revision: 1, project_id: 10, label: 'Other project', prompts: [] },
+      { id: 0, set_id: 'set-3', revision: 1, project_id: 9, label: 'Bad id', prompts: [] },
+      { id: 43, set_id: 'set-4', revision: 1, project_id: 9, label: ['Bad label'], prompts: [] }] } };
+    const { harness, component } = await screen(); const queue = vi.spyOn(api, 'discoverProjectTopics');
+    await vi.waitFor(() => expect(component.promptSets()).toEqual([{ id: 41, label: 'Synthetic prompt set', revision: 2, prompt_count: 2 }]));
+    harness.detectChanges();
+    const form = harness.routeNativeElement!.querySelector('form')!;
+    const picker = form.querySelector<HTMLSelectElement>('#topic-visibility')!;
+    expect([...picker.options].map((option) => option.value)).toEqual(['', '41']);
+    await component.discover(command(form));
+    expect(queue).not.toHaveBeenCalled(); expect(component.message()).toContain('AI visibility prompt set');
+    picker.value = '41'; picker.dispatchEvent(new Event('change')); harness.detectChanges();
+    await component.discover(command(form));
+    expect(queue).toHaveBeenLastCalledWith(7, 9, expect.objectContaining({ feeds: [], connection_id: null,
+      visibility: { prompt_set_id: 41 } }));
+    expect((queue.mock.lastCall as unknown[])[2]).not.toHaveProperty('news');
+    picker.value = ''; picker.dispatchEvent(new Event('change'));
+    form.querySelector<HTMLInputElement>('[name="feeds"]')!.checked = true;
+    await component.discover(command(form));
+    expect((queue.mock.lastCall as unknown[])[2]).not.toHaveProperty('visibility');
+    api.detail = { ...api.detail, estimated_units: 8, attempted_units: 8,
+      steps: Array.from({ length: 8 }, () => ({ name: 'Collect configured feed', status: 'succeeded', error_category: '' })) };
+    await component.openJob(81); expect(component.job()?.estimated_units).toBe(8);
+    api.detail = { ...api.detail, steps: [...(api.detail['steps'] as unknown[]), { name: 'Read AI visibility samples', status: 'succeeded', error_category: '' }] };
+    await component.openJob(81); expect(component.job()).toBeNull();
+  });
+
+  it('reads prompt sets only for editors, after the page is ready', async () => {
+    api.role = 'viewer'; const prompts = vi.spyOn(api, 'visibilityPrompts');
+    const { component } = await screen();
+    expect(component.canEdit()).toBe(false); expect(prompts).not.toHaveBeenCalled(); expect(component.promptSets()).toBeNull();
+  });
+
+  it('keeps the page usable when prompt sets are unavailable or none is reviewed', async () => {
+    api.prompts = new Error('offline');
+    const { harness, component } = await screen();
+    expect(component.error()).toBe(''); expect(component.canEdit()).toBe(true); expect(component.promptSets()).toBeNull();
+    expect(harness.routeNativeElement!.querySelector('#topic-visibility')).toBeNull();
+    expect(harness.routeNativeElement!.textContent).toContain('AI visibility prompt sets unavailable; other sources can still be selected.');
+    for (const prompts of [{ project_id: 10, prompt_sets: [] }, { project_id: 9, prompt_sets: {} }]) {
+      api.prompts = { status: 200, body: prompts }; await component.load(); expect(component.promptSets()).toBeNull();
+    }
+    api.prompts = { status: 200, body: { project_id: 9, prompt_sets: [] } };
+    await component.load(); harness.detectChanges();
+    expect(component.error()).toBe(''); expect(component.promptSets()).toEqual([]);
+    expect(harness.routeNativeElement!.querySelector('a[href="/app/visibility/7/9"]')!.textContent).toContain('Review AI visibility prompts');
   });
 
   it.each(['en', 'tr'] as const)('refuses malformed queue acknowledgments without replay and accepts actual scalar states in %s', async (language) => {

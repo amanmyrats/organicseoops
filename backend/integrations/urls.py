@@ -16,11 +16,14 @@ from .api import (csv_source_create, csv_source_upload, csv_source_state, projec
                   source_opportunity_preview, source_queries)
 from .oauth_views import (google_backfill_cancel, google_backfill_start, google_backfill_status,
                            google_coverage_cancel, google_coverage_start, google_coverage_status,
-                          google_oauth_callback, google_oauth_grants, google_oauth_revoke, google_oauth_select,
+                          google_oauth_callback, google_oauth_grants, google_oauth_import, google_oauth_import_candidates,
+                          google_oauth_revoke, google_oauth_select,
                            google_oauth_start, google_sync_cancel, google_sync_start, google_sync_status)
 from .oauth_views import google_source_schedule_start, google_source_schedule_status, google_source_schedule_toggle
 from .search_console_query_page_api import project_query_page
 from .search_console_performance import project_search_performance
+from .search_console_compare import project_search_performance_compare
+from .search_console_opportunities import project_search_performance_opportunities
 from .health_source_api import project_integration_health
 
 
@@ -92,9 +95,13 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/", google_oauth_grants, name="google-oauth-grants"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/<int:grant_id>/select/", google_oauth_select, name="google-oauth-select"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/<int:grant_id>/revoke/", google_oauth_revoke, name="google-oauth-revoke"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/<int:grant_id>/import-candidates/", google_oauth_import_candidates, name="google-oauth-import-candidates"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/search-console/oauth/grants/<int:grant_id>/import/", google_oauth_import, name="google-oauth-import"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/sync/", google_sync_start, name="google-sync-start"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/query-page/", project_query_page, name="google-query-page"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/performance/", project_search_performance, name="google-search-performance"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/performance/compare/", project_search_performance_compare, name="google-search-performance-compare"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/performance/opportunities/", project_search_performance_opportunities, name="google-search-performance-opportunities"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/sync/status/", google_sync_status, name="google-sync-status"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/sync/<int:job_id>/cancel/", google_sync_cancel, name="google-sync-cancel"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/sources/<int:connection_id>/backfill/", google_backfill_start, name="google-backfill-start"),

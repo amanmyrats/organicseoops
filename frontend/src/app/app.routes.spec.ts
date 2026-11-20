@@ -122,7 +122,8 @@ class AccountApiStub {
       project_id: 9, canonical_origin: 'https://onboarding.example', target_country: '', target_languages: [],
       business_goal: '', timezone: 'UTC', audience: '', offer: '', brand_voice: '', seed_topics: [],
       prohibited_claims: [], conversion_goals: [], brand_aliases: [], measurement_notes: '', competitor_origins: [],
-      research_allowed_origins: [], research_blocked_origins: [], rss_feed_urls: [], crawl_page_limit: null,
+      competitor_names: [], research_allowed_origins: [], research_blocked_origins: [], rss_feed_urls: [],
+      scope_mode: 'domain', scope_path: '', scope_protocol: 'http_and_https', crawl_page_limit: null,
       ignored_query_parameters: [], pagination_query_parameters: [], facet_query_parameters: [], query_variant_limit: 5,
       business_locations: [], service_areas: [], contact_details: '', business_hours: '', profile_urls: [],
       local_eligibility_notes: '', source_choice: 'undecided', source_state: 'not_selected', current_step: 'basics',
@@ -723,6 +724,16 @@ class AccountApiStub {
     return this.sourcesHandler ? this.sourcesHandler(organizationId, projectId)
       : Promise.resolve({ status: 200, body: { project_id: projectId, sources: [], has_more: false } });
   }
+  projectSiteHealth(_organizationId: number, projectId: number) {
+    return Promise.resolve({ status: 200, body: { project_id: projectId, method_version: 'site-health-v1', snapshots: [],
+      has_more: false, active_suppressions: 0, unscored_crawls: [], unscored_has_more: false } });
+  }
+  projectRankTracking(_organizationId: number, projectId: number) {
+    return Promise.resolve({ status: 200, body: { project_id: projectId, campaign: null, keywords: [], provider_available: false, markets: null } });
+  }
+  originVerifications(_organizationId: number, _projectId: number) {
+    return Promise.resolve({ status: 200, body: { verifications: [], has_more: false } });
+  }
   createCsvSource(_organizationId: number, projectId: number, property: string) {
     return Promise.resolve({ status: 200, body: { project_id: projectId, id: 5, property, state: 'active' } });
   }
@@ -1117,6 +1128,9 @@ class AccountApiStub {
   }
   intentClusters(_organizationId: number, projectId: number) {
     return Promise.resolve({ status: 200, body: { project_id: projectId, clusters: this.intentRows, has_more: false } });
+  }
+  visibilityPrompts(_organizationId: number, projectId: number) {
+    return Promise.resolve({ status: 200, body: { project_id: projectId, prompt_sets: [], has_more: false } });
   }
   projectResearch(_organizationId: number, projectId: number) {
     return Promise.resolve({ status: 200, body: { project_id: projectId, models: [
@@ -7415,10 +7429,21 @@ describe('public/account/app route boundaries', () => {
     root.querySelector<HTMLTextAreaElement>('#pagination-query-parameters')!.value = 'page\nUTM_SOURCE';
     root.querySelector<HTMLTextAreaElement>('#facet-query-parameters')!.value = 'color';
     root.querySelector<HTMLInputElement>('#query-variant-limit')!.value = '4';
+    root.querySelector<HTMLTextAreaElement>('#competitors')!.value = 'https://rival.example';
+    root.querySelector<HTMLTextAreaElement>('#competitor-names')!.value = 'https://unlisted.example Unlisted Rides';
+    root.querySelector<HTMLTextAreaElement>('#audience')!.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+    expect(api.onboardingUpdates).toHaveLength(2);
+    expect(root.querySelector('.error[role="alert"]')?.textContent).toContain(language === 'tr'
+      ? 'Her rakip adı satırında yukarıdaki listeden bir rakip kök adresi' : 'Each competitor name line needs a competitor origin');
+    root.querySelector<HTMLTextAreaElement>('#competitor-names')!.value = 'HTTPS://Rival.Example/ Rival  Rides\nhttps://rival.example RR';
     root.querySelector<HTMLTextAreaElement>('#audience')!.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     expect(api.onboardingUpdates[2]).toEqual(expect.objectContaining({
+      competitor_origins: ['https://rival.example'],
+      competitor_names: [{ origin: 'https://rival.example', names: ['Rival  Rides', 'RR'] }],
       revision: 2, audience: 'Travelers', seed_topics: ['airport transfer'], ignored_query_parameters: ['utm_source'],
       pagination_query_parameters: ['page', 'UTM_SOURCE'], facet_query_parameters: ['color'], query_variant_limit: 4,
       measurement_notes: 'Check consent and conversion events', rss_feed_urls: ['https://trusted.example/feed.xml'], current_step: 'complete',
@@ -7464,6 +7489,114 @@ describe('public/account/app route boundaries', () => {
     expect(root.textContent).toContain(language === 'tr' ? 'Salt okunur yapılandırma' : 'Read-only configuration');
     expect(root.textContent).toContain('Türkiye');
     expect(root.querySelector('form')).toBeFalsy();
+  });
+
+  it.each(['en', 'tr'] as const)('saves the project scope in its own request, never moves the setup step and explains a refusal (%s)', async (language) => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.savedProductLanguage = language;
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    expect(root.querySelector('#scope-title')?.textContent).toBe(language === 'tr' ? 'Proje kapsamı' : 'Project scope');
+    const pathInput = root.querySelector<HTMLInputElement>('#scope-path')!;
+    expect(pathInput.disabled).toBe(true);
+    const select = (mode: string) => {
+      const radio = root.querySelector<HTMLInputElement>(`input[name="scope-mode"][value="${mode}"]`)!;
+      radio.checked = true; radio.dispatchEvent(new Event('change', { bubbles: true })); harness.fixture.detectChanges();
+    };
+    const submit = async () => {
+      pathInput.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+      await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    };
+    select('path');
+    expect(pathInput.disabled).toBe(false);
+    pathInput.value = '/'; pathInput.dispatchEvent(new Event('input', { bubbles: true })); harness.fixture.detectChanges();
+    expect(pathInput.validity.valid).toBe(false);
+    await submit();
+    expect(api.onboardingUpdates).toEqual([]);
+    pathInput.value = '/blog/'; pathInput.dispatchEvent(new Event('input', { bubbles: true })); harness.fixture.detectChanges();
+    expect(pathInput.validity.valid).toBe(true);
+    await submit();
+    expect(api.onboardingUpdates).toEqual([{ revision: 0, scope_mode: 'path', scope_path: '/blog/', scope_protocol: 'http_and_https' }]);
+    expect(root.textContent).toContain(language === 'tr' ? 'Proje kapsamı kaydedildi' : 'Project scope saved');
+    expect(root.querySelector('#basics-title')).toBeTruthy();
+    expect(pathInput.value).toBe('/blog/');
+    // Leaving a path mode clears the path in the same request.
+    select('domain');
+    expect(pathInput.disabled).toBe(true);
+    await submit();
+    expect(api.onboardingUpdates[1]).toEqual({ revision: 1, scope_mode: 'domain', scope_path: '', scope_protocol: 'http_and_https' });
+    api.onboardingHandler = () => Promise.resolve({ status: 400, body: {} });
+    select('exact_url');
+    pathInput.value = '/pricing'; pathInput.dispatchEvent(new Event('input', { bubbles: true })); harness.fixture.detectChanges();
+    await submit();
+    expect(api.onboardingUpdates[2]).toEqual({ revision: 2, scope_mode: 'exact_url', scope_path: '/pricing', scope_protocol: 'http_and_https' });
+    expect(root.querySelector('.error[role="alert"]')?.textContent).toContain(language === 'tr' ? 'Proje kapsamı kaydedilmedi' : 'The project scope was not saved');
+    expect(root.querySelector('.error[role="alert"]')?.getAttribute('lang')).toBe(language);
+    expect(root.querySelector<HTMLInputElement>('input[name="scope-mode"][value="exact_url"]')!.checked).toBe(true);
+  });
+
+  it('resyncs the scope form to the server copy after a revision conflict', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.onboardingHandler = () => Promise.resolve({ status: 409, body: { configuration: {
+      ...(api.onboardingResult.body['configuration'] as object), scope_mode: 'exact_url', scope_path: '/pricing',
+      scope_protocol: 'configured_only', revision: 4,
+    } } });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    const radio = root.querySelector<HTMLInputElement>('input[name="scope-mode"][value="path"]')!;
+    radio.checked = true; radio.dispatchEvent(new Event('change', { bubbles: true })); harness.fixture.detectChanges();
+    const pathInput = root.querySelector<HTMLInputElement>('#scope-path')!;
+    pathInput.value = '/blog'; pathInput.dispatchEvent(new Event('input', { bubbles: true })); harness.fixture.detectChanges();
+    pathInput.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(root.textContent).toContain('changed in another session');
+    expect(root.querySelector<HTMLInputElement>('input[name="scope-mode"][value="exact_url"]')!.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('input[name="scope-protocol"][value="configured_only"]')!.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('#scope-path')!.value).toBe('/pricing');
+  });
+
+  it.each(['en', 'tr'] as const)('replaces the scope examples with a port note for a website on a non-default port (%s)', async (language) => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.savedProductLanguage = language;
+    const origin = 'https://onboarding.example:8443';
+    api.onboardingResult = { status: 200, body: {
+      ...api.onboardingResult.body,
+      project: { ...(api.onboardingResult.body['project'] as object), canonical_origin: origin },
+      configuration: { ...(api.onboardingResult.body['configuration'] as object), canonical_origin: origin },
+    } };
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    expect(root.querySelector('#scope-title')).toBeTruthy();
+    expect(root.querySelector('.scope-example')).toBeFalsy();
+    const note = root.querySelector('.scope-port-note')?.textContent ?? '';
+    expect(note).toContain(language === 'tr' ? '8443 bağlantı noktasını' : 'port 8443');
+    expect(note).not.toContain('{port}');
+    expect(root.textContent).not.toContain(`${origin}/`);
+  });
+
+  it('shows the saved scope to a viewer and offers no scope form', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.onboardingResult = { status: 200, body: {
+      ...api.onboardingResult.body,
+      project: { ...(api.onboardingResult.body['project'] as object), role: 'viewer' },
+      configuration: { ...(api.onboardingResult.body['configuration'] as object), scope_mode: 'path', scope_path: '/blog', scope_protocol: 'configured_only' },
+    } };
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/app/onboarding/7/9');
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    expect(root.textContent).toContain('Project scope: Only pages under /blog · configured protocol only');
+    expect(root.querySelector('#scope-title')).toBeFalsy();
   });
 
   it('keeps onboarding English on invalid or unavailable preference and suppresses drafts in production', async () => {
@@ -7567,6 +7700,30 @@ describe('public/account/app route boundaries', () => {
     await new Promise((resolve) => setTimeout(resolve));
     harness.fixture.detectChanges();
     expect(harness.routeNativeElement?.textContent).not.toContain('private.example');
+  });
+
+  it.each(['en', 'tr'] as const)('mounts the Search Console import panel only under an active grant and explains a reconnect (%s)', async (language) => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.savedProductLanguage = language;
+    const imports = vi.fn(), active = { id: 12, state: 'active', revision: 1, verified_at: '2026-09-26T00:00:00Z', sites: [] };
+    Object.assign(api, { googleImportCandidates: imports, importGoogleProperties: imports });
+    api.googleGrantRows = [active, { ...active, id: 13, state: 'reconnect_required' }];
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    const panels = root.querySelectorAll('app-gsc-bulk-import section');
+    expect(panels).toHaveLength(1);
+    expect(panels[0].getAttribute('lang')).toBe(language);
+    expect(panels[0].textContent).toContain(language === 'tr' ? 'Diğer Search Console mülklerini proje olarak içe aktarın' : 'Import other Search Console properties as projects');
+    expect(imports).not.toHaveBeenCalled();
+    const requests = vi.spyOn(api, 'googleOAuthGrants');
+    api.googleGrantRows = [{ ...active, state: 'reconnect_required', revision: 2 }];
+    harness.routeDebugElement!.componentInstance.reloadGoogleGrants();
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(root.querySelectorAll('app-gsc-bulk-import')).toHaveLength(0);
+    expect(root.querySelector('.form-status[role="alert"]')?.textContent).toContain(language === 'tr'
+      ? 'Search Console içe aktarması için yeniden Google onayı gerekiyor' : 'Search Console import needs fresh Google consent');
+    expect(imports).not.toHaveBeenCalled();
   });
 
   it('rejects array source states scope kinds credential statuses and API dimension entries', async () => {
@@ -8207,6 +8364,72 @@ describe('public/account/app route boundaries', () => {
     expect(page.textContent).toContain(language === 'tr' ? 'Hiçbir öneri veya değişiklik onaylanmadı' : 'No recommendation or change has been approved');
   });
 
+  it('reviews a current backlink-sourced finding, rejects a malformed backlink source id and offers no review for a stale one', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    await api.recordImportFindings(7, 9, 8, 23);
+    // Only the backlink source is set, so the form and its submit must accept source_backlink_id on its own.
+    const base = { ...api.findingRows[0], source_metric_id: null, source_import_id: null, source_connection_id: null,
+      source_current: true, review: null };
+    const id = (api.findingRows[0] as Record<string, unknown>)['id'] as number;
+    const evidence = { crawl_completed_at: '2026-11-10T08:00:00+00:00', sample_links_omitted: 2 };
+    api.findingRows = [{ ...base, source_backlink_id: 31, evidence }];
+    const harness = await RouterTestingHarness.create('/app/findings/7/9'); await harness.fixture.whenStable();
+    const component = harness.routeDebugElement!.componentInstance;
+    await component.loadFindings(); harness.fixture.detectChanges();
+    expect(component.findingsError()).toBe(false);
+    const wording = () => harness.routeNativeElement!.textContent!.replace(/\s+/g, ' ');
+    expect(wording()).toContain("Reported by the index, confirmed by this project's crawl on 2026-11-10T08:00:00+00:00");
+    expect(wording()).toContain('not a live link check');
+    expect(wording()).toContain('Sample links left out of this evidence to fit its size limit: 2.');
+    expect(wording()).not.toContain('Not checked by the latest crawl');
+    component.productLanguage.set('tr'); harness.fixture.detectChanges();
+    expect(wording()).toContain("Dizin tarafından bildirildi, bu projenin taramasıyla şu tarihte doğrulandı: 2026-11-10T08:00:00+00:00");
+    expect(wording()).toContain('canlı bağlantı denetimi değildir');
+    component.productLanguage.set('en'); harness.fixture.detectChanges();
+    const write = vi.spyOn(api, 'reviewFinding');
+    const form = harness.routeNativeElement!.querySelector(`#finding-priority-${id}`)!.closest('form')!;
+    form.querySelector<HTMLSelectElement>('select[name="priority"]')!.value = 'high';
+    form.querySelector<HTMLInputElement>('input[name="reason"]')!.value = 'Broken page has referring links; restore it.';
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(write).toHaveBeenCalledOnce();
+    expect(write.mock.calls[0][2]).toBe(id); expect(write.mock.calls[0][3]).toBe(0);
+    expect(component.error()).toBe('');
+    expect(component.findings()[0].review.revision).toBe(1);
+    expect(harness.routeNativeElement!.textContent).toContain('Human review revision 1: high priority');
+    write.mockRestore();
+    api.findingRows = [{ ...base, source_backlink_id: 31, source_current: false, evidence }]; await component.loadFindings(); harness.fixture.detectChanges();
+    expect(harness.routeNativeElement!.querySelector(`#finding-priority-${id}`)).toBeNull();
+    expect(wording()).toContain('Not checked by the latest crawl; this is not a statement that it was fixed.');
+    expect(wording()).not.toMatch(/\bfixed\b(?!\.)/);
+    component.productLanguage.set('tr'); harness.fixture.detectChanges();
+    expect(wording()).toContain('Son tarama tarafından denetlenmedi');
+    component.productLanguage.set('en'); harness.fixture.detectChanges();
+    api.findingRows = [{ ...base, source_backlink_id: 31, evidence: {} }]; await component.loadFindings(); harness.fixture.detectChanges();
+    expect(wording()).toContain('Reported by the index. A provider claim');
+    expect(wording()).not.toContain('confirmed by this project');
+    api.findingRows = [{ ...base, source_backlink_id: '31' }]; await component.loadFindings();
+    expect(component.findingsError()).toBe(true); expect(component.findings()).toEqual([]);
+  });
+
+  it('reviews a current Search Console API page finding on its own source id and rejects a malformed one (C09.2c)', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    await api.recordImportFindings(7, 9, 8, 23);
+    const base = { ...api.findingRows[0], source_metric_id: null, source_import_id: null, source_connection_id: null,
+      source_current: true, review: null };
+    const id = (api.findingRows[0] as Record<string, unknown>)['id'] as number;
+    api.findingRows = [{ ...base, source_api_page_id: 77 }];
+    const harness = await RouterTestingHarness.create('/app/findings/7/9'); await harness.fixture.whenStable();
+    const component = harness.routeDebugElement!.componentInstance;
+    await component.loadFindings(); harness.fixture.detectChanges();
+    expect(component.findingsError()).toBe(false);
+    expect(harness.routeNativeElement!.querySelector(`#finding-priority-${id}`)).not.toBeNull();
+    api.findingRows = [{ ...base, source_api_page_id: 77, source_current: false }]; await component.loadFindings(); harness.fixture.detectChanges();
+    expect(harness.routeNativeElement!.querySelector(`#finding-priority-${id}`)).toBeNull();
+    api.findingRows = [{ ...base, source_api_page_id: '77' }]; await component.loadFindings();
+    expect(component.findingsError()).toBe(true); expect(component.findings()).toEqual([]);
+  });
+
   it('rejects array human opportunity reviews in current evidence and POST replies and clears pending denied findings', async () => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     await api.recordImportFindings(7, 9, 8, 23);
@@ -8330,6 +8553,84 @@ describe('public/account/app route boundaries', () => {
     expect(root.querySelector('a[href="/app/findings/7/9"]')).toBeTruthy();
     await harness.navigateByUrl('/app/findings/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
     expect(harness.routeNativeElement!.textContent).toContain('web_page_clicks_decreased_candidate');
+  });
+
+  it.each(['en', 'tr'] as const)('C06.2d2 shows the scope note on the opportunity preview and beside the record buttons (%s)', async (language) => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.savedProductLanguage = language;
+    api.onboardingResult = { status: 200, body: {
+      ...api.onboardingResult.body,
+      configuration: { ...(api.onboardingResult.body['configuration'] as object), scope_mode: 'path', scope_path: '/blog', scope_protocol: 'http_and_https' },
+    } };
+    api.sourcesHandler = (_org, projectId) => Promise.resolve({ status: 200, body: {
+      project_id: projectId, has_more: false, sources: [{ id: 8, provider: 'google_search_console',
+        property: 'https://onboarding.example', state: 'active', scope_current: true,
+        csv_import_supported: true, oauth_available: false, api_sync_available: false,
+        credential_status: 'not_connected', sync: null, latest_import: null }],
+    } });
+    vi.spyOn(api, 'sourceImportHistory').mockImplementation((_org, projectId, connectionId) => Promise.resolve({
+      status: 200, body: { project_id: projectId, connection_id: connectionId,
+        property: 'https://onboarding.example', provider: 'google_search_console', has_more: false,
+        imports: [23, 24].map((id) => ({ id, created_at: '2026-09-26T00:00:00Z', export_shape: 'page', status: 'succeeded',
+          coverage_state: 'complete', date_start: '2026-09-01', date_end: '2026-09-05', rows_seen: 1,
+          rows_imported: 1, row_errors: 0, source_completeness: 'provider_export_unknown' })) },
+    }));
+    const scope = (applied: boolean, rows: number) => ({ method: 'project-scope-source-v1', state: 'valid', mode: 'path', path: '/blog',
+      protocol: 'http_and_https', applied, rows_outside_scope: rows, applies_to: applied ? ['candidates'] : [],
+      property_wide: applied ? ['coverage'] : ['candidates', 'coverage'], rule: 'Read time only.' });
+    const preview = vi.spyOn(api, 'sourceOpportunityPreview');
+    const base = await api.sourceOpportunityPreview(7, 9, 8, 23);
+    const pageBody = { ...base.body, dimension: 'page', candidates: [{ ...(base.body['candidates'] as Record<string, unknown>[])[0],
+      query: null, page: 'https://onboarding.example/blog/post' }] };
+    preview.mockResolvedValue({ status: 200, body: { ...pageBody, scope: scope(true, 4) } });
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!;
+    Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes(language === 'tr' ? 'CSV içe aktarma geçmişini görüntüle' : 'View CSV import history'))!.click();
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const notRecorded = language === 'tr' ? 'Proje kapsamı dışındaki sayfalar kaydedilmez.' : 'Pages outside the project scope are not recorded.';
+    // The page-change form carries the record note before any preview is loaded.
+    expect(root.querySelector('#page-previous-import')!.closest('form')!.textContent).toContain(notRecorded);
+    const component = harness.routeDebugElement!.componentInstance;
+    await component.loadOpportunityPreview(8, 23); harness.fixture.detectChanges();
+    expect(root.textContent).toContain(language === 'tr' ? 'Proje kapsamına göre süzüldü: 4 kayıtlı satır dışarıda bırakıldı (satır sayısıdır, sayfa sayısı değil).'
+      : 'Filtered to the project scope: 4 stored rows left out (a row count, not a page count).');
+    const previewSection = root.querySelector('section[aria-label]')!;
+    expect(previewSection.textContent).toContain(notRecorded);
+    // A query import is not filtered: the note says the whole property is shown, and no page note is added.
+    preview.mockResolvedValue({ status: 200, body: { ...base.body, scope: scope(false, 0) } });
+    await component.loadOpportunityPreview(8, 23); harness.fixture.detectChanges();
+    expect(root.textContent).toContain(language === 'tr' ? 'Tüm mülk: bu satırlar proje kapsamına göre süzülmez.' : 'Whole property: these rows are not filtered by the project scope.');
+    expect(root.querySelector('section[aria-label]')!.textContent).not.toContain(notRecorded);
+    // A malformed block reads as absent: no note and the rows still show.
+    preview.mockResolvedValue({ status: 200, body: { ...base.body, scope: { applied: 'yes' } } });
+    await component.loadOpportunityPreview(8, 23); harness.fixture.detectChanges();
+    expect(root.textContent).toContain('web_position_4_to_20_candidate');
+    expect(root.textContent).not.toContain(language === 'tr' ? 'Tüm mülk' : 'Whole property');
+    // An empty page preview the scope emptied never says "no candidate met these rules": the dropped rows were not checked.
+    const noCandidate = language === 'tr' ? 'Bu dışa aktarımda hiçbir aday bu kuralları karşılamadı' : 'No candidate met these rules in this export';
+    preview.mockResolvedValue({ status: 200, body: { ...pageBody, candidates: [], scope: scope(true, 3) } });
+    await component.loadOpportunityPreview(8, 23); harness.fixture.detectChanges();
+    let section = root.querySelector('section[aria-label]')!.textContent!;
+    expect(section).not.toContain(noCandidate);
+    expect(section).toContain(language === 'tr'
+      ? 'Kapsam içindeki hiçbir satır bu kuralları karşılamadı; 3 kayıtlı satır proje kapsamının dışında kaldığı için denetlenmedi.'
+      : 'No in-scope row met these rules; 3 stored rows outside the project scope were not checked.');
+    // An invalid stored scope withholds every page row (the real backend shape: null mode/path/protocol).
+    preview.mockResolvedValue({ status: 200, body: { ...pageBody, candidates: [], scope: { ...scope(true, 5),
+      state: 'invalid_scope_rows_withheld', mode: null, path: null, protocol: null } } });
+    await component.loadOpportunityPreview(8, 23); harness.fixture.detectChanges();
+    section = root.querySelector('section[aria-label]')!.textContent!;
+    expect(section).not.toContain(noCandidate);
+    expect(section).toContain(language === 'tr' ? 'Proje kapsamı geçersiz olduğu sürece satır gösterilmez.' : 'No rows are shown while the project scope is invalid.');
+    // Nothing left out: the preview keeps its own empty line.
+    preview.mockResolvedValue({ status: 200, body: { ...pageBody, candidates: [], scope: scope(true, 0) } });
+    await component.loadOpportunityPreview(8, 23); harness.fixture.detectChanges();
+    expect(root.querySelector('section[aria-label]')!.textContent).toContain(noCandidate);
+    // The default scope says nothing.
+    component.configuration.set({ ...component.configuration(), scope_mode: 'domain', scope_path: '' }); harness.fixture.detectChanges();
+    expect(component.scopeNarrows()).toBe(false);
+    expect(root.querySelector('#page-previous-import')!.closest('form')!.textContent).not.toContain(notRecorded);
   });
 
   it('rejects array Analytics grant states and clears pending denied grant controls', async () => {
@@ -8517,6 +8818,62 @@ describe('public/account/app route boundaries', () => {
     expect([...root.querySelectorAll('span[lang="en"]')].map(item => item.textContent)).toEqual(expect.arrayContaining(['Organic Search', 'ga4_organic_session_channel_hostname_filtered']));
     expect(root.querySelector('#ga4-day-91')).toBeNull(); expect(queue).not.toHaveBeenCalled();
     read.mockRestore(); queue.mockRestore();
+  });
+
+  it.each(['en', 'tr'] as const)('C06.2d2 notes the project scope under the Analytics landing pages and never calls a scope-emptied page empty (%s)', async (language) => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.savedProductLanguage = language;
+    api.sourcesHandler = (_org, projectId) => Promise.resolve({ status: 200, body: { project_id: projectId, has_more: false,
+      sources: [{ id: 91, provider: 'google_analytics_4', property: '12345', state: 'active', scope_current: true,
+        scope_kind: 'ga4_hostname_only', approved_origins: ['https://onboarding.example'], available_api_dimensions: [],
+        csv_import_supported: false, oauth_available: false, api_sync_available: false, coverage_available: false,
+        credential_status: 'reference_reserved', sync: null, latest_import: null, data_status: 'exact_origin_attribution_unavailable' }] } });
+    const job = { id: 719, status: 'succeeded', day: '2026-09-20', report_kind: 'organic_search', hostname: 'onboarding.example',
+      error_category: '', requests_attempted: 2, pages_recorded: 1, source_coverage: 'unavailable', sampling_or_threshold_gaps: null };
+    const page = (rows: unknown[]) => ({ id: 901, offset: 0, report_kind: 'organic_search', collected_at: '2026-09-28T00:00:00Z', result: {
+      day: '2026-09-20', timezone: 'UTC', currency: 'USD', report_kind: 'organic_search', rows,
+      coverage: { sampled: false, thresholded: false, other_row_loss: false, full_activity_coverage: 'unknown', instrumentation_verified: false,
+        acquisition_scope: 'ga4_organic_session_channel_hostname_filtered', omitted_foreign_or_parameterized_rows: 0 } } });
+    const row = { hostname: 'onboarding.example', path: '/blog/post', sessions: 2, key_events: '0.5', total_revenue: '12.30', session_default_channel_group: 'Organic Search' };
+    const scope = (over: Record<string, unknown> = {}) => ({ method: 'project-scope-source-v1', state: 'valid', mode: 'path', path: '/blog',
+      protocol: 'http_and_https', applied: true, rows_outside_scope: 4, applies_to: ['pages.result.rows'],
+      property_wide: ['job', 'pages.result.row_count', 'pages.result.coverage'], rule: 'Read time only.', ...over });
+    const body = (pages: unknown[], block: unknown) => ({ status: 200, body: { project_id: 9, connection_id: 91, source_current: true,
+      report_availability: 'x', job, pages, scope: block } });
+    const read = vi.spyOn(api, 'ga4SyncStatus');
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9'); await harness.fixture.whenStable();
+    const component = harness.routeDebugElement!.componentInstance; const root = harness.routeNativeElement!;
+    const show = async (response: ApiResult) => { read.mockResolvedValue(response); await component.refreshGA4Sync(91); harness.fixture.detectChanges(); };
+    const left = language === 'tr' ? 'Proje kapsamına göre süzüldü: 4 kayıtlı açılış satırı dışarıda bırakıldı (satır sayısıdır, sayfa sayısı değil).'
+      : 'Filtered to the project scope: 4 stored landing rows left out (a row count, not a page count).';
+    const whole = language === 'tr' ? 'Tüm mülk: iş, satır sayısı ve kapsam rakamları proje kapsamına göre süzülmez.'
+      : 'Whole property: the job, row-count and coverage figures are not filtered by the project scope.';
+    const everyOutside = language === 'tr' ? 'Kayıtlı satırların tümü proje kapsamının dışında kalıyor; bu yüzden hiçbiri gösterilmiyor.'
+      : 'Every stored row falls outside the project scope, so none are shown.';
+    // Path scope: the left-out count is worded as stored landing rows, the whole-property figures are labelled.
+    await show(body([page([row])], scope()));
+    expect(root.textContent).toContain(left); expect(root.textContent).toContain(whole); expect(root.textContent).toContain('/blog/post');
+    expect(root.textContent).not.toContain(everyOutside);
+    // The scope emptied the page: say so instead of showing a silent empty list.
+    await show(body([page([])], scope()));
+    expect(root.textContent).toContain(everyOutside); expect(root.textContent).toContain(left);
+    // An invalid stored scope withholds every row.
+    await show(body([page([])], scope({ state: 'invalid_scope_rows_withheld', mode: null, path: null, protocol: null })));
+    expect(root.textContent).toContain(language === 'tr' ? 'Proje kapsamı geçersiz olduğu sürece satır gösterilmez.' : 'No rows are shown while the project scope is invalid.');
+    expect(root.textContent).not.toContain(everyOutside);
+    // A report that really had no rows keeps silence in a scope that dropped nothing.
+    await show(body([page([])], scope({ rows_outside_scope: 0 })));
+    expect(root.textContent).not.toContain(everyOutside);
+    // Default scope and an absent or malformed block say nothing, and the rows still show.
+    for (const block of [undefined, null, { applied: 'yes' }, scope({ mode: 'domain', applied: false, rows_outside_scope: 0, applies_to: [] })]) {
+      await show(body([page([row])], block));
+      expect(root.textContent).toContain('/blog/post');
+      expect(root.querySelector('.scope-note')).toBeNull();
+    }
+    // The scope reading is dropped with the job when a status read fails.
+    read.mockResolvedValue({ status: 500, body: {} }); await component.refreshGA4Sync(91);
+    expect(component.ga4SyncError()).toBe(true); expect(component.ga4SyncScope()).toBeNull();
+    read.mockRestore();
   });
 
   it.each(['en', 'tr'] as const)('keeps ambiguous Analytics sync unavailable while allowing manual measurement reviews (%s)', async (language) => {

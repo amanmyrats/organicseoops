@@ -175,6 +175,14 @@ def review_finding(*, project, actor, finding_id, expected_revision, priority, e
             from .ga4_findings import ga4_finding_current
             if not ga4_finding_current(project=project, finding=finding):
                 raise ValidationError("Mapped GA4 evidence is no longer current.")
+        elif finding.source_api_page_id:
+            from .gsc_opportunity_findings import gsc_finding_current
+            if not gsc_finding_current(project=project, finding=finding):
+                raise ValidationError("Search Console API evidence is no longer current.")
+        elif finding.source_backlink_id:
+            from .backlink_broken import broken_backlink_finding_current
+            if not broken_backlink_finding_current(project=project, finding=finding):
+                raise ValidationError("Broken backlink evidence is no longer confirmed by the latest crawl.")
         else:
             raise ValidationError("This detector source does not yet support opportunity review.")
         current = Opportunity.objects.filter(project=project, finding=finding).order_by("-revision").first()
@@ -305,145 +313,15 @@ def record_technical_findings(*, project, actor, diagnostics_id):
         if source is None:
             raise ValidationError("Choose an immutable technical diagnostics snapshot.")
         require_project_action(project=project, user=source.crawl_run.job.actor, action=Action.LAUNCH_JOB)
-        output = source.output
-        coverage = output["coverage"]["state"]
+        coverage = source.output["coverage"]["state"]
         if coverage not in {"complete_for_crawl_scope", "partial"}:
             raise ValidationError("Technical crawl coverage is unavailable.")
-        candidates = []
-        for item in output["canonicals"]["observations"]:
-            raw = item["raw"]
-            for rule in item["conflicts"]:
-                if rule in _CANONICAL_RULES:
-                    candidates.append((item["url"], "canonical_" + rule, {
-                        "source": "technical_diagnostics", "observation": "observed_canonical_candidate",
-                        "target_state": raw.get("target_state", "unknown"),
-                        "target_status": raw.get("target_status"), "coverage": coverage}, rule))
-        for item in output["link_graph"]["nodes"]:
-            if item["orphan_status"] == "candidate" and coverage == "complete_for_crawl_scope":
-                candidates.append((item["url"], "orphan_relative_to_complete_crawl_candidate", {
-                    "source": "technical_diagnostics", "inbound_links": item["inbound_links"],
-                    "in_sitemap_inventory": item["in_sitemap_inventory"], "coverage": coverage}, "orphan"))
-            if item["weakly_connected_candidate"] and item["depth_state"] == "observed" and item["crawl_state"] == "observed":
-                candidates.append((item["url"], "weakly_connected_candidate", {
-                    "source": "technical_diagnostics", "inbound_links": item["inbound_links"],
-                    "observed_depth": item["depth"], "coverage": coverage}, "weak_link"))
-        for item in output["structured_data"]["observations"]:
-            raw = item["raw"]
-            if raw["state"] in {"invalid_syntax", "type_shape_issue_observed"}:
-                candidates.append((item["url"], "schema_" + raw["state"] + "_candidate", {
-                    "source": "technical_diagnostics", "ruleset": source.ruleset_version,
-                    "schema_state": raw["state"], "coverage": coverage,
-                    "rich_result_eligibility": "not_evaluated"}, "schema"))
-        for group in output["url_variants"]["groups"]:
-            for signal, detector in (("pagination_candidate", "pagination_variant_candidate"),
-                                     ("high_variant_count_candidate", "high_variant_count_candidate")):
-                if group[signal]:
-                    names = group["parameters"]
-                    candidates.append((group["base_url"], detector, {
-                        "source": "technical_diagnostics", "policy": output["url_variants"]["policy"],
-                        "variant_count": group["variant_count"],
-                        "parameters": [name for name in names if isinstance(name, str) and len(name) <= 64][:10],
-                        "parameters_omitted": len(names) > 10 or any(not isinstance(name, str) or len(name) > 64 for name in names),
-                        "coverage": coverage, "values": "omitted"}, signal))
-        html_pages = []
-        observed_pages = list(source.crawl_run.pages.select_related("raw_artifact").order_by("pk")[:26])
-        observed_by_url = {page.requested_url: page for page in observed_pages}
-        for page in observed_pages:
-            url = page.final_url or page.requested_url
-            try:
-                if (type(url) is not str or urlsplit(url).query or urlsplit(url).fragment
-                    or _scoped_url(project, url) != url):
-                    continue
-            except (ValidationError, ValueError):
-                continue
-            if page.error_category or page.reused_from_id or page.status_code in {None, 304}:
-                continue
-            details = {"source": "raw_crawl", "crawl_page_id": page.pk,
-                       "observed_at": page.observed_at.isoformat(), "status_code": page.status_code,
-                       "coverage": coverage, "interpretation": "observed_raw_not_engine_indexing"}
-            if page.status_code >= 400:
-                candidates.append((url, "observed_http_error_candidate", details, f"page:{page.pk}"))
-            if len(page.redirect_chain) >= 2:
-                candidates.append((page.requested_url, "observed_redirect_chain_candidate",
-                                   {**details, "hop_count": len(page.redirect_chain)}, f"page:{page.pk}"))
-            if (page.status_code != 200 or page.raw_artifact_id is None
-                or page.raw_artifact.content_type != "text/html"
-                or page.final_url != page.requested_url or not page.content_hash):
-                continue
-            html_pages.append(page)
-            for link in page.links[:100]:
-                if type(link) is not dict or link.get("internal") is not True:
-                    continue
-                target_url = link.get("url")
-                if type(target_url) is not str:
-                    continue
-                try:
-                    if (urlsplit(target_url).query or urlsplit(target_url).fragment
-                        or _scoped_url(project, target_url) != target_url):
-                        continue
-                except (ValidationError, ValueError):
-                    continue
-                target = observed_by_url.get(target_url)
-                if (target is not None and not target.error_category and not target.reused_from_id
-                    and target.status_code is not None and target.status_code >= 400):
-                    candidates.append((url, "observed_internal_link_http_error_candidate", {
-                        **details, "target_url": target_url, "target_page_id": target.pk,
-                        "target_status": target.status_code,
-                        "interpretation": "observed_internal_link_target_not_unfetched_links"},
-                        f"link:{page.pk}:{target.pk}"))
-            languages = {}
-            for alternate in page.hreflang[:100]:
-                if type(alternate) is not dict:
-                    continue
-                language, alternate_url = alternate.get("language"), alternate.get("url")
-                if (type(language) is not str or not 1 <= len(language) <= 35
-                    or not all(character.isascii() and (character.isalnum() or character == "-") for character in language)
-                    or type(alternate_url) is not str):
-                    continue
-                try:
-                    if (urlsplit(alternate_url).query or urlsplit(alternate_url).fragment
-                        or _scoped_url(project, alternate_url) != alternate_url):
-                        continue
-                except (ValidationError, ValueError):
-                    continue
-                if language in languages and languages[language] != alternate_url:
-                    candidates.append((url, "conflicting_raw_hreflang_candidate", {
-                        **details, "language": language,
-                        "interpretation": "two_observed_targets_not_missing_locale_or_reciprocity_proof"},
-                        f"hreflang:{page.pk}:{language}"))
-                languages[language] = alternate_url
-            for field, minimum, maximum in (("title", 15, 70), ("meta_description", 50, 160)):
-                value = getattr(page, field)
-                size = len(value.strip())
-                rule = "missing" if not size else "short" if size < minimum else "excessive" if size > maximum else ""
-                if rule:
-                    candidates.append((url, f"raw_{field}_{rule}_candidate",
-                        {**details, "field": field, "character_count": size,
-                         "thresholds": {"minimum": minimum, "maximum": maximum},
-                         "interpretation": "review_candidate_not_search_snippet_prediction"}, f"page:{page.pk}"))
-        if coverage == "complete_for_crawl_scope":
-            for index, page in enumerate(html_pages):
-                for other in html_pages[index + 1:]:
-                    for field, detector in (("content_hash", "exact_raw_html_duplicate_candidate"),
-                                            ("title", "duplicate_raw_title_candidate"),
-                                            ("meta_description", "duplicate_raw_description_candidate")):
-                        value = getattr(page, field)
-                        if value and value == getattr(other, field):
-                            candidates.append((page.final_url, detector, {
-                                "source": "raw_crawl", "crawl_page_ids": [page.pk, other.pk],
-                                "observed_at": [page.observed_at.isoformat(), other.observed_at.isoformat()],
-                                "other_url": other.final_url, "coverage": coverage,
-                                "comparison": "exact_raw_html_bytes" if field == "content_hash" else "exact_raw_metadata",
-                                "interpretation": "observed_pair_not_near_duplicate_or_merge_instruction"},
-                                f"pair:{page.pk}:{other.pk}:{field}"))
+        candidates = technical_candidates(project=project, source=source)
         saved = []
         seen = set()
         truncated = False
         for url, detector, details, variant in candidates:
-            try:
-                if type(url) is not str or urlsplit(url).query or urlsplit(url).fragment or _scoped_url(project, url) != url:
-                    continue
-            except (ValidationError, ValueError):
+            if not in_scope_page_url(project, url):
                 continue
             identity = (url, detector, variant)
             if identity in seen:
@@ -458,6 +336,157 @@ def record_technical_findings(*, project, actor, diagnostics_id):
                 field="source_diagnostics", method=TECHNICAL_METHOD, detector=detector,
                 subject=url, evidence=evidence, variant=variant))
         return saved, truncated
+
+
+def in_scope_page_url(project, url):
+    """True for a query/fragment-free URL inside the project's current crawl scope."""
+    try:
+        return (type(url) is str and not urlsplit(url).query and not urlsplit(url).fragment
+                and _scoped_url(project, url) == url)
+    except (ValidationError, ValueError):
+        return False
+
+
+def evaluated_page_url(project, page):
+    """The URL that per-page raw checks evaluated for this crawl page, or None when they were skipped."""
+    url = page.final_url or page.requested_url
+    if not in_scope_page_url(project, url):
+        return None
+    if page.error_category or page.reused_from_id or page.status_code in {None, 304}:
+        return None
+    return url
+
+
+def technical_candidates(*, project, source):
+    """Ordered (url, detector, details, variant) candidates from one diagnostics snapshot and its crawl pages.
+
+    Shared by the Finding recorder and the per-crawl site health score; order and content are part of
+    the recorder's fingerprints and 100-record cut-off, so keep them stable.
+    """
+    output = source.output
+    coverage = output["coverage"]["state"]
+    candidates = []
+    for item in output["canonicals"]["observations"]:
+        raw = item["raw"]
+        for rule in item["conflicts"]:
+            if rule in _CANONICAL_RULES:
+                candidates.append((item["url"], "canonical_" + rule, {
+                    "source": "technical_diagnostics", "observation": "observed_canonical_candidate",
+                    "target_state": raw.get("target_state", "unknown"),
+                    "target_status": raw.get("target_status"), "coverage": coverage}, rule))
+    for item in output["link_graph"]["nodes"]:
+        if item["orphan_status"] == "candidate" and coverage == "complete_for_crawl_scope":
+            candidates.append((item["url"], "orphan_relative_to_complete_crawl_candidate", {
+                "source": "technical_diagnostics", "inbound_links": item["inbound_links"],
+                "in_sitemap_inventory": item["in_sitemap_inventory"], "coverage": coverage}, "orphan"))
+        if item["weakly_connected_candidate"] and item["depth_state"] == "observed" and item["crawl_state"] == "observed":
+            candidates.append((item["url"], "weakly_connected_candidate", {
+                "source": "technical_diagnostics", "inbound_links": item["inbound_links"],
+                "observed_depth": item["depth"], "coverage": coverage}, "weak_link"))
+    for item in output["structured_data"]["observations"]:
+        raw = item["raw"]
+        if raw["state"] in {"invalid_syntax", "type_shape_issue_observed"}:
+            candidates.append((item["url"], "schema_" + raw["state"] + "_candidate", {
+                "source": "technical_diagnostics", "ruleset": source.ruleset_version,
+                "schema_state": raw["state"], "coverage": coverage,
+                "rich_result_eligibility": "not_evaluated"}, "schema"))
+    for group in output["url_variants"]["groups"]:
+        for signal, detector in (("pagination_candidate", "pagination_variant_candidate"),
+                                 ("high_variant_count_candidate", "high_variant_count_candidate")):
+            if group[signal]:
+                names = group["parameters"]
+                candidates.append((group["base_url"], detector, {
+                    "source": "technical_diagnostics", "policy": output["url_variants"]["policy"],
+                    "variant_count": group["variant_count"],
+                    "parameters": [name for name in names if isinstance(name, str) and len(name) <= 64][:10],
+                    "parameters_omitted": len(names) > 10 or any(not isinstance(name, str) or len(name) > 64 for name in names),
+                    "coverage": coverage, "values": "omitted"}, signal))
+    html_pages = []
+    observed_pages = list(source.crawl_run.pages.select_related("raw_artifact").order_by("pk")[:26])
+    observed_by_url = {page.requested_url: page for page in observed_pages}
+    for page in observed_pages:
+        url = evaluated_page_url(project, page)
+        if url is None:
+            continue
+        details = {"source": "raw_crawl", "crawl_page_id": page.pk,
+                   "observed_at": page.observed_at.isoformat(), "status_code": page.status_code,
+                   "coverage": coverage, "interpretation": "observed_raw_not_engine_indexing"}
+        if page.status_code >= 400:
+            candidates.append((url, "observed_http_error_candidate", details, f"page:{page.pk}"))
+        if len(page.redirect_chain) >= 2:
+            candidates.append((page.requested_url, "observed_redirect_chain_candidate",
+                               {**details, "hop_count": len(page.redirect_chain)}, f"page:{page.pk}"))
+        if (page.status_code != 200 or page.raw_artifact_id is None
+            or page.raw_artifact.content_type != "text/html"
+            or page.final_url != page.requested_url or not page.content_hash):
+            continue
+        html_pages.append(page)
+        for link in page.links[:100]:
+            if type(link) is not dict or link.get("internal") is not True:
+                continue
+            target_url = link.get("url")
+            if type(target_url) is not str:
+                continue
+            try:
+                if (urlsplit(target_url).query or urlsplit(target_url).fragment
+                    or _scoped_url(project, target_url) != target_url):
+                    continue
+            except (ValidationError, ValueError):
+                continue
+            target = observed_by_url.get(target_url)
+            if (target is not None and not target.error_category and not target.reused_from_id
+                and target.status_code is not None and target.status_code >= 400):
+                candidates.append((url, "observed_internal_link_http_error_candidate", {
+                    **details, "target_url": target_url, "target_page_id": target.pk,
+                    "target_status": target.status_code,
+                    "interpretation": "observed_internal_link_target_not_unfetched_links"},
+                    f"link:{page.pk}:{target.pk}"))
+        languages = {}
+        for alternate in page.hreflang[:100]:
+            if type(alternate) is not dict:
+                continue
+            language, alternate_url = alternate.get("language"), alternate.get("url")
+            if (type(language) is not str or not 1 <= len(language) <= 35
+                or not all(character.isascii() and (character.isalnum() or character == "-") for character in language)
+                or type(alternate_url) is not str):
+                continue
+            try:
+                if (urlsplit(alternate_url).query or urlsplit(alternate_url).fragment
+                    or _scoped_url(project, alternate_url) != alternate_url):
+                    continue
+            except (ValidationError, ValueError):
+                continue
+            if language in languages and languages[language] != alternate_url:
+                candidates.append((url, "conflicting_raw_hreflang_candidate", {
+                    **details, "language": language,
+                    "interpretation": "two_observed_targets_not_missing_locale_or_reciprocity_proof"},
+                    f"hreflang:{page.pk}:{language}"))
+            languages[language] = alternate_url
+        for field, minimum, maximum in (("title", 15, 70), ("meta_description", 50, 160)):
+            value = getattr(page, field)
+            size = len(value.strip())
+            rule = "missing" if not size else "short" if size < minimum else "excessive" if size > maximum else ""
+            if rule:
+                candidates.append((url, f"raw_{field}_{rule}_candidate",
+                    {**details, "field": field, "character_count": size,
+                     "thresholds": {"minimum": minimum, "maximum": maximum},
+                     "interpretation": "review_candidate_not_search_snippet_prediction"}, f"page:{page.pk}"))
+    if coverage == "complete_for_crawl_scope":
+        for index, page in enumerate(html_pages):
+            for other in html_pages[index + 1:]:
+                for field, detector in (("content_hash", "exact_raw_html_duplicate_candidate"),
+                                        ("title", "duplicate_raw_title_candidate"),
+                                        ("meta_description", "duplicate_raw_description_candidate")):
+                    value = getattr(page, field)
+                    if value and value == getattr(other, field):
+                        candidates.append((page.final_url, detector, {
+                            "source": "raw_crawl", "crawl_page_ids": [page.pk, other.pk],
+                            "observed_at": [page.observed_at.isoformat(), other.observed_at.isoformat()],
+                            "other_url": other.final_url, "coverage": coverage,
+                            "comparison": "exact_raw_html_bytes" if field == "content_hash" else "exact_raw_metadata",
+                            "interpretation": "observed_pair_not_near_duplicate_or_merge_instruction"},
+                            f"pair:{page.pk}:{other.pk}:{field}"))
+    return candidates
 
 
 PERFORMANCE_METHOD = "performance-candidate-v1"

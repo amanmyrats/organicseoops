@@ -15,7 +15,7 @@ from .models import JobSchedule
 from .research_api import _result
 from .usage import UsageLimitError
 from .visibility_collection import HANDLER
-from .visibility_schedule import (METHOD, create_visibility_schedule, schedule_denial,
+from .visibility_schedule import (METHOD, create_visibility_schedule, schedule_denial, schedule_estimate,
                                   set_visibility_schedule_enabled)
 
 
@@ -31,6 +31,35 @@ def _row(schedule):
         "blocked_reason": schedule_denial(schedule, require_enabled=False, check_secret=False),
         "attempted_units": sum(job.steps.filter(sequence=1).count() for job in schedule.runs.all()),
         "job_ids": list(schedule.runs.order_by("-pk").values_list("pk", flat=True)[:30])}
+
+
+@require_http_methods(["POST"])
+def project_visibility_schedule_estimate(request, organization_id, project_id):
+    """Manager-only, no-write preview of a repeat authorization's cost ceiling and unit forecast."""
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _result({"message": "Authentication required."}, HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    if project is None:
+        return _result({"message": "Project unavailable."}, HTTPStatus.NOT_FOUND)
+    try:
+        require_project_action(project=project, user=request.user, action=Action.MANAGE_PROJECT)
+    except PermissionDenied:
+        return _result({"message": "Current owner/admin source authority required."}, HTTPStatus.FORBIDDEN)
+    if not ratelimit.consume(request, action="visibility_schedule_estimate", user=request.user):
+        return _result({"message": "Too many repeat estimates."}, HTTPStatus.TOO_MANY_REQUESTS)
+    try:
+        if request.content_type != "application/json" or len(request.body) > 8192:
+            raise ValidationError("Use bounded estimate JSON.")
+        data = json.loads(request.body, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(data) is not dict or set(data) != {"sample", "interval_minutes", "max_occurrences", "lifetime_days"}:
+            raise ValidationError("Use exact estimate fields.")
+        estimate = schedule_estimate(project=project, actor=request.user, **data)
+    except PermissionDenied:
+        return _result({"message": "Current owner/admin source authority required."}, HTTPStatus.FORBIDDEN)
+    except (ValidationError, GoogleTokenError, ValueError, TypeError, UnicodeError, RecursionError):
+        return _result({"message": "Estimate unavailable: check the reviewed prompt, model, account, cadence and occurrences.",
+                        "code": "repeat_estimate_unavailable"}, HTTPStatus.CONFLICT)
+    return _result({"project_id": project.pk, "estimate": estimate})
 
 
 @require_http_methods(["GET", "POST"])

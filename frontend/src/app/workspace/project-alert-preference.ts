@@ -5,10 +5,12 @@ import { AccountApi } from '../account/account-api';
 import { DailyDelivery as Delivery, DailyHistory as History, readDailyTransportHistory } from './daily-transport-history';
 
 type Frequency = 'off' | 'daily';
-type Family = 'crawl_failure' | 'integration_health';
+type Family = 'crawl_failure' | 'integration_health' | 'rank_tracking';
 type Preference = { channel: 'email'; frequency: Frequency; source_families: Family[];
   revision: number; delivery_state: 'rollout_off' | 'enabled_optional' };
-const families: Family[] = ['crawl_failure', 'integration_health'];
+const families: Family[] = ['crawl_failure', 'integration_health', 'rank_tracking'];
+const familyLabels: Record<Family, string> = { crawl_failure: 'retained crawl failures',
+  integration_health: 'integration health', rank_tracking: 'rank tracking alerts' };
 
 @Component({
   selector: 'app-project-alert-preference',
@@ -16,8 +18,9 @@ const families: Family[] = ['crawl_failure', 'integration_health'];
     <section [attr.lang]="uiLanguage()" aria-labelledby="alert-preference-title">
       <h2 id="alert-preference-title">{{ t("Your optional project alert preference") }}</h2>
       <p>{{ t("This setting belongs only to you in this project, independently of weekly summaries and optional analytics. It does not change required account, security or billing notices.") }}</p>
-      <p>{{ t("Saving daily intent does not directly schedule or send mail, run paid analysis or replay old failures. Optional operational digests use selected retained root crawl failure updates and Search Console reconnect-required records from the previous completed UTC day, with current verified primary email, project access, suppression, entitlement, exact source and related-episode deduplication checks.") }}</p>
+      <p>{{ t("Saving daily intent does not directly schedule or send mail, run paid analysis or replay old failures. Optional operational digests use selected retained root crawl failure updates, Search Console reconnect-required records and stored rank tracking observations from the previous completed UTC day, with current verified primary email, project access, suppression, entitlement, exact source and related-episode deduplication checks.") }}</p>
       <p>{{ t("Crawl failures are retained operational records, not current incidents or important severity. Integration health is connection/sync metadata, not proof of age-based staleness or live readiness. These families do not establish a confirmed SEO regression.") }}</p>
+      <p>{{ t("Rank tracking alerts compare each new tracked keyword observation with its previous one: a keyword that fell out of the returned top 10 (this does not mean unranked), or one where another of your URLs ranked best instead of its target page. Ranks are sampled observations, not Search Console averages, and this family never requests new rank checks.") }}</p>
       @if (busy()) { <p role="status" class="is-loading">{{ t("Checking your own alert preference.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (saved(); as preference) {
@@ -38,6 +41,8 @@ const families: Family[] = ['crawl_failure', 'integration_health'];
               (change)="editFamily('crawl_failure', $any($event.target).checked)" /> {{ t("Retained crawl failures") }}</label>
             <label><input type="checkbox" name="integration_health" [checked]="selected().includes('integration_health')"
               (change)="editFamily('integration_health', $any($event.target).checked)" /> {{ t("Integration connection/sync health") }}</label>
+            <label><input type="checkbox" name="rank_tracking" [checked]="selected().includes('rank_tracking')"
+              (change)="editFamily('rank_tracking', $any($event.target).checked)" /> {{ t("Rank tracking alerts: fell out of the returned top 10 (not unranked), outranked by another of your URLs") }}</label>
           </fieldset>
           <p>{{ t("Daily intent requires at least one selected family. Off may retain selections; no optional alert mail is authorized while off.") }}</p>
           <button type="submit" [disabled]="busy()">{{ t("Save my alert preference") }}</button>
@@ -115,7 +120,7 @@ export class ProjectAlertPreference implements OnChanges, OnDestroy {
   }
 
   familyNames(values: Family[]) {
-    return values.map(value => this.t(value === 'crawl_failure' ? 'retained crawl failures' : 'integration health')).join(', ') || this.t('none');
+    return values.map(value => this.t(familyLabels[value])).join(', ') || this.t('none');
   }
 
   async load() {
@@ -205,7 +210,7 @@ function readPreference(body: Record<string, unknown>, project: number): Prefere
       || row['channel'] !== 'email' || row['delivery_state'] !== 'rollout_off' && row['delivery_state'] !== 'enabled_optional'
       || row['frequency'] !== 'off' && row['frequency'] !== 'daily'
       || !Number.isSafeInteger(row['revision']) || Number(row['revision']) < 0 || Number(row['revision']) >= 2 ** 31
-      || !Array.isArray(selected) || selected.length > 2
+      || !Array.isArray(selected) || selected.length > families.length
       || selected.some(family => typeof family !== 'string' || !families.includes(family as Family))
       || selected.join(',') !== families.filter(family => selected.includes(family)).join(',')
       || row['frequency'] === 'daily' && !selected.length
@@ -227,7 +232,10 @@ const alertTurkish: Readonly<Record<string, string>> = {
   "Unknown transport outcome; no replay": "İletim sonucu bilinmiyor; tekrar gönderilmez",
   "Your optional project alert preference": "İsteğe bağlı proje uyarısı tercihiniz",
   "This setting belongs only to you in this project, independently of weekly summaries and optional analytics. It does not change required account, security or billing notices.": "Bu ayar, haftalık özetlerden ve isteğe bağlı analizlerden bağımsız olarak bu projede yalnızca size aittir. Zorunlu hesap, güvenlik veya faturalandırma bildirimlerini değiştirmez.",
-  "Saving daily intent does not directly schedule or send mail, run paid analysis or replay old failures. Optional operational digests use selected retained root crawl failure updates and Search Console reconnect-required records from the previous completed UTC day, with current verified primary email, project access, suppression, entitlement, exact source and related-episode deduplication checks.": "Günlük niyeti kaydetmek doğrudan e-posta planlamaz veya göndermez, ücretli analiz çalıştırmaz veya eski hataları tekrarlamaz. İsteğe bağlı operasyon özetleri, önceki tamamlanmış UTC günündeki seçili saklanmış temel tarama hatası güncellemelerini ve Search Console yeniden bağlantı gerektiren kayıtlarını kullanır; güncel doğrulanmış birincil e-posta, proje erişimi, gönderim engelleme, kullanım hakkı, tam kaynak ve ilgili olayın tekrarını önleme kontrolleri uygulanır.",
+  "Saving daily intent does not directly schedule or send mail, run paid analysis or replay old failures. Optional operational digests use selected retained root crawl failure updates, Search Console reconnect-required records and stored rank tracking observations from the previous completed UTC day, with current verified primary email, project access, suppression, entitlement, exact source and related-episode deduplication checks.": "Günlük niyeti kaydetmek doğrudan e-posta planlamaz veya göndermez, ücretli analiz çalıştırmaz veya eski hataları tekrarlamaz. İsteğe bağlı operasyon özetleri, önceki tamamlanmış UTC günündeki seçili saklanmış temel tarama hatası güncellemelerini, Search Console yeniden bağlantı gerektiren kayıtlarını ve saklanmış sıra takibi gözlemlerini kullanır; güncel doğrulanmış birincil e-posta, proje erişimi, gönderim engelleme, kullanım hakkı, tam kaynak ve ilgili olayın tekrarını önleme kontrolleri uygulanır.",
+  "Rank tracking alerts compare each new tracked keyword observation with its previous one: a keyword that fell out of the returned top 10 (this does not mean unranked), or one where another of your URLs ranked best instead of its target page. Ranks are sampled observations, not Search Console averages, and this family never requests new rank checks.": "Sıra takibi uyarıları, izlenen her anahtar kelimenin yeni gözlemini bir öncekiyle karşılaştırır: dönen ilk 10 sonuçtan düşen bir anahtar kelime (bu, sıralanmadığı anlamına gelmez) veya hedef sayfası yerine başka bir URL'nizin en iyi sırada yer aldığı bir anahtar kelime. Sıralar örneklenmiş gözlemlerdir, Search Console ortalamaları değildir; bu kaynak ailesi hiçbir zaman yeni sıra kontrolü istemez.",
+  "Rank tracking alerts: fell out of the returned top 10 (not unranked), outranked by another of your URLs": "Sıra takibi uyarıları: dönen ilk 10 sonuçtan düştü (sıralanmadı anlamına gelmez), başka bir URL'niz hedef sayfanın önüne geçti",
+  "rank tracking alerts": "sıra takibi uyarıları",
   "Crawl failures are retained operational records, not current incidents or important severity. Integration health is connection/sync metadata, not proof of age-based staleness or live readiness. These families do not establish a confirmed SEO regression.": "Tarama hataları saklanmış operasyon kayıtlarıdır; güncel olaylar veya önemli ciddiyet düzeyi değildir. Entegrasyon sağlığı bağlantı/senkronizasyon meta verisidir; yaşa bağlı eskime veya canlı hazırlık kanıtı değildir. Bu kaynak aileleri doğrulanmış SEO gerilemesini kanıtlamaz.",
   "Checking your own alert preference.": "Kendi uyarı tercihiniz kontrol ediliyor.",
   "Saved alert email frequency:": "Kaydedilmiş uyarı e-posta sıklığı:",

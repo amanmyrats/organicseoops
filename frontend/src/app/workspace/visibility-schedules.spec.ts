@@ -18,6 +18,26 @@ class RepeatApi {
     selection: { model_identifier: 'synthetic-native', visibility: { revision: 1, prompt: { text: 'Exact human <script>text</script>' } } },
     expires_at: '2026-10-09T00:00:00Z', next_run_at: null as string | null, last_run_at: null, queued_occurrences: 0,
     skipped_occurrences: 0, attempted_units: 0, blocked_reason: '', last_error_category: '', job_ids: [] as number[] };
+  estimates: Record<string, unknown>[] = []; estimateReply: ApiResult | Promise<ApiResult> | null = null;
+  commercial: Record<string, unknown> = { available: true, kind: 'trial', starts_at: '2026-09-28T00:00:00+00:00', ends_at: '2026-10-12T00:00:00+00:00',
+    unit_limit: 10, used_units: 3, remaining_units: 7, occurrences_in_window: 2, occurrences_after_window: 0, runs_out_at: null };
+  visibilityScheduleEstimate(_org: number, project: number, data: Record<string, unknown>): Promise<ApiResult> {
+    this.estimates.push(data);
+    if (this.estimateReply) return Promise.resolve(this.estimateReply);
+    return Promise.resolve({ status: 200, body: { project_id: project, estimate: { method: 'visibility-repeat-estimate-v1',
+      as_of: '2026-10-02T00:00:00+00:00', live_verified: false,
+      cost: { currency: 'USD', basis: 'app_conservative_ceiling_not_invoice', model_identifier: 'synthetic-native',
+        pricing_verified_at: '2026-10-01T00:00:00+00:00', input_price_usd_per_million: '1', output_price_usd_per_million: '2',
+        per_request_estimated_max_usd: '0.0012', per_request_max_cost_usd: '0.01', possible_estimated_max_usd: '0.0024',
+        authorized_estimated_max_usd: '0.0024', minimum_total_max_cost_usd: '0.02' },
+      occurrences: { interval_minutes: 1440, lifetime_days: 7, authorized: 2, possible_if_enabled_now: 2,
+        first_at: '2026-10-03T00:00:00+00:00', last_at: '2026-10-04T00:00:00+00:00' },
+      usage: { provider: 'ai', units_per_occurrence: 1, units_if_enabled_now: 2, commercial: this.commercial,
+        internal_month: { starts_on: '2026-10-01', ends_at: '2026-11-01T00:00:00+00:00', scopes: ['organization', 'project', 'provider'].map((scope) => ({
+          scope, unit_limit: 40, used_units: scope === 'project' ? 39 : 5, remaining_units: scope === 'project' ? 1 : 35,
+          occurrences_in_window: 2, occurrences_after_window: 0, runs_out_at: scope === 'project' ? '2026-10-04T00:00:00+00:00' : null })) },
+        runs_out_at: '2026-10-04T00:00:00.123456+00:00', limited_by: 'internal_project' }, rules: ['Server English rule'] } } });
+  }
   projectOnboarding(org: number, project: number) { return Promise.resolve({ status: 200, body: {
     project: { id: project, organization_id: org, name: 'Synthetic project ' + project, role: this.role } } }); }
   visibilitySamples(_org: number, project: number) { return Promise.resolve({ status: 200, body: { project_id: project,
@@ -133,6 +153,8 @@ describe('Private finite opt-in API-text repeats', () => {
   it('keeps member/viewer commands absent and clears late/foreign states on route reuse', async () => {
     api.role = 'member'; const { harness, component } = await screen();
     expect(harness.routeNativeElement!.querySelector('form')).toBeNull();
+    expect(harness.routeNativeElement!.querySelector('.repeat-estimate')).toBeNull();
+    await component.estimate(document.createElement('form')); expect(api.estimates).toEqual([]);
     await component.change(component.schedules()[0], true); expect(api.requests.filter((row) => row.data).length).toBe(0);
     api.role = 'owner'; await component.load();
     let resolve!: (value: ApiResult) => void; api.pending = new Promise((done) => resolve = done);
@@ -142,6 +164,52 @@ describe('Private finite opt-in API-text repeats', () => {
     await harness.fixture.whenStable(); harness.detectChanges(); expect(component.schedules()).toEqual([]);
     expect(harness.routeNativeElement!.textContent).not.toContain('Exact human <script>text</script>');
     expect(component.uncertain()).toBe(false);
+  });
+  it.each(['en', 'tr'] as const)('estimates with the exact four estimate fields and no write, drops it on input change or late reply, and fills the minimum total for save in %s', async (language) => {
+    const { harness, component } = await screen(language); const form = fill(harness, component); const root = harness.routeNativeElement!;
+    const total = form.elements.namedItem('total_max_cost_usd') as HTMLInputElement; total.value = '';
+    const estimateButton = () => form.querySelector<HTMLButtonElement>('.repeat-estimate > button')!;
+    const settle = async () => { await harness.fixture.whenStable(); harness.detectChanges(); };
+    estimateButton().click(); await settle();
+    expect(api.estimates).toEqual([{ sample: api.sample, interval_minutes: 1440, max_occurrences: 2, lifetime_days: 7 }]);
+    expect(api.requests.filter((row) => row.data)).toEqual([]);
+    const text = root.querySelector('.estimate-result')!.textContent!.replace(/\s+/g, ' ');
+    for (const part of language === 'tr'
+      ? ['tahmini üst sınır, fatura değil', 'en fazla 2', 'Proje aylık üst sınırı', 'Deneme hakkı', 'tahmin edilmez', 'ilk sınır: Proje aylık üst sınırı']
+      : ['estimated ceiling, not an invoice', 'at most 2', 'Project monthly ceiling', 'Trial allowance', 'not forecast', 'first limit: Project monthly ceiling'])
+      expect(text).toContain(part);
+    for (const part of ['0.0012', '0.0024', '7/10', '1/40', '2026-10-04T00:00:00+00:00', '2026-10-03T00:00:00+00:00']) expect(text).toContain(part);
+    expect(root.querySelector('.estimate-time')!.textContent!.trim()).toBe('2026-10-04T00:00:00.123456+00:00');
+    expect(text).not.toContain('Server English rule');
+    const fillButton = [...root.querySelectorAll<HTMLButtonElement>('.estimate-result button')].at(-1)!;
+    expect(fillButton.type).toBe('button'); fillButton.click(); await settle();
+    expect(total.value).toBe('0.02'); total.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    expect(component.estimateResult()).not.toBeNull(); expect(api.requests.filter((row) => row.data)).toEqual([]);
+    const interval = form.elements.namedItem('interval_minutes') as HTMLInputElement; interval.value = '2880';
+    interval.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    expect(component.estimateResult()).toBeNull(); expect(root.querySelector('.estimate-result')).toBeNull();
+    interval.value = '1440'; interval.dispatchEvent(new Event('input', { bubbles: true }));
+    let resolve!: (value: ApiResult) => void; api.estimateReply = new Promise((done) => resolve = done);
+    estimateButton().click(); harness.detectChanges(); expect(component.estimating()).toBe(true);
+    (form.elements.namedItem('max_cost_usd') as HTMLInputElement).dispatchEvent(new Event('change', { bubbles: true }));
+    resolve((await new RepeatApi().visibilityScheduleEstimate(7, 9, {}))); await settle();
+    expect(component.estimateResult()).toBeNull(); expect(component.estimateError()).toBe(''); expect(component.estimating()).toBe(false);
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle();
+    expect(api.requests.filter((row) => row.data).map((row) => row.data!['total_max_cost_usd'])).toEqual(['0.02']);
+  });
+  it('shows an unavailable allowance reason instead of zero units and keeps 409 and mismatched estimates out', async () => {
+    const { harness, component } = await screen(); const form = fill(harness, component); const root = harness.routeNativeElement!;
+    const run = async () => { await component.estimate(form); harness.detectChanges(); };
+    api.commercial = { available: false, reason: 'billing_review_hold' }; await run();
+    const text = root.querySelector('.estimate-result')!.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('Commercial allowance unavailable: billing review hold'); expect(text).not.toContain('Trial allowance');
+    api.estimateReply = { status: 409, body: { message: 'Server English detail', code: 'repeat_estimate_unavailable' } }; await run();
+    expect(component.estimateResult()).toBeNull();
+    expect(root.querySelector('.estimate-error')!.textContent).toBe('Estimate unavailable: check the reviewed prompt, model, account, cadence and occurrences (total at most 100 USD).');
+    expect(root.textContent).not.toContain('Server English detail');
+    api.estimateReply = null; const foreign = await api.visibilityScheduleEstimate(7, 10, {}); api.estimateReply = foreign; await run();
+    expect(component.estimateResult()).toBeNull(); expect(component.estimateError()).toBe('Estimate unavailable. Refresh current role and choices, then try again.');
+    expect(api.requests.filter((row) => row.data)).toEqual([]);
   });
   it('does not acknowledge a foreign or changed repeat decision as success', async () => {
     const { component } = await screen();

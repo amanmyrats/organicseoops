@@ -342,8 +342,9 @@ class CustomerInventoryTests(TransactionTestCase):
             details__kind="bounded_archive").exists())
 
     def test_deep_numeric_artifact_parts_remain_accessible_when_single_zip_is_over_limit(self):
-        for index in range(1005):
-            with project_artifact_barrier(self.project.organization_id, shared=True):
+        # One admission for the whole fixture: each barrier opens its own DB session.
+        with project_artifact_barrier(self.project.organization_id, shared=True):
+            for index in range(1005):
                 save_project_artifact(project=self.project, content=f'{{"item":{index}}}'.encode(),
                                       content_type="application/json", key_stem=f"{index:032x}")
         client = Client()

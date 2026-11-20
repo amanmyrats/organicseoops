@@ -77,6 +77,34 @@ describe('Independent own-project optional alert intent', () => {
     expect(api.projectAlertPreference).toHaveBeenCalledTimes(reads);
   });
 
+  it.each(['en', 'tr'] as const)('reads, labels and saves the rank tracking family in canonical order (%s)', async (language) => {
+    const { api, fixture, component } = setup();
+    fixture.componentRef.setInput('language', language);
+    api.projectAlertPreference.mockResolvedValue(response('daily', 1, ['rank_tracking']));
+    await component.load(); fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(component.saved()?.source_families).toEqual(['rank_tracking']); expect(component.error()).toBe('');
+    expect(element.querySelector<HTMLInputElement>('[name="rank_tracking"]')!.checked).toBe(true);
+    expect(element.textContent).toContain(language === 'tr' ? 'sıra takibi uyarıları' : 'rank tracking alerts');
+    expect(element.textContent).toContain(language === 'tr' ? 'sıralanmadığı anlamına gelmez' : 'this does not mean unranked');
+    expect(element.textContent).toContain(language === 'tr' ? 'saklanmış sıra takibi gözlemlerini' : 'stored rank tracking observations');
+    expect(element.querySelector('[name="rank_tracking"]')!.closest('label')!.textContent)
+      .toContain(language === 'tr' ? 'başka bir URL\'niz hedef sayfanın önüne geçti' : 'outranked by another of your URLs');
+    element.querySelector<HTMLInputElement>('[name="crawl_failure"]')!.click();
+    expect(component.selected()).toEqual(['crawl_failure', 'rank_tracking']);
+    element.querySelector<HTMLInputElement>('[name="integration_health"]')!.click();
+    expect(component.selected()).toEqual(['crawl_failure', 'integration_health', 'rank_tracking']);
+    api.saveProjectAlertPreference.mockResolvedValue(response('daily', 2, ['crawl_failure', 'integration_health', 'rank_tracking']));
+    await component.save(new Event('submit'));
+    expect(api.saveProjectAlertPreference).toHaveBeenCalledWith(7, 9, 'daily', ['crawl_failure', 'integration_health', 'rank_tracking'], 1);
+    expect(component.saved()?.revision).toBe(2); expect(component.error()).toBe('');
+    for (const invalid of [response('off', 1, ['rank_tracking', 'crawl_failure']),
+      response('off', 1, ['crawl_failure', 'integration_health', 'rank_tracking', 'rank_tracking'])]) {
+      api.projectAlertPreference.mockResolvedValue(invalid); await component.load();
+      expect(component.saved()).toBeNull(); expect(component.error()).toContain('unavailable');
+    }
+  });
+
   it('clones responses and choices; rejects exact envelope/family/channel/revision/availability violations', async () => {
     const { api, component } = setup();
     const original = response('off', 1, ['integration_health']);

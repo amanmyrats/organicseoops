@@ -61,12 +61,14 @@ def project_findings(request, organization_id, project_id):
         source_passive_resource__isnull=True, source_passive_tls__isnull=True, source_passive_redirect__isnull=True,
         source_passive_redirect_chain__isnull=True).select_related("source_metric__import_run__connection",
         "source_indexation", "source_diagnostics__crawl_run__job__actor", "source_performance__job__actor",
-        "source_ga4_landing__job", "source_ga4_landing__connection")
+        "source_ga4_landing__job", "source_ga4_landing__connection", "source_backlink",
+        "source_api_page__job", "source_api_page__connection")
                     .order_by("-detected_at", "-pk")[:51])
     reviews = {item.finding_id: item for item in Opportunity.objects.filter(finding__in=findings[:50], project=project)
                .order_by("finding_id", "-revision").distinct("finding_id")}
     rows = []
     indexation_reports = {}
+    backlink_confirmed = {}
     for finding in findings[:50]:
         source = finding.source_metric
         current = False
@@ -97,6 +99,12 @@ def project_findings(request, organization_id, project_id):
         elif finding.source_ga4_landing_id:
             from .ga4_findings import ga4_finding_current
             current = ga4_finding_current(project=project, finding=finding)
+        elif finding.source_api_page_id:
+            from .gsc_opportunity_findings import gsc_finding_current
+            current = gsc_finding_current(project=project, finding=finding)
+        elif finding.source_backlink_id:
+            from .backlink_broken import broken_backlink_finding_current
+            current = broken_backlink_finding_current(project=project, finding=finding, confirmed=backlink_confirmed)
         review = reviews.get(finding.pk)
         rows.append({"id": finding.pk, "detector": finding.detector,
                      "method_version": finding.method_version, "subject": finding.subject,
@@ -105,6 +113,8 @@ def project_findings(request, organization_id, project_id):
                      "source_diagnostics_id": finding.source_diagnostics_id,
                      "source_performance_id": finding.source_performance_id,
                      "source_ga4_landing_id": finding.source_ga4_landing_id,
+                     "source_api_page_id": finding.source_api_page_id,
+                     "source_backlink_id": finding.source_backlink_id,
                      "source_import_id": source.import_run_id if source else None,
                      "source_connection_id": source.import_run.connection_id if source else None,
                      "source_current": current, "confidence": finding.confidence,
@@ -273,6 +283,36 @@ def project_performance_findings(request, organization_id, project_id, observati
     return _response({"project_id": project.pk, "observation_id": observation_id,
                       "finding_ids": [finding.pk for finding in findings],
                       "truncated_candidates": truncated,
+                      "status": "recorded_candidate_evidence_not_prioritized"}, HTTPStatus.CREATED)
+
+
+@require_POST
+def project_gsc_opportunity_findings(request, organization_id, project_id, connection_id):
+    """C09.2b: record one title/meta review candidate from a stored Search Console API opportunity row."""
+    from .gsc_opportunity_findings import record_gsc_opportunity_finding
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _error("Authentication required.", HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    if project is None:
+        return _error("Project not found.", HTTPStatus.NOT_FOUND)
+    try:
+        require_project_action(project=project, user=request.user, action=Action.MANAGE_PROJECT)
+    except PermissionDenied:
+        return _error("You cannot record findings for this project.", HTTPStatus.FORBIDDEN)
+    if not IntegrationConnection.objects.filter(pk=connection_id, project=project,
+                                                provider="google_search_console").exists():
+        return _error("Source not found.", HTTPStatus.NOT_FOUND)
+    if not ratelimit.consume(request, action="finding_materialize", user=request.user):
+        return _error("Finding requests are temporarily limited.", HTTPStatus.TOO_MANY_REQUESTS)
+    try:
+        data = _payload(request, {"kind", "key", "days"})
+        finding = record_gsc_opportunity_finding(project=project, actor=request.user, connection_id=connection_id,
+                                                 kind=data["kind"], key=data["key"], window=data["days"])
+    except PermissionDenied:
+        return _error("Source authorization changed.", HTTPStatus.FORBIDDEN)
+    except ValidationError:
+        return _error("Choose a current opportunity row from a fully synced window.", HTTPStatus.CONFLICT)
+    return _response({"project_id": project.pk, "connection_id": connection_id, "finding_id": finding.pk,
                       "status": "recorded_candidate_evidence_not_prioritized"}, HTTPStatus.CREATED)
 
 

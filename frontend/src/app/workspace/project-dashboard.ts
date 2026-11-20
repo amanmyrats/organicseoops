@@ -7,6 +7,9 @@ import { AccountApi } from '../account/account-api';
 import { SearchPerformance } from './search-performance';
 import { environment } from '../../environments/environment';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { BAND_LABELS, pick } from './site-health-copy';
+import { SetupCard } from './setup-card';
+import { buildSetupSteps, canReadVerifications, SetupRaw, SetupStep } from './setup-progress';
 
 type Source = { id: number; provider: string; state: string; scope_current: boolean; data_status?: string;
   latest_import?: { status: string; coverage_state: string; date_end: string; source_completeness: string } | null;
@@ -17,10 +20,36 @@ type Finding = { id: number; subject: string; detector: string; method_version: 
 type Action = { action_id: string; state: string; action_kind: string; source_current: boolean;
   affected_urls: string[]; acceptance_criteria: string; implemented_at: string | null };
 type Local = { location_label: string; eligibility: string; source_current: boolean };
+/** Latest stored site health score (C01.4c); `score`/`band` are already effective under current suppressions. */
+type HealthScore = { score: number | null; band: string; exact: boolean; completed_at: string | null };
+type Health = { latest: HealthScore | null; previous: HealthScore | null; newer_unscored: boolean };
+const HEALTH_METHOD = 'site-health-v1';
+const HEALTH_BANDS = ['poor', 'needs_work', 'good', 'excellent', 'not_scored'];
+
+/** Reads the site health list for the dashboard tile; anything malformed or foreign reads as unavailable (null). */
+export function readHealth(body: Record<string, unknown>, project: number): Health | null {
+  const rows = body['snapshots'], unscored = body['unscored_crawls'];
+  if (body['project_id'] !== project || body['method_version'] !== HEALTH_METHOD || !Array.isArray(rows)
+      || !Array.isArray(unscored)) return null;
+  const read = (row: unknown): HealthScore | null => {
+    if (!row || typeof row !== 'object') return null;
+    const item = row as Record<string, unknown>, score = item['score'], completed = item['crawl_completed_at'];
+    if (!(score === null || Number.isSafeInteger(score) && (score as number) >= 0 && (score as number) <= 100)
+        || typeof item['band'] !== 'string' || !HEALTH_BANDS.includes(item['band'])
+        || typeof item['score_exact'] !== 'boolean' || !(completed === null || typeof completed === 'string')) return null;
+    return { score: score as number | null, band: item['band'], exact: item['score_exact'], completed_at: completed as string | null };
+  };
+  const latest = rows.length ? read(rows[0]) : null, previous = rows.length > 1 ? read(rows[1]) : null;
+  if (rows.length && !latest || rows.length > 1 && !previous) return null;
+  const newest = unscored[0] as Record<string, unknown> | undefined;
+  const newestAt = newest && typeof newest['crawl_completed_at'] === 'string' ? Date.parse(newest['crawl_completed_at']) : NaN;
+  const latestAt = latest?.completed_at ? Date.parse(latest.completed_at) : NaN;
+  return { latest, previous, newer_unscored: !Number.isNaN(newestAt) && (Number.isNaN(latestAt) || newestAt > latestAt) };
+}
 
 @Component({
   selector: 'app-project-dashboard',
-  imports: [RouterLink, SearchPerformance],
+  imports: [RouterLink, SearchPerformance, SetupCard],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="dashboard-title">
       <h1 id="dashboard-title">{{ t("Dashboard") }}</h1>
@@ -28,10 +57,11 @@ type Local = { location_label: string; eligibility: string; source_current: bool
       @if (loading()) { <p role="status" class="is-loading">{{ t("Loading this project's evidence. Earlier project data is cleared.") }}</p> }
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
-        <p class="dash-lead"><strong lang="">{{ projectName() }}</strong>. {{ t("Current source observations, human priorities and actions appear separately. No composite SEO score, universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.") }}</p>
+        <p class="dash-lead"><strong lang="">{{ projectName() }}</strong>. {{ t("Current source observations, human priorities and actions appear separately. The site health score covers technical crawl issues only, with its formula on the Site health page; no universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.") }}</p>
         <p class="dash-access">{{ t("Organization access:") }} <span class="status-pill" [class.is-success]="accessState() === 'active'" [class.is-warning]="accessState() && accessState() !== 'active'" lang="en">{{ accessState() || 'unavailable' }}</span></p>
         <p class="dash-access-note">{{ t("Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.") }}</p>
         @if (accessError()) { <p role="alert" class="alert alert-warning">{{ t("Entitlement state unavailable; do not assume this project can launch work.") }}</p> }
+        <app-setup-card [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [steps]="setupSteps()" />
         <ul class="metric-grid dash-metrics" [attr.aria-label]="t('Project at a glance')">
           <li class="metric-tile"><span class="metric-label">{{ t("Current sources") }}</span>
             <span class="metric-value">{{ sourceError() ? '—' : currentSourceCount() + ' / ' + sources().length }}</span>
@@ -45,6 +75,20 @@ type Local = { location_label: string; eligibility: string; source_current: bool
           <li class="metric-tile"><span class="metric-label">{{ t("Local reviews") }}</span>
             <span class="metric-value">{{ localError() ? '—' : locals().length }}</span>
             <span class="metric-hint">{{ t(localError() ? 'Unavailable, not zero' : 'User-entered locations') }}</span></li>
+          <li class="metric-tile dash-health"><span class="metric-label">{{ t("Site health") }}</span>
+            <span class="metric-value">@if (healthScore() !== null) { {{ healthScore() }}<span class="dash-health-max"> / 100</span> } @else { — }</span>
+            @if (healthError()) { <span class="metric-hint">{{ t("Unavailable, not zero") }}</span> }
+            @else if (!healthLatest()) { <span class="metric-hint">{{ t("No crawl scored yet. This is not a clean result.") }}</span> }
+            @else {
+              <span class="metric-hint dash-health-meta">
+                <span [class]="'status-pill ' + bandClass(healthLatest()!.band)">{{ bandLabel(healthLatest()!.band) }}</span>
+                @if (healthDelta(); as delta) { <span class="dash-health-delta">{{ delta }}</span> }
+              </span>
+              @if (healthLatest()!.score === null) { <span class="metric-hint">{{ t("No page was evaluated in the latest scored crawl. This is not a clean result.") }}</span> }
+              @if (!healthLatest()!.exact) { <span class="metric-hint">{{ t("Approximate: an older stored crawl lists only part of its affected URLs.") }}</span> }
+              @if (health()!.newer_unscored) { <span class="metric-hint">{{ t("A newer crawl has no score yet. Shown: crawl completed") }} {{ when(healthLatest()!.completed_at) }}.</span> }
+            }
+            <a class="dash-health-link" [routerLink]="['/app/site-health', organizationId, projectId]">{{ t("Open site health") }}</a></li>
         </ul>
         @if (!sourceError()) {
           <section class="card dash-perf" [attr.aria-labelledby]="searchSource() ? 'sp-title-' + searchSource()!.id : 'dash-perf-title'">
@@ -205,6 +249,10 @@ type Local = { location_label: string; eligibility: string; source_current: bool
     .dash-perf { display: grid; gap: var(--space-4); margin: 0 0 var(--space-8); }
     .dash-perf h2 { margin: 0; font-size: var(--text-lg); }
     .dash-perf-link { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+    .dash-health-max { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+    .dash-health-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+    .dash-health-delta { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+    .dash-health-link { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
   `,
 })
 export class ProjectDashboard implements OnInit {
@@ -221,6 +269,20 @@ export class ProjectDashboard implements OnInit {
   readonly findingError = signal(false);
   readonly actionError = signal(false);
   readonly localError = signal(false);
+  readonly healthError = signal(false);
+  readonly health = signal<Health | null>(null);
+  /** C06.5a: "Finish setup" facts; empty until the load finishes, cleared on a project change. */
+  readonly setupSteps = signal<SetupStep[]>([]);
+  readonly healthLatest = computed(() => this.health()?.latest ?? null);
+  readonly healthScore = computed(() => this.healthError() ? null : this.healthLatest()?.score ?? null);
+  /** Change vs the previous stored snapshot, both effective under current suppressions; none when either is unscored. */
+  readonly healthDelta = computed(() => {
+    const after = this.healthLatest()?.score, before = this.health()?.previous?.score;
+    if (after === null || after === undefined || before === null || before === undefined) return '';
+    const value = after - before;
+    return value === 0 ? this.t('No change since the previous crawl')
+      : `${value > 0 ? '+' : '−'}${Math.abs(value)} ${this.t('since the previous crawl')}`;
+  });
   readonly sources = signal<Source[]>([]);
   /** The project's Search Console property for the performance card: an active one first. */
   readonly searchSource = computed(() => {
@@ -256,7 +318,8 @@ export class ProjectDashboard implements OnInit {
       this.projectId = Number(params.get('projectId'));
       this.generation++;
       this.projectName.set(''); this.sources.set([]); this.findings.set([]); this.actions.set([]); this.locals.set([]);
-      this.accessState.set(''); this.accessError.set(false);
+      this.accessState.set(''); this.accessError.set(false); this.health.set(null); this.healthError.set(false);
+      this.setupSteps.set([]);
       this.sourceError.set(false); this.findingError.set(false); this.actionError.set(false); this.localError.set(false);
       this.error.set(''); this.loading.set(true);
       this.sourceFilter.set('all'); this.providerFilter.set('all');
@@ -280,7 +343,8 @@ export class ProjectDashboard implements OnInit {
     const generation = ++this.generation;
     this.loading.set(true); this.error.set('');
     this.projectName.set(''); this.sources.set([]); this.findings.set([]); this.actions.set([]); this.locals.set([]);
-    this.accessState.set(''); this.accessError.set(false);
+    this.accessState.set(''); this.accessError.set(false); this.health.set(null); this.healthError.set(false);
+    this.setupSteps.set([]);
     this.sourceError.set(false); this.findingError.set(false);
     this.actionError.set(false); this.localError.set(false); this.findingTruncated.set(false);
     try {
@@ -290,14 +354,28 @@ export class ProjectDashboard implements OnInit {
       if (project.status !== 200 || details?.['id'] !== this.projectId
           || details['organization_id'] !== this.organizationId || typeof details['name'] !== 'string') throw new Error();
       this.projectName.set(details['name']);
-      const [sources, findings, actions, locals, organizations] = await Promise.allSettled([
+      // C06.5a: each setup read fails on its own (a missing or failed read is "unavailable", never a missing step).
+      const raw = async (call: () => Promise<SetupRaw>): Promise<SetupRaw> => { try { return await call(); } catch { return null; } };
+      const canVerify = canReadVerifications(details['role']);
+      const [sources, findings, actions, locals, organizations, health, setupAudit, setupRank, setupVerify] = await Promise.allSettled([
         this.api.projectSources(this.organizationId, this.projectId),
         this.api.projectFindings(this.organizationId, this.projectId),
         this.api.projectActions(this.organizationId, this.projectId),
         this.api.localAssessments(this.organizationId, this.projectId),
         this.api.organizations(),
+        this.api.projectSiteHealth(this.organizationId, this.projectId),
+        raw(() => this.api.firstProjectAudit(this.organizationId, this.projectId)),
+        raw(() => this.api.projectRankTracking(this.organizationId, this.projectId)),
+        canVerify ? raw(() => this.api.originVerifications(this.organizationId, this.projectId)) : Promise.resolve('skipped' as const),
       ]);
       if (generation !== this.generation) return;
+      const settledRaw = (item: PromiseSettledResult<SetupRaw | 'skipped'>) => item.status === 'fulfilled' ? item.value : null;
+      this.setupSteps.set(buildSetupSteps({ project: this.projectId, onboarding: project,
+        sources: sources.status === 'fulfilled' ? sources.value : null,
+        audit: settledRaw(setupAudit) as SetupRaw, rank: settledRaw(setupRank) as SetupRaw, verifications: settledRaw(setupVerify) }));
+      const healthResult = health.status === 'fulfilled' && health.value.status === 200
+        ? readHealth(health.value.body, this.projectId) : null;
+      if (healthResult) this.health.set(healthResult); else this.healthError.set(true);
       if (sources.status === 'fulfilled' && sources.value.status === 200
           && sources.value.body['project_id'] === this.projectId
           && Array.isArray(sources.value.body['sources'])) {
@@ -366,6 +444,14 @@ export class ProjectDashboard implements OnInit {
   filteredActions() {
     return this.actions().filter((item) => this.actionFilter() === 'all' || item.state === this.actionFilter());
   }
+
+  bandLabel(band: string) { return pick(BAND_LABELS, band, this.uiLanguage()) ?? band; }
+  bandClass(band: string) { return band === 'poor' ? 'is-danger' : band === 'needs_work' ? 'is-warning' : band === 'good' || band === 'excellent' ? 'is-success' : ''; }
+  when(value: string | null) {
+    const date = value ? new Date(value) : null;
+    if (!date || Number.isNaN(date.getTime())) return this.t('Date unknown');
+    return `${new Intl.DateTimeFormat(this.uiLanguage() === 'tr' ? 'tr-TR' : 'en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(date)} UTC`;
+  }
 }
 
 const dashboardTurkish: Readonly<Record<string, string>> = {
@@ -393,7 +479,16 @@ const dashboardTurkish: Readonly<Record<string, string>> = {
   "Evidence and action dashboard": "Kanıt ve eylem panosu",
   "Return to organization and project selection": "Kuruluş ve proje seçimine dön",
   "Loading this project's evidence. Earlier project data is cleared.": "Bu projenin kanıtları yükleniyor. Önceki proje verileri temizlendi.",
-  "Current source observations, human priorities and actions appear separately. No composite SEO score, universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.": "Güncel kaynak gözlemleri, insan öncelikleri ve eylemler ayrı gösterilir. Birleşik SEO puanı, evrensel sıralama, garantili sonuç, çıkarımsal dönüşüm veya otomatik düzeltme hesaplanmaz.",
+  "Current source observations, human priorities and actions appear separately. The site health score covers technical crawl issues only, with its formula on the Site health page; no universal rank, guaranteed outcome, inferred conversion or automatic fix is calculated.": "Güncel kaynak gözlemleri, insan öncelikleri ve eylemler ayrı gösterilir. Site sağlığı puanı yalnızca teknik tarama sorunlarını kapsar ve formülü Site sağlığı sayfasındadır; evrensel sıralama, garantili sonuç, çıkarımsal dönüşüm veya otomatik düzeltme hesaplanmaz.",
+  "Site health": "Site sağlığı",
+  "No crawl scored yet. This is not a clean result.": "Henüz puanlanmış tarama yok. Bu, sorunsuz sonuç demek değildir.",
+  "No page was evaluated in the latest scored crawl. This is not a clean result.": "Son puanlanan taramada hiçbir sayfa değerlendirilmedi. Bu, sorunsuz sonuç demek değildir.",
+  "Approximate: an older stored crawl lists only part of its affected URLs.": "Yaklaşık: daha eski bir kayıtlı tarama, etkilenen URL’lerinin yalnızca bir kısmını listeler.",
+  "A newer crawl has no score yet. Shown: crawl completed": "Daha yeni bir taramanın henüz puanı yok. Gösterilen: taramanın tamamlanma tarihi",
+  "Open site health": "Site sağlığını aç",
+  "No change since the previous crawl": "Önceki taramadan bu yana değişiklik yok",
+  "since the previous crawl": "önceki taramadan bu yana",
+  "Date unknown": "Tarih bilinmiyor",
   "Organization access:": "Kuruluş erişimi:",
   "Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.": "Deneme süresinin bitmesi veya salt okunur erişim, kanıtların silinmesi ya da yeni ücretli iş başlatma nedeni değildir.",
   "Entitlement state unavailable; do not assume this project can launch work.": "Yetki durumu kullanılamıyor; bu projenin iş başlatabildiğini varsaymayın.",

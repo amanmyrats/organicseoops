@@ -150,6 +150,7 @@ const overviewTurkish: Record<string, string> = {
   "Project creation is temporarily unavailable. Try again.": "Proje oluşturma geçici olarak kullanılamıyor. Tekrar deneyin.",
   "Project settings saved.": "Proje ayarları kaydedildi.",
   "Project settings could not be saved.": "Proje ayarları kaydedilemedi.",
+  "Project settings could not be saved. Check the origin and aliases. A project that uses the subdomain scope needs a website with a domain name: change its scope on the setup page first.": "Proje ayarları kaydedilemedi. Kök adresi ve takma adları kontrol edin. Alt alan adı kapsamını kullanan bir proje alan adı olan bir web sitesi ister: önce kurulum sayfasında kapsamını değiştirin.",
   "Project settings are temporarily unavailable. Try again.": "Proje ayarları geçici olarak kullanılamıyor. Tekrar deneyin.",
   "Invitation saved, but delivery failed. Reissue it from pending invitations to try again.": "Davet kaydedildi, ancak teslimat başarısız oldu. Tekrar denemek için bekleyen davetlerden yeniden gönderin.",
   "Invitation sent. It expires in seven days and does not create a trial.": "Davet gönderildi. Yedi gün sonra sona erer ve deneme oluşturmaz.",
@@ -814,7 +815,9 @@ export class Overview implements OnInit {
         this.projects.update((items) => items.map((item) => item.id === updated.id ? updated : item));
         this.activeProject.set(updated);
         this.message.set('Project settings saved.');
-      } else this.showError(result.status === 403 ? 'Only an organization owner can change these settings.' : 'Project settings could not be saved.');
+      } else this.showError(result.status === 403 ? 'Only an organization owner can change these settings.'
+        : result.status === 400 ? 'Project settings could not be saved. Check the origin and aliases. A project that uses the subdomain scope needs a website with a domain name: change its scope on the setup page first.'
+        : 'Project settings could not be saved.');
     } catch {
       this.showError('Project settings are temporarily unavailable. Try again.');
     } finally {

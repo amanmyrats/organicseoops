@@ -13,6 +13,12 @@ const appRoutes = ['/app', `/app/dashboard/${org}/${project}`, `/app/onboarding/
   // D462 pages split out of setup: Google sources, findings, crawl/indexation and page speed.
   `/app/search-console/${org}/${project}`, `/app/analytics/${org}/${project}`, `/app/findings/${org}/${project}`,
   `/app/indexation/${org}/${project}`, `/app/page-speed/${org}/${project}`,
+  // CI-01 site health score and issue list.
+  `/app/site-health/${org}/${project}`,
+  // CI-03 rank tracking setup.
+  `/app/rank-tracking/${org}/${project}`,
+  // CI-04 change calendar.
+  `/app/change-calendar/${org}/${project}`,
   // Workspace shell states: tabbed section page with sub-tabs, and organization tabs.
   `/app/competitor-pages/${org}/${project}`, `/app/query-pages/${org}/${project}`, `/app?org=${org}&tab=team`, `/app?org=${org}&tab=settings`];
 const session = process.env.A11Y_SESSION_COOKIE;

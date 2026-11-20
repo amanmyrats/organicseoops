@@ -77,6 +77,41 @@ def _entitlement_denial(*, organization, units, additional_units, reservation=No
     return "paid_units_exhausted" if _units_used(records) + additional_units > PAID_UNIT_LIMIT else ""
 
 
+def allowance_state(*, organization):
+    """Read-only commercial headroom; mirrors `_entitlement_denial` window by window and never reserves."""
+    trial = active_trial_for_policy(organization=organization)
+    if trial is not None:
+        kind, start, end, limit = "trial", trial.started_at, trial.ends_at, trial.unit_limit
+    else:
+        subscription = PaddleSubscription.objects.filter(organization=organization).first()
+        if subscription is None or subscription.verified_at is None:
+            return {"available": False, "reason": "trial_unavailable"}
+        if organization.is_suspended or subscription.environment != settings.PADDLE_ENVIRONMENT:
+            return {"available": False, "reason": "paid_unavailable"}
+        state = paid_access_state(subscription)
+        if state not in {"paid_active", "cancellation_scheduled", "payment_grace"}:
+            return {"available": False, "reason": state if state == "billing_review_hold" else "paid_unavailable"}
+        kind, limit = "paid", PAID_UNIT_LIMIT
+        start = subscription.grace_usage_starts_at or subscription.period_starts_at
+        end = subscription.failed_at + timedelta(days=7) if state == "payment_grace" else subscription.period_ends_at
+    used = _units_used(UsageReservation.objects.filter(organization=organization, created_at__gte=start, created_at__lt=end))
+    return {"available": True, "kind": kind, "starts_at": start, "ends_at": end, "unit_limit": limit,
+            "used_units": used, "remaining_units": max(0, limit - used)}
+
+
+def internal_month_state(*, organization, project, provider, now=None):
+    """Read-only headroom of the internal UTC calendar-month unit ceilings `reserve_usage` enforces."""
+    period_start = (now or timezone.now()).date().replace(day=1)
+    records = UsageReservation.objects.filter(organization=organization, period_start=period_start)
+    rows = []
+    for scope, query, limit in (("organization", records, settings.INTERNAL_ORG_MONTHLY_UNITS),
+                                ("project", records.filter(project=project), settings.INTERNAL_PROJECT_MONTHLY_UNITS),
+                                ("provider", records.filter(provider=provider), settings.INTERNAL_PROVIDER_MONTHLY_UNITS)):
+        used = _units_used(query)
+        rows.append({"scope": scope, "unit_limit": limit, "used_units": used, "remaining_units": max(0, limit - used)})
+    return period_start, rows
+
+
 def reserve_usage(*, job, provider, units):
     if (not isinstance(provider, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", provider)
             or type(units) is not int or not 0 <= units <= settings.INTERNAL_PROJECT_MONTHLY_UNITS):

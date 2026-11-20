@@ -1,5 +1,5 @@
 """Explicit finite repeat authorization over an unchanged D120 prompt revision."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 import re
 
@@ -31,6 +31,76 @@ def repeat_policy(*, sample, interval_minutes, max_occurrences, lifetime_days, t
         raise ValidationError("Choose daily-to-weekly cadence, finite lifetime/occurrences and total estimated exposure covering every slot.")
     return {"method": METHOD, "interval_minutes": interval_minutes, "max_occurrences": max_occurrences,
         "lifetime_days": lifetime_days, "total_max_cost_usd": str(total), "acknowledge_repeat_data_use": True}
+
+
+ESTIMATE_METHOD = "visibility-repeat-estimate-v1"
+ESTIMATE_RULES = (
+    "Nothing is saved, reserved, enabled or sent to a provider; the estimate reflects the moment it was made.",
+    "Each occurrence is one API request and one internal usage unit (provider key \"ai\").",
+    "Per-request USD = the app's conservative ceiling: (prompt bytes + 1,024) × verified input price + output-token limit × verified output price, per 1M tokens. It is not an invoice charge.",
+    "Possible occurrences assume the schedule is saved and enabled now: slots are enable time + k × interval, strictly before the fixed lifetime end, at most the authorized count.",
+    "Each allowance counts only slots inside its current window (commercial trial or paid period; internal UTC calendar month). Slots after a window ends are not forecast.",
+    "Runs out = the first slot that would exceed the window's remaining units if no other job used units; other jobs and schedules use the same units.",
+)
+
+
+def possible_occurrences(*, interval_minutes, lifetime_days, max_occurrences):
+    """Slots k ≥ 1 with k × interval < lifetime, the same strict bound enabling and the due runner apply."""
+    return min(max_occurrences, max(0, -(-lifetime_days * 1440 // interval_minutes) - 1))
+
+
+def _window(slots, *, ends_at, remaining):
+    inside = [slot for slot in slots if slot < ends_at]
+    return {"occurrences_in_window": len(inside), "occurrences_after_window": len(slots) - len(inside),
+            "runs_out_at": inside[remaining].isoformat() if len(inside) > remaining else None}
+
+
+def schedule_estimate(*, project, actor, sample, interval_minutes, max_occurrences, lifetime_days, now=None):
+    """No-write preview of a repeat authorization's cost ceiling and unit forecast (C05.4)."""
+    from .usage import allowance_state, internal_month_state
+    require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
+    validate_collection_input(sample)
+    minimum_total = Decimal(sample["max_cost_usd"]) * max_occurrences if type(max_occurrences) is int else None
+    if minimum_total is None or not 0 < minimum_total <= 100:
+        raise ValidationError("Choose a bounded occurrence count whose total ceiling stays within 100 USD.")
+    repeat_policy(sample=sample, interval_minutes=interval_minutes, max_occurrences=max_occurrences,
+        lifetime_days=lifetime_days, total_max_cost_usd=format(minimum_total, "f"), acknowledge_repeat_data_use=True)
+    model, _account, config = selection_snapshot(project, actor, sample)
+    now = now or timezone.now()
+    possible = possible_occurrences(interval_minutes=interval_minutes, lifetime_days=lifetime_days,
+                                    max_occurrences=max_occurrences)
+    slots = [now + timedelta(minutes=interval_minutes * index) for index in range(1, possible + 1)]
+    per_request = Decimal(config["estimated_max_cost_usd"])
+    allowance = allowance_state(organization=project.organization)
+    if allowance["available"]:
+        allowance = {**allowance, "starts_at": allowance["starts_at"].isoformat(),
+            "ends_at": allowance["ends_at"].isoformat(),
+            **_window(slots, ends_at=allowance["ends_at"], remaining=allowance["remaining_units"])}
+    period_start, internal = internal_month_state(organization=project.organization, project=project, provider="ai", now=now)
+    month_end = datetime(period_start.year + period_start.month // 12, period_start.month % 12 + 1, 1, tzinfo=dt_timezone.utc)
+    internal = [{**row, **_window(slots, ends_at=month_end, remaining=row["remaining_units"])} for row in internal]
+    limits = ([("commercial", allowance["runs_out_at"])] if allowance["available"] else []) + [
+        (f"internal_{row['scope']}", row["runs_out_at"]) for row in internal]
+    first = min((limit for limit in limits if limit[1]), key=lambda limit: limit[1], default=(None, None))
+    return {"method": ESTIMATE_METHOD, "as_of": now.isoformat(), "live_verified": False,
+        "cost": {"currency": "USD", "basis": "app_conservative_ceiling_not_invoice",
+            "model_identifier": config["model_identifier"],
+            "pricing_verified_at": model.pricing_verified_at.isoformat(),
+            "input_price_usd_per_million": config["input_price_usd_per_million"],
+            "output_price_usd_per_million": config["output_price_usd_per_million"],
+            "per_request_estimated_max_usd": format(per_request, "f"),
+            "per_request_max_cost_usd": sample["max_cost_usd"],
+            "possible_estimated_max_usd": format(per_request * possible, "f"),
+            "authorized_estimated_max_usd": format(per_request * max_occurrences, "f"),
+            "minimum_total_max_cost_usd": format(minimum_total, "f")},
+        "occurrences": {"interval_minutes": interval_minutes, "lifetime_days": lifetime_days,
+            "authorized": max_occurrences, "possible_if_enabled_now": possible,
+            "first_at": slots[0].isoformat() if slots else None, "last_at": slots[-1].isoformat() if slots else None},
+        "usage": {"provider": "ai", "units_per_occurrence": 1, "units_if_enabled_now": possible,
+            "commercial": allowance,
+            "internal_month": {"starts_on": period_start.isoformat(), "ends_at": month_end.isoformat(), "scopes": internal},
+            "runs_out_at": first[1], "limited_by": first[0]},
+        "rules": list(ESTIMATE_RULES)}
 
 
 def validate_schedule_snapshot(schedule):

@@ -38,7 +38,8 @@ def _render_report(project, findings, actions, outcomes, content_format):
             or finding.source_passive_redirect_id or finding.source_passive_redirect_chain_id):
             raise PermissionDenied
         source = (finding.source_metric_id or finding.source_api_page_id or finding.source_diagnostics_id
-                  or finding.source_indexation_id or finding.source_performance_id or finding.source_ga4_landing_id)
+                  or finding.source_indexation_id or finding.source_performance_id or finding.source_ga4_landing_id
+                  or finding.source_backlink_id)
         rows.append({"kind": "candidate", "source_id": source, "id": finding.pk,
                      "recorded_at": finding.detected_at.isoformat(), "summary": finding.subject,
                      "method_version": finding.method_version, "confidence": finding.confidence,

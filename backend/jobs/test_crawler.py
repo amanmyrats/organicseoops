@@ -17,11 +17,11 @@ from django.test import TestCase, TransactionTestCase, override_settings
 
 from config.test_foundations import TEST_STORAGES
 from tenancy.artifacts import project_artifact_scope
-from tenancy.models import DomainAlias
+from tenancy.models import DomainAlias, ProjectConfiguration
 from tenancy.services import create_organization, create_project, update_project_configuration
 
 from .crawler import PageParser, execute_crawl_job, queue_crawl, snapshotted_url_parameter_policy
-from .crawling import CrawlScope, FetchResponse
+from .crawling import CrawlScope, FetchDenied, FetchResponse, RedirectHop
 from .models import CrawlPageSnapshot, CrawlRun, JobCancellation, JobStatus, UsageReservation
 from .recovery import reconcile_stuck_crawls
 from .services import dispatch_pending, transition
@@ -42,6 +42,8 @@ class FakeFetcher:
         if before_send:
             before_send(url)
         self.calls.append((url, request_headers or {}))
+        if url not in self.responses and url.endswith("/llms.txt"):
+            return FetchResponse(url=url, status=404, headers={}, body=b"")  # C02.2b end-of-crawl fetch, unless mapped
         response = self.responses[url].pop(0)
         if callable(response):
             response = response()
@@ -103,6 +105,86 @@ class CrawlerTests(TransactionTestCase):
             {"block": 1, "category": "invalid_json"},
             {"block": 21, "category": "block_limit"},
         ])
+
+    def test_crawl_stores_ai_robots_matrix_without_extra_or_ai_agent_requests(self):
+        robots, sitemap = "https://crawl.example.com/robots.txt", "https://crawl.example.com/sitemap.xml"
+        root, blog = "https://crawl.example.com/", "https://crawl.example.com/blog"
+        llms = "https://crawl.example.com/llms.txt"
+        responses = {
+            robots: [response(robots, body=b"User-agent: GPTBot\nDisallow: /\n\nUser-agent: OAI-SearchBot\nAllow: /\n\n"
+                                         b"User-agent: *\nDisallow: /private\nAllow: /\n")],
+            sitemap: [response(sitemap, status=404)],
+            root: [response(root, body=b'<title>Home</title><a href="/private/x">P</a><a href="/blog">B</a>',
+                            headers={"content-type": "text/html"})],
+            blog: [response(blog, body=b"<title>Blog</title>", headers={"content-type": "text/html"})],
+            llms: [response(llms, body=b"# Crawl example\n\n> Docs\n", headers={"content-type": "text/plain"})],
+        }
+        fake = FakeFetcher(None, {})
+
+        def factory(scope):
+            fake.scope = scope
+            fake.responses = {url: list(items) for url, items in responses.items()}
+            return fake
+
+        job = self.queue(key="crawl-ai-robots", page_limit=3)
+        execute_crawl_job(job.pk, fetcher_factory=factory, clock=lambda: 0.0, sleep=lambda _s: None)
+        # Only the crawl's own requests: robots.txt once, no fetch per AI token and no user-agent override;
+        # llms.txt once at the end, outside the page budget (C02.2b).
+        self.assertEqual([url for url, _headers in fake.calls], [robots, sitemap, root, blog, llms])
+        self.assertFalse(any("user-agent" in {key.lower() for key in headers} for _url, headers in fake.calls))
+        run = CrawlRun.objects.get(job=job)
+        self.assertEqual((run.pages_attempted, run.pages.count()), (2, 2))
+        self.assertEqual(run.discovery["llms_txt"], {"method": "llms-txt-v1", "origin": "https://crawl.example.com",
+            "url": llms, "state": "present", "reason": "", "status_code": 200, "final_url": llms, "bytes": 24,
+            "content_type": "text/plain"})
+        matrix = run.discovery["ai_robots"]
+        origin = matrix["origins"][0]
+        self.assertEqual((matrix["method"], origin["origin"], origin["robots_status"], origin["paths"]),
+                         ("ai-robots-v1", "https://crawl.example.com", "available", ["/", "/blog"]))
+        states = {row["agent"]: [cell["state"] for cell in row["cells"]] for row in origin["agents"]}
+        self.assertEqual((states["GPTBot"], states["OAI-SearchBot"], states["ChatGPT-User"]),
+                         (["disallowed"] * 2, ["allowed"] * 2, ["no_rule"] * 2))
+        self.assertEqual(origin["inconsistencies"][0], {"operator": "openai", "path": "/",
+            "allowed": ["OAI-SearchBot", "ChatGPT-User"], "disallowed": ["GPTBot"]})
+
+    def test_llms_txt_fetch_respects_robots_and_never_changes_the_crawl_outcome(self):
+        from .crawler import CrawlStopped
+        from .crawling import FetchError
+        robots, sitemap = "https://crawl.example.com/robots.txt", "https://crawl.example.com/sitemap.xml"
+        root, llms = "https://crawl.example.com/", "https://crawl.example.com/llms.txt"
+        page = response(root, body=b"<title>Home</title>", headers={"content-type": "text/html"})
+        cases = [
+            # robots.txt disallows it for our agent: never fetched.
+            (b"User-agent: *\nDisallow: /llms.txt\n", None, {"state": "robots_disallowed", "status_code": None}),
+            (b"", FetchError("network_error"), {"state": "failed", "reason": "network_error"}),
+            (b"", CrawlStopped("crawl_deadline"), {"state": "not_fetched", "reason": "crawl_deadline"}),
+            (b"", response(llms, status=503), {"state": "failed", "reason": "http_503", "status_code": 503}),
+            # A soft 404: the homepage HTML served at /llms.txt is not an llms.txt file.
+            (b"", response(llms, body=b"<!doctype html><title>Home</title>", headers={"content-type": "text/html"}),
+             {"state": "not_llms_txt", "reason": "html", "status_code": 200}),
+            (b"", None, {"state": "missing", "status_code": 404}),  # unmapped: the fake answers 404
+        ]
+        for index, (robots_body, llms_response, expected) in enumerate(cases):
+            with self.subTest(expected=expected):
+                responses = {robots: [response(robots, body=robots_body) if robots_body else response(robots, status=404)],
+                             sitemap: [response(sitemap, status=404)], root: [page]}
+                if llms_response is not None:
+                    responses[llms] = [llms_response]
+                fake = FakeFetcher(None, {})
+
+                def factory(scope, fake=fake, responses=responses):
+                    fake.scope, fake.responses = scope, responses
+                    return fake
+
+                job = self.queue(key=f"crawl-llms-{index}", page_limit=1)
+                execute_crawl_job(job.pk, fetcher_factory=factory, clock=lambda: 0.0, sleep=lambda _s: None)
+                job.refresh_from_db()
+                run = CrawlRun.objects.get(job=job)
+                self.assertEqual((job.status, job.error_category), (JobStatus.SUCCEEDED, ""))
+                self.assertEqual(job.output["pages_attempted"], 1)
+                stored = run.discovery["llms_txt"]
+                self.assertEqual({key: stored[key] for key in expected}, expected)
+                self.assertEqual(llms in [url for url, _headers in fake.calls], expected["state"] != "robots_disallowed")
 
     def test_crawl_persists_bounded_observations_artifacts_and_links(self):
         root = "https://crawl.example.com/"
@@ -167,6 +249,117 @@ class CrawlerTests(TransactionTestCase):
         self.assertGreaterEqual(now[0], 4)
         with self.assertRaises(ValidationError):
             page.save()
+
+    def set_scope(self, mode, path="", protocol="http_and_https"):
+        ProjectConfiguration.objects.update_or_create(
+            project=self.project, defaults={"scope_mode": mode, "scope_path": path, "scope_protocol": protocol})
+
+    def scoped_factory(self, fake, responses):
+        def factory(scope):
+            fake.scope = scope
+            fake.responses = {url: list(items) for url, items in responses.items()}
+            return fake
+        return factory
+
+    def test_path_scope_seeds_queues_and_persists_only_scoped_pages(self):
+        """C06.2b: robots/sitemaps stay fetchable at the root; seeds, sitemap URLs and links outside the path are
+        never queued or persisted, and those intentional exclusions are not coverage failures."""
+        self.set_scope("path", "/blog")
+        origin = "https://crawl.example.com"
+        with self.assertRaises(ValidationError):
+            queue_crawl(project=self.project, actor=self.owner, seeds=[f"{origin}/about"], page_limit=1,
+                        idempotency_key="outside-path")
+        html = b'<title>Blog</title><a href="/blog/b">B</a><a href="/pricing">P</a><a href="/blogger">X</a>'
+        page = {"content-type": "text/html"}
+        responses = {
+            f"{origin}/robots.txt": [response(f"{origin}/robots.txt", body=b"User-agent: *\nAllow: /\nSitemap: /sitemap.xml\n")],
+            f"{origin}/sitemap.xml": [response(f"{origin}/sitemap.xml", body=(
+                f"<urlset><url><loc>{origin}/blog/a</loc></url><url><loc>{origin}/blogger</loc></url>"
+                f"<url><loc>{origin}/about</loc></url></urlset>").encode())],
+            f"{origin}/blog": [response(f"{origin}/blog", body=html, headers=page)],
+            f"{origin}/blog/a": [response(f"{origin}/blog/a", body=b"<title>A</title>", headers=page)],
+            f"{origin}/blog/b": [response(f"{origin}/blog/b", body=b"<title>B</title>", headers=page)],
+        }
+        fake = FakeFetcher(None, {})
+        job = self.queue(key="path-scope", page_limit=5)
+        self.assertEqual(job.input_snapshot["seeds"], [f"{origin}/blog"])
+        self.assertEqual(job.input_snapshot["seeds"], [CrawlScope.for_project(self.project).seed_url()])
+        self.assertTrue(execute_crawl_job(job.pk, fetcher_factory=self.scoped_factory(fake, responses),
+                                          clock=lambda: 0.0, sleep=lambda _seconds: None))
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.SUCCEEDED)
+        self.assertEqual(job.error_category, "")
+        self.assertEqual(list(job.crawl_run.pages.values_list("requested_url", flat=True)),
+                         [f"{origin}/blog", f"{origin}/blog/a", f"{origin}/blog/b"])
+        fetched = [call[0] for call in fake.calls]
+        self.assertIn(f"{origin}/robots.txt", fetched)
+        self.assertIn(f"{origin}/llms.txt", fetched)
+        self.assertFalse({f"{origin}/about", f"{origin}/blogger", f"{origin}/pricing"} & set(fetched))
+        discovery = job.crawl_run.discovery
+        self.assertEqual(discovery["urls"], [f"{origin}/blog", f"{origin}/blog/a"])
+        self.assertEqual(discovery["outside_scope_urls"], 2)
+        self.assertEqual(discovery["skipped_outside_scope"], 2)
+        self.assertEqual(discovery["scope"]["mode"], "path")
+
+    def test_scope_fetch_boundary_default_parity_subdomains_protocol_and_redirect_out_of_path(self):
+        default = CrawlScope.for_project(self.project)
+        self.assertEqual(default.hosts, frozenset({"crawl.example.com"}))
+        self.assertEqual(default.seed_url(), default.validate_url(self.project.canonical_origin))
+        self.assertEqual(default.validate_url("http://crawl.example.com/x"), "http://crawl.example.com/x")
+        self.assertTrue(default.contains("https://crawl.example.com/a/../b"))  # Pre-C06.2 page set unchanged.
+        with self.assertRaises(FetchDenied):
+            default.validate_url("https://shop.crawl.example.com/")
+
+        self.set_scope("subdomains")
+        scope = CrawlScope.for_project(self.project)
+        self.assertEqual(scope.hosts, default.hosts)  # Snapshot hashes keep the configured hosts.
+        self.assertEqual(scope.validate_url("https://shop.crawl.example.com/x"), "https://shop.crawl.example.com/x")
+        self.assertTrue(scope.contains("https://shop.crawl.example.com/x"))
+        for denied in ("https://evilcrawl.example.com/", "https://example.com/", "https://shop.crawl.example.com:8443/"):
+            with self.assertRaises(FetchDenied):
+                scope.validate_url(denied)
+
+        self.set_scope("domain", protocol="configured_only")
+        scope = CrawlScope.for_project(self.project)
+        self.assertEqual(scope.validate_url("https://crawl.example.com/"), "https://crawl.example.com/")
+        with self.assertRaises(FetchDenied):
+            scope.validate_url("http://crawl.example.com/")
+
+        self.set_scope("path", "/blog")
+        origin = "https://crawl.example.com"
+        moved = FetchResponse(url=f"{origin}/news/moved", status=200, headers={"content-type": "text/html"},
+                              body=b'<title>Other</title><a href="/blog/linked">L</a>',
+                              redirects=(RedirectHop(url=f"{origin}/blog", status=301),))
+        responses = {
+            f"{origin}/robots.txt": [response(f"{origin}/robots.txt", status=404)],
+            f"{origin}/sitemap.xml": [response(f"{origin}/sitemap.xml", status=404)],
+            f"{origin}/blog": [moved],
+        }
+        fake = FakeFetcher(None, {})
+        job = self.queue(key="redirect-out", page_limit=2)
+        self.assertTrue(execute_crawl_job(job.pk, fetcher_factory=self.scoped_factory(fake, responses),
+                                          clock=lambda: 0.0, sleep=lambda _seconds: None))
+        job.refresh_from_db()
+        page = job.crawl_run.pages.get()
+        self.assertEqual((page.requested_url, page.final_url, page.error_category, page.title, page.links),
+                         (f"{origin}/blog", f"{origin}/news/moved", "redirected_outside_scope", "", []))
+        self.assertIsNone(page.raw_artifact_id)
+        self.assertEqual(job.status, JobStatus.FAILED)
+        self.assertNotIn(f"{origin}/blog/linked", [call[0] for call in fake.calls])
+
+    def test_scope_narrowed_after_queueing_cancels_the_crawl_as_scope_revoked(self):
+        """C06.2b2: a queued crawl (or a plain retry) whose stored seeds left the scope stops; it never drops the
+        seeds and ends SUCCEEDED with zero pages."""
+        job = self.queue(key="narrowed", page_limit=2)
+        self.assertEqual(job.input_snapshot["seeds"], ["https://crawl.example.com/"])
+        self.set_scope("path", "/blog")
+        fake = FakeFetcher(None, {})
+        self.assertTrue(execute_crawl_job(job.pk, fetcher_factory=self.scoped_factory(fake, {}),
+                                          clock=lambda: 0.0, sleep=lambda _seconds: None))
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.error_category), (JobStatus.CANCELLED, "scope_revoked"))
+        self.assertFalse(job.crawl_run.pages.exists())
+        self.assertEqual(fake.calls, [])
 
     def test_crawl_applies_snapshotted_parameter_identity_and_per_path_cap(self):
         update_project_configuration(

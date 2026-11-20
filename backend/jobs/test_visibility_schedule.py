@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
 from io import BytesIO
 import json
 import os
@@ -9,6 +10,7 @@ from zipfile import ZipFile
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections
+from django.db.models import F
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -18,12 +20,12 @@ from providers.models import AIModel, AIProviderAccount
 from providers.services import revoke_provider_account
 from tenancy.models import MembershipRole, Organization, OrganizationMembership, OrganizationTrial, ProjectConfiguration
 from . import test_visibility_collection as fixtures
-from .models import JobRun, JobSchedule, JobStatus, JobStep
+from .models import JobRun, JobSchedule, JobStatus, JobStep, UsageReservation
 from .recovery import reconcile_stuck_visibility_samples
 from .services import cancel_job, dispatch_pending, queue_job
 from .visibility_collection import execute_visibility_sample, queue_visibility_sample
-from .visibility_schedule import (create_visibility_schedule, run_due_visibility_schedules, schedule_denial,
-                                  set_visibility_schedule_enabled)
+from .visibility_schedule import (create_visibility_schedule, possible_occurrences, run_due_visibility_schedules,
+                                  schedule_denial, schedule_estimate, set_visibility_schedule_enabled)
 
 
 @override_settings(STORAGES=TEST_STORAGES, CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
@@ -249,6 +251,75 @@ class VisibilityScheduleTests(TransactionTestCase):
         self.assertEqual(len(groups), 2)
         self.assertEqual({group["repeat_policy"]["method"] if group["repeat_policy"] else "manual" for group in groups},
                          {"manual", "visibility-repeat-schedule-v1"})
+
+    def test_estimate_slots_cost_and_allowance_windows_without_writes(self):
+        from .usage import _entitlement_denial, allowance_state
+        for (interval, lifetime, maximum), expected in (((1440, 7, 30), 6), ((1440, 7, 2), 2), ((1500, 7, 30), 6),
+                                                        ((10080, 7, 5), 0), ((1440, 1, 1), 0)):
+            self.assertEqual(possible_occurrences(interval_minutes=interval, lifetime_days=lifetime, max_occurrences=maximum), expected)
+        with patch("jobs.services.dispatch_pending"):
+            queue_visibility_sample(project=self.project, actor=self.owner, data=self.sample_data, idempotency_key="estimate-used-unit")
+        state = allowance_state(organization=self.project.organization)
+        self.assertEqual((state["kind"], state["used_units"], state["remaining_units"]), ("trial", 1, state["unit_limit"] - 1))
+        self.assertEqual(_entitlement_denial(organization=self.project.organization, units=1, additional_units=state["remaining_units"]), "")
+        self.assertEqual(_entitlement_denial(organization=self.project.organization, units=1,
+                                             additional_units=state["remaining_units"] + 1), "trial_units_exhausted")
+        counts = (JobSchedule.objects.count(), JobRun.objects.count(), UsageReservation.objects.count())
+        now = timezone.now().replace(day=10, hour=12, minute=0, second=0, microsecond=0)
+        # A mid-month clock keeps every slot inside the reservation's UTC month; the trial is still read at real time.
+        options = dict(project=self.project, actor=self.owner, sample=self.sample_data, interval_minutes=1440,
+                       max_occurrences=3, lifetime_days=7, now=now)
+        with override_settings(INTERNAL_PROJECT_MONTHLY_UNITS=2):
+            estimate = schedule_estimate(**options)
+        cost, occurrences, usage = estimate["cost"], estimate["occurrences"], estimate["usage"]
+        per_request = Decimal(cost["per_request_estimated_max_usd"])
+        self.assertTrue(0 < per_request <= Decimal("0.01"))
+        self.assertEqual((cost["minimum_total_max_cost_usd"], Decimal(cost["possible_estimated_max_usd"])), ("0.03", per_request * 3))
+        self.assertEqual((occurrences["authorized"], occurrences["possible_if_enabled_now"], occurrences["first_at"]),
+                         (3, 3, (now + timedelta(days=1)).isoformat()))
+        self.assertEqual((usage["commercial"]["kind"], usage["commercial"]["remaining_units"], usage["commercial"]["runs_out_at"]),
+                         ("trial", state["remaining_units"], None))
+        project_scope = next(row for row in usage["internal_month"]["scopes"] if row["scope"] == "project")
+        self.assertEqual((project_scope["remaining_units"], project_scope["occurrences_in_window"]), (1, 3))
+        self.assertEqual((usage["runs_out_at"], usage["limited_by"]), ((now + timedelta(days=2)).isoformat(), "internal_project"))
+        self.assertEqual((JobSchedule.objects.count(), JobRun.objects.count(), UsageReservation.objects.count()), counts)
+        OrganizationTrial.objects.filter(organization=self.project.organization).update(ends_at=F("ends_at") + timedelta(seconds=1))
+        estimate = schedule_estimate(**options)
+        self.assertEqual(estimate["usage"]["commercial"], {"available": False, "reason": "trial_unavailable"})
+        self.assertIsNone(estimate["usage"]["limited_by"])
+        for changes in ({"max_occurrences": 31}, {"interval_minutes": 1439}, {"max_occurrences": True},
+                        {"sample": {**self.sample_data, "max_cost_usd": "0.06"}}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                schedule_estimate(**{**options, **changes})
+
+    def test_estimate_api_manager_only_project_scoped_and_no_writes(self):
+        path = f"/api/organizations/{self.project.organization_id}/projects/{self.project.pk}/visibility-schedules/estimate/"
+        body = {"sample": self.sample_data, "interval_minutes": 1440, "max_occurrences": 2, "lifetime_days": 7}
+        browser = Client()
+        def post(data=body, target=path):
+            return browser.post(target, json.dumps(data), content_type="application/json")
+        self.assertEqual(post().status_code, 401)
+        browser.force_login(self.other)
+        self.assertEqual(post().status_code, 404)
+        browser.force_login(self.owner)
+        foreign = f"/api/organizations/{self.foreign_project.organization_id}/projects/{self.foreign_project.pk}/visibility-schedules/estimate/"
+        self.assertEqual(post(target=foreign).status_code, 404)
+        self.assertEqual(browser.get(path).status_code, 405)
+        result = post()
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result["Cache-Control"], "private, no-store")
+        estimate = result.json()["estimate"]
+        self.assertEqual((estimate["method"], estimate["occurrences"]["possible_if_enabled_now"], estimate["live_verified"]),
+                         ("visibility-repeat-estimate-v1", 2, False))
+        self.assertEqual(post({**body, "total_max_cost_usd": "0.02"}).status_code, 409)
+        self.assertEqual(post({**body, "lifetime_days": 31}).status_code, 409)
+        self.assertEqual(post({**body, "sample": {**self.sample_data, "prompt_set_id": self.prompt_set.pk + 9999}}).status_code, 403)
+        self.assertFalse(JobSchedule.objects.exists() or JobRun.objects.exists() or UsageReservation.objects.exists())
+        for role in (MembershipRole.VIEWER, MembershipRole.MEMBER):
+            OrganizationMembership.objects.update_or_create(organization=self.project.organization, user=self.other,
+                                                            defaults={"role": role})
+            browser.force_login(self.other)
+            self.assertEqual(post().status_code, 403, role)
 
     @override_settings(DEBUG=False)
     def test_production_beat_uses_explicit_repeat_path_not_debug_diagnostic(self):

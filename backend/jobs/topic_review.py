@@ -77,6 +77,12 @@ def current_topic_candidate(*, project, actor, snapshot_id, candidate_index):
             ("query", "previous_observation_id", "current_observation_id", "click_change", "impression_change", "search_type"))
             for row in current["candidates"]):
             raise ValidationError("Query candidate no longer matches its exact comparable observations.")
+    elif candidate["kind"] == "ai_visibility_competitors_only":
+        from .visibility_entities import current_competitors_only_candidate
+        selection = snapshot.job.input_snapshot.get("visibility")
+        if selection is None or candidate.get("prompt_set_id") != selection["prompt_set_id"]:
+            raise ValidationError("AI visibility candidate must come from the prompt set selected for this discovery.")
+        current_competitors_only_candidate(project=project, actor=actor, candidate=candidate)
     else:
         raise ValidationError("This topic source is not supported.")
     return snapshot, candidate, config
@@ -87,14 +93,17 @@ def score_topic_components(*, snapshot, candidate_index, candidate, judgments, m
     components = [{"name": name, "score": judgments[name]["score"], "maximum": 3, "basis": "human_judgment_not_measured",
         "note": judgments[name]["note"]} for name in HUMAN_COMPONENTS]
     query = candidate["kind"] == "first_party_query_growth"
+    ai = candidate["kind"] == "ai_visibility_competitors_only"
     components += [
         {"name": "growth", "score": 1 if query else None, "maximum": 1,
-         "basis": "one_point_for_observed_comparable_first_party_growth_not_strength" if query else "unavailable_feed_is_not_trend_measurement",
+         "basis": "one_point_for_observed_comparable_first_party_growth_not_strength" if query
+             else "unavailable_ai_sample_is_not_trend_measurement" if ai else "unavailable_feed_is_not_trend_measurement",
          "click_change": candidate.get("click_change"), "impression_change": candidate.get("impression_change")},
-        {"name": "freshness", "score": None if query or candidate.get("freshness") == "unknown" else 0 if candidate.get("freshness") == "stale" else 1,
-          "maximum": 1, "basis": "provider_reported_date_not_verified_publication_or_current_freshness" if candidate["kind"] == "provider_news_article" else "feed_reported_date_at_collection_not_verified_publication_or_current_freshness",
+        {"name": "freshness", "score": None if query or ai or candidate.get("freshness") == "unknown" else 0 if candidate.get("freshness") == "stale" else 1,
+          "maximum": 1, "basis": "ai_sample_date_is_not_publication_freshness" if ai
+             else "provider_reported_date_not_verified_publication_or_current_freshness" if candidate["kind"] == "provider_news_article" else "feed_reported_date_at_collection_not_verified_publication_or_current_freshness",
          "published_at": candidate.get("published_at")},
-        {"name": "evidence", "score": 1 if query else min(3, len(candidate["source_feeds"])), "maximum": 3,
+        {"name": "evidence", "score": 1 if query else min(3, candidate["competitors_only_samples"] if ai else len(candidate["source_feeds"])), "maximum": 3,
          "basis": "bounded_source_observation_count_not_authority_confidence_or_demand"},
         {"name": "competition", "score": None, "maximum": 3, "basis": "unavailable_no_connected_competition_provider"},
     ]

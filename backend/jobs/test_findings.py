@@ -16,8 +16,9 @@ from django.utils import timezone
 from config.test_foundations import TEST_STORAGES
 from integrations.models import ImportRun, SearchMetricObservation
 from integrations.search_console import queue_search_console_csv_import
+from integrations.query_growth import page_change_signals, query_growth_signals
 from integrations.services import create_connection
-from tenancy.models import MembershipRole, OrganizationMembership, Project
+from tenancy.models import MembershipRole, OrganizationMembership, Project, ProjectConfiguration
 from tenancy.services import create_organization, create_project, update_project
 
 from .findings import record_csv_findings, record_page_change_findings, record_query_change_findings
@@ -670,3 +671,62 @@ class FindingEvidenceTests(TransactionTestCase):
             "current_import_id": current.pk}), content_type="application/json")
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["finding_ids"], [item.pk for item in records])
+
+    def test_page_changes_follow_the_path_scope_and_replay_after_a_scope_change(self):
+        project = Project.objects.create(organization=self.project.organization, name="Scoped page comparison",
+                                         canonical_origin="https://scoped-pages.example")
+        connection = create_connection(project=project, user=self.owner, provider="google_search_console",
+            external_property_id="https://scoped-pages.example/", capabilities=["csv_import", "page_metrics"],
+            available_dimensions=["page"], source_semantics="search_console_performance",
+            source_semantics_version="csv-v1", timezone="America/Los_Angeles")
+        end = self.run.date_end
+        pages = ("blog/a", "blogger", "other")
+        runs = []
+        for content, start, finish in (
+            ("".join(f"https://scoped-pages.example/{page},5,100,5%,6\n" for page in pages),
+             end - timedelta(days=13), end - timedelta(days=7)),
+            ("".join(f"https://scoped-pages.example/{page},3,120,2.5%,9\n" for page in pages)
+             + "https://scoped-pages.example/blog/new,1,20,5%,2\n", end - timedelta(days=6), end)):
+            job = queue_search_console_csv_import(connection=connection, user=self.owner,
+                content=("Top pages,Clicks,Impressions,CTR,Position\n" + content).encode(),
+                date_start=start, date_end=finish)
+            self.assertTrue(execute_job(job.pk))
+            runs.append(ImportRun.objects.get(job=job))
+        ids = {"previous_import_id": runs[0].pk, "current_import_id": runs[1].pk}
+
+        def record():
+            return record_page_change_findings(project=project, actor=self.owner, connection=connection, **ids)[0]
+
+        def report():
+            return page_change_signals(project=project, user=self.owner, connection=connection, **ids)
+
+        default_report, recorded = report(), record()  # Default scope: every page's changes, unchanged.
+        self.assertEqual({item.subject for item in recorded},
+                         {f"https://scoped-pages.example/{page}" for page in pages})
+        self.assertEqual(len(recorded), 9)
+        self.assertEqual({key: default_report["scope"][key] for key in ("mode", "applied", "rows_outside_scope")},
+                         {"mode": "domain", "applied": False, "rows_outside_scope": 0})
+        ProjectConfiguration.objects.update_or_create(project=project, defaults={
+            "scope_mode": "path", "scope_path": "/blog"})
+        scoped_report = report()
+        self.assertEqual({change["page"] for change in scoped_report["observed_changes"]},
+                         {"https://scoped-pages.example/blog/a"})
+        self.assertEqual({key: scoped_report["scope"][key] for key in ("applied", "rows_outside_scope", "applies_to")},
+                         {"applied": True, "rows_outside_scope": 2, "applies_to": ["observed_changes"]})
+        # Coverage is stored in finding evidence and compared on replay, so a scope never changes it.
+        self.assertEqual(scoped_report["coverage"], default_report["coverage"])
+        self.assertEqual(scoped_report["coverage"]["missing_previous_pages"], 1)
+        replay = record()  # In-scope findings come back as the existing records; nothing is deleted.
+        self.assertEqual(sorted(item.pk for item in replay),
+                         sorted(item.pk for item in recorded if item.subject.endswith("/blog/a")))
+        self.assertEqual(Finding.objects.filter(project=project).count(), 9)
+        with patch("tenancy.project_scope.ProjectScope.for_project", side_effect=ValidationError("invalid")):
+            self.assertEqual(record(), [])  # An unreadable scope withholds every page change.
+        # The query comparison carries no page scope and is unchanged.
+        job = queue_search_console_csv_import(connection=self.connection, user=self.owner,
+            content=b"Top queries,Clicks,Impressions,CTR,Position\nmiddle query,3,150,2%,8\n",
+            date_start=self.run.date_start - timedelta(days=7), date_end=self.run.date_start - timedelta(days=1))
+        self.assertTrue(execute_job(job.pk))
+        self.assertNotIn("scope", query_growth_signals(project=self.project, user=self.owner,
+            connection=self.connection, previous_import_id=ImportRun.objects.get(job=job).pk,
+            current_import_id=self.run.pk))

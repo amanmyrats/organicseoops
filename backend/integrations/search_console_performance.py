@@ -9,6 +9,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.core.exceptions import PermissionDenied
 from django.views.decorators.http import require_GET
 
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 
 from .models import ImportRun, IntegrationConnection, SearchAnalyticsPageSnapshot, SearchMetricObservation
@@ -65,8 +66,10 @@ def _totals(days, start, end):
             "position": position}
 
 
-def _top_rows(project, connection, dimension):
-    """Rows from the single most recent report for one dimension, never summed across reports."""
+def _top_rows(project, connection, dimension, scope=None):
+    """Rows from the single most recent report for one dimension, never summed across reports. With a C06.2c
+    `scope`, page rows outside the project scope are dropped before the top-rows cut."""
+    keep = scope.keep if scope is not None else (lambda _url: True)
     snapshot = SearchAnalyticsPageSnapshot.objects.filter(
         project=project, connection=connection, dimension=dimension, start_row=0,
     ).order_by("-day", "-collected_at", "-pk").first()
@@ -75,14 +78,17 @@ def _top_rows(project, connection, dimension):
         **{f"search_metrics__{dimension}__gt": ""},
     ).order_by("-date_end", "-pk").distinct().first()
     if snapshot and (run is None or snapshot.day >= run.date_end):
-        rows = [row for row in snapshot.result.get("observations", []) if type(row) is dict]
+        rows = [row for row in snapshot.result.get("observations", []) if type(row) is dict and keep(row.get("key"))]
         rows.sort(key=lambda row: (-row.get("clicks", 0), -row.get("impressions", 0), str(row.get("key"))))
         return {"source": "api_sync", "start": snapshot.day.isoformat(), "end": snapshot.day.isoformat(),
                 "rows": [{"key": row["key"], "clicks": row["clicks"], "impressions": row["impressions"],
                           "ctr": row.get("ctr"), "position": row.get("position")} for row in rows[:TOP_ROWS]]}
     if run:
         rows = SearchMetricObservation.objects.filter(import_run=run, **{f"{dimension}__gt": ""}).exclude(
-            clicks=None).order_by("-clicks", "-impressions", "pk")[:TOP_ROWS]
+            clicks=None).order_by("-clicks", "-impressions", "pk")
+        # An import holds at most MAX_CSV_ROWS rows, so the scope filter reads them all before the cut.
+        rows = ([row for row in rows if keep(getattr(row, dimension))][:TOP_ROWS]
+                if scope is not None and scope.applied else rows[:TOP_ROWS])
         return {"source": "csv_import", "start": run.date_start.isoformat(), "end": run.date_end.isoformat(),
                 "rows": [{"key": getattr(row, dimension), "clicks": row.clicks, "impressions": row.impressions,
                           "ctr": None if row.ctr is None else str(row.ctr),
@@ -92,6 +98,12 @@ def _top_rows(project, connection, dimension):
 
 def search_console_performance(*, project, user, connection, window):
     require_project_action(project=project, user=user, action=Action.VIEW_PROJECT)
+    return performance_summary(project=project, connection=connection, window=window)
+
+
+def performance_summary(*, project, connection, window):
+    """The summary without the role check: the caller has already authorised `VIEW_PROJECT` on `project`
+    (the endpoint above, or a report document, whose create action is the same `VIEW_PROJECT`)."""
     if connection.project_id != project.pk or connection.provider != "google_search_console":
         raise PermissionDenied
     days = _daily(project, connection)
@@ -112,13 +124,16 @@ def search_console_performance(*, project, user, connection, window):
                            "impressions": value["impressions"] if value else None,
                            "source": value["source"] if value else None})
             day += timedelta(days=1)
+    scope = SourceScope(project)
+    top_pages = _top_rows(project, connection, "page", scope)
     return {
         "project_id": project.pk, "connection_id": connection.pk, "property": connection.external_property_id,
         "method": METHOD, "window_days": window, "end": end.isoformat() if end else None,
         "series": series, "current": current, "previous": previous,
         "top_queries": _top_rows(project, connection, "query"),
-        "top_pages": _top_rows(project, connection, "page"),
+        "top_pages": top_pages,
         "coverage": "top_rows_only", "missing_days": "unknown",
+        "scope": scope.describe(applies_to=["top_pages"], property_wide=["series", "current", "previous", "top_queries"]),
     }
 
 

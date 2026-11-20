@@ -15,6 +15,7 @@ from jobs.models import JobRun
 from jobs.services import cancel_job
 from jobs.usage import UsageLimitError
 from tenancy.models import Project
+from tenancy.project_scope import SourceScope
 from tenancy.services import Action, require_project_action
 
 from .ga4_oauth import (SCOPE, begin_ga4_oauth_intent, complete_ga4_oauth,
@@ -298,14 +299,26 @@ def ga4_sync_status(request, organization_id, project_id, connection_id):
     reference = job.config_snapshot.get("stream_mapping") if job else None
     mapping = active_mapping(connection, job.config_snapshot.get("origin")) if job else None
     current = bool(mapping and reference == mapping_reference(mapping))
+    # C06.2c2: landing rows are filtered to the project scope at read time; the stored result is never changed.
+    scope = SourceScope(project)
+
+    def scoped(result):
+        if not scope.applied:
+            return result
+        origin = job.config_snapshot.get("origin")
+        return {**result, "rows": [item for item in result.get("rows", []) if type(item) is dict and scope.keep(
+            origin + item["path"] if type(origin) is str and type(item.get("path")) is str else None)]}
+
     pages = [{"id": row.pk, "offset": row.offset, "report_kind": row.report_kind,
-              "collected_at": row.collected_at.isoformat(), "result": row.result}
+              "collected_at": row.collected_at.isoformat(), "result": scoped(row.result)}
              for row in GA4LandingPageSnapshot.objects.filter(job=job, project=project).order_by("offset")[:2]] if current else []
     return _response({"project_id": project.pk, "connection_id": connection.pk,
         "source_current": current, "report_availability": ATTRIBUTION if current else "exact_origin_attribution_unavailable",
         "job": ({**_job(job), "stream_mapping": reference} if current
                 else {**_job(job), "pages_recorded": 0, "source_coverage": "unavailable"}) if job else None,
-        "pages": pages})
+        "pages": pages,
+        "scope": scope.describe(applies_to=["pages.result.rows"],
+                                property_wide=["job", "pages.result.row_count", "pages.result.coverage"])})
 
 
 @require_POST

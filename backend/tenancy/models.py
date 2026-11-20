@@ -962,12 +962,47 @@ def _string_list(value, label, *, limit=50, item_limit=240):
     return cleaned
 
 
+COMPETITOR_NAMES_PER_ORIGIN = 3
+COMPETITOR_NAMES_TOTAL = 30
+COMPETITOR_NAME_LENGTH = (2, 60)
+
+
+def _competitor_names(value, competitor_origins, brand_aliases):
+    """Names per configured competitor origin; each name resolves to exactly one competitor, never the project brand."""
+    message = (f"Competitor names need a configured competitor origin and 1-{COMPETITOR_NAMES_PER_ORIGIN} unique names "
+               f"of {COMPETITOR_NAME_LENGTH[0]}-{COMPETITOR_NAME_LENGTH[1]} characters each.")
+    if not isinstance(value, list) or len(value) > len(competitor_origins):
+        raise ValidationError(message)
+    cleaned, origins, seen = [], set(), {alias.casefold() for alias in brand_aliases}
+    for entry in value:
+        if not isinstance(entry, dict) or set(entry) != {"origin", "names"} or not isinstance(entry["origin"], str):
+            raise ValidationError(message)
+        try:
+            origin = normalize_origin(entry["origin"].strip())
+        except ValidationError:
+            raise ValidationError(message) from None
+        names = _string_list(entry["names"], "Competitor names", limit=COMPETITOR_NAMES_PER_ORIGIN,
+                             item_limit=COMPETITOR_NAME_LENGTH[1])
+        folded = [name.casefold() for name in names]
+        if (origin not in competitor_origins or origin in origins or not names
+                or any(len(name) < COMPETITOR_NAME_LENGTH[0] or any(ord(char) < 32 for char in name) for name in names)):
+            raise ValidationError(message)
+        if seen & set(folded) or len(folded) != len(set(folded)):
+            raise ValidationError("A competitor name must be unique and must not repeat a brand alias.")
+        origins.add(origin)
+        seen.update(folded)
+        cleaned.append({"origin": origin, "names": names})
+    if sum(len(entry["names"]) for entry in cleaned) > COMPETITOR_NAMES_TOTAL:
+        raise ValidationError(f"Use at most {COMPETITOR_NAMES_TOTAL} competitor names in total.")
+    return cleaned
+
+
 class ProjectConfiguration(models.Model):
     MUTABLE_FIELDS = frozenset({
         "target_country", "target_languages", "business_goal", "timezone", "audience", "offer", "brand_voice",
         "seed_topics", "prohibited_claims", "conversion_goals", "brand_aliases", "competitor_origins",
-        "research_allowed_origins", "research_blocked_origins", "crawl_page_limit", "business_locations",
-        "rss_feed_urls",
+        "competitor_names", "research_allowed_origins", "research_blocked_origins", "crawl_page_limit", "business_locations",
+        "rss_feed_urls", "scope_mode", "scope_path", "scope_protocol",
         "service_areas", "contact_details", "business_hours", "profile_urls", "local_eligibility_notes",
         "measurement_notes",
         "ignored_query_parameters", "pagination_query_parameters", "facet_query_parameters", "query_variant_limit",
@@ -1001,10 +1036,16 @@ class ProjectConfiguration(models.Model):
     brand_aliases = models.JSONField(default=list, blank=True)
     measurement_notes = models.TextField(max_length=2000, blank=True)
     competitor_origins = models.JSONField(default=list, blank=True)
+    # [{"origin": configured competitor origin, "names": [1-3 names]}]; lexical AI-visibility candidates only.
+    competitor_names = models.JSONField(default=list, blank=True)
     research_allowed_origins = models.JSONField(default=list, blank=True)
     research_blocked_origins = models.JSONField(default=list, blank=True)
     rss_feed_urls = models.JSONField(default=list, blank=True)
     crawl_page_limit = models.PositiveIntegerField(null=True, blank=True)
+    # C06.2 scope (`tenancy.project_scope`); the defaults keep the canonical/alias origin scope.
+    scope_mode = models.CharField(max_length=16, default="domain")
+    scope_path = models.CharField(max_length=200, blank=True, default="")
+    scope_protocol = models.CharField(max_length=16, default="http_and_https")
     ignored_query_parameters = models.JSONField(default=list, blank=True)
     pagination_query_parameters = models.JSONField(default=list, blank=True)
     facet_query_parameters = models.JSONField(default=list, blank=True)
@@ -1039,6 +1080,14 @@ class ProjectConfiguration(models.Model):
                 condition=Q(query_variant_limit__gte=1, query_variant_limit__lte=25),
                 name="tenancy_project_configuration_query_variant_limit_valid",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(scope_mode__in=["domain", "subdomains"], scope_path="")
+                    | Q(scope_mode="path", scope_path__startswith="/") & ~Q(scope_path="/")
+                    | Q(scope_mode="exact_url", scope_path__startswith="/")
+                ) & Q(scope_protocol__in=["http_and_https", "configured_only"]),
+                name="tenancy_project_configuration_scope_valid",
+            ),
         ]
 
     def clean(self):
@@ -1069,6 +1118,7 @@ class ProjectConfiguration(models.Model):
             setattr(self, field, normalized)
         if set(self.research_allowed_origins) & set(self.research_blocked_origins):
             raise ValidationError("A research origin cannot be both allowed and blocked.")
+        self.competitor_names = _competitor_names(self.competitor_names, self.competitor_origins, self.brand_aliases)
         feeds = _string_list(self.rss_feed_urls, "RSS feed URLs", limit=5, item_limit=512)
         for value in feeds:
             try:
@@ -1123,6 +1173,12 @@ class ProjectConfiguration(models.Model):
             raise ValidationError("A query parameter can belong to only one rule category.")
         if type(self.query_variant_limit) is not int or not 1 <= self.query_variant_limit <= 25:
             raise ValidationError("The query variant limit must be between 1 and 25.")
+        if self.project_id:
+            from .project_scope import validate_scope
+
+            self.scope_mode, self.scope_path, self.scope_protocol = validate_scope(
+                mode=self.scope_mode, path=self.scope_path, protocol=self.scope_protocol,
+                canonical_origin=self.project.canonical_origin)
         if self.current_step != self.Step.BASICS and (
             not self.target_country or not self.target_languages or not self.business_goal
         ):

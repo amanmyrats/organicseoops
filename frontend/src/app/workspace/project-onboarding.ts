@@ -5,7 +5,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ProjectCruxHistory } from './project-crux-history';
 import { Ga4StreamMapping } from './ga4-stream-mapping';
+import { GscBulkImport } from './gsc-bulk-import';
 import { SearchPerformance } from './search-performance';
+import { isWholeProperty, readSourceScope, SOURCE_SCOPE_TURKISH, SourceScopeBlock, scopedEmptyText, sourceScopeNotes } from './source-scope';
+import { ProjectScopeFields, SCOPE_MODES, SCOPE_PROTOCOLS, ScopeChange, ScopeMode, ScopeProtocol, scopeSummary } from './project-scope-fields';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   AccountApi,
@@ -44,10 +47,11 @@ type OpportunityPreview = { method: string; property: string; dimension: string;
   coverage: { provider_top_rows: string; hidden_queries: string; file: string };
   candidates: { detector: string; observation_id: number; query: string | null; page: string | null;
     clicks: number; impressions: number; ctr: string; position: string; confidence: string }[];
-  truncated_candidates: boolean };
+  truncated_candidates: boolean; scope?: unknown };
 type FindingInfo = { id: number; detector: string; method_version: string; subject: string;
   source_metric_id: number | null; source_indexation_id: number | null;
-  source_diagnostics_id: number | null; source_performance_id: number | null; source_ga4_landing_id?: number | null;
+  source_diagnostics_id: number | null; source_performance_id: number | null; source_ga4_landing_id?: number | null; source_backlink_id?: number | null;
+  source_api_page_id?: number | null;
   source_import_id: number | null; source_connection_id: number | null;
   source_current: boolean; confidence: string; detected_at: string; evidence: Record<string, unknown>;
   review: null | { id: number; revision: number; priority: string; estimated_effort: string;
@@ -95,7 +99,7 @@ const connectionTypes = [
 
 @Component({
   selector: 'app-project-onboarding',
-  imports: [RouterLink, NgTemplateOutlet, JsonPipe, ProjectCruxHistory, Ga4StreamMapping, SearchPerformance],
+  imports: [RouterLink, NgTemplateOutlet, JsonPipe, ProjectCruxHistory, Ga4StreamMapping, SearchPerformance, GscBulkImport, ProjectScopeFields],
   template: `
     <section class="workspace-shell" lang="en" aria-labelledby="onboarding-title">
       <header class="page-header" [attr.lang]="uiLanguage()">
@@ -191,7 +195,7 @@ const connectionTypes = [
                         @else { {{ t("scope unavailable") }} }.
                         {{ t("Search Console clicks, Analytics sessions and key events are different measurements. A configured web stream does not prove collection or conversion goals; absent rows are unknown. GA4's hostname-only landing report cannot distinguish this exact HTTPS origin from another scheme or port on the same host, so Analytics report sync stays unavailable until an owner or admin confirms the stream mapping below.") }}</p>
                       <app-ga4-stream-mapping [organizationId]="organizationId" [projectId]="projectId" [connectionId]="source.id"
-                        [origins]="source.approved_origins ?? []" [canManage]="canManage()" [language]="uiLanguage()" (changed)="reloadAfterMapping()" />
+                        [origins]="source.approved_origins ?? []" [canManage]="canManage()" [language]="uiLanguage()" [scopeNarrows]="scopeNarrows()" (changed)="reloadAfterMapping()" />
                       @if (canManage() && source.api_sync_available) {
                         <form [attr.lang]="uiLanguage()" (submit)="startGA4Sync($event, source.id)">
                           <label [for]="'ga4-day-' + source.id">{{ t("Analytics property-local reporting day") }}</label>
@@ -216,6 +220,7 @@ const connectionTypes = [
                           @if (job.status === 'queued' || job.status === 'running') {
                             <button [attr.lang]="uiLanguage()" type="button" (click)="cancelGA4Sync(source.id, job.id)" [disabled]="ga4SyncBusy() !== null">{{ t("Cancel Analytics request") }}</button>
                           }
+                          @for (note of ga4ScopeNotes(); track note) { <p class="scope-note" [attr.lang]="uiLanguage()">{{ note }}</p> }
                           @for (page of ga4SyncPages(); track page.id) {
                             <p [attr.lang]="uiLanguage()">GA4 {{ page.result.day }} · <span lang="en">{{ page.result.timezone }}</span> · <span lang="en">{{ page.result.currency }}</span> · <span lang="en">{{ page.report_kind }}</span> · {{ t("offset") }} {{ page.offset }}.
                               {{ t("Source scope") }} <span lang="en">{{ page.result.coverage.acquisition_scope }}</span>{{ t("; GA4 session channel is not a Search Console click or a per-goal conversion.") }}
@@ -225,6 +230,7 @@ const connectionTypes = [
                               {{ t("omitted out-of-scope/parameterized rows") }} {{ page.result.coverage.omitted_foreign_or_parameterized_rows }}.
                               {{ t("Full activity") }} <span lang="en">{{ page.result.coverage.full_activity_coverage }}</span>;
                               {{ t("instrumentation") }} {{ t(page.result.coverage.instrumentation_verified ? 'verified' : 'not verified') }}.</p>
+                            @if (!page.result.rows.length && ga4ScopeEmptyText(); as emptyText) { <p class="scope-note" [attr.lang]="uiLanguage()">{{ emptyText }}</p> }
                             <ul class="record-list">@for (row of page.result.rows; track $index) {
                               <li [attr.lang]="uiLanguage()"><span lang="en">{{ row.hostname }}{{ row.path }}</span> · @if (row.session_default_channel_group) { <span lang="en">{{ row.session_default_channel_group }}</span> } @else { {{ t('all session channels') }} }
                                 · {{ t("sessions") }} {{ row.sessions }} · {{ t("key events") }} {{ row.key_events }}
@@ -501,6 +507,7 @@ const connectionTypes = [
                   </form>
                   <form (submit)="recordQueryChanges($event, selectedImportSource()!, 'page')">
                     <p>{{ t("Compare two adjacent, complete page CSV windows. Only clean pages observed in both exports qualify; parameterized pages and absent rows are omitted, and no search-query intent is inferred.") }}</p>
+                    @if (scopeNarrows()) { <p class="scope-note">{{ t(PAGES_NOT_RECORDED) }}</p> }
                     <label for="page-previous-import">{{ t("Earlier page export") }}</label>
                     <select id="page-previous-import" name="previous" required>
                       <option value="">{{ t("Select earlier window") }}</option>
@@ -537,7 +544,7 @@ const connectionTypes = [
                     {{ t("Thresholds: position") }} {{ preview.thresholds.position_inclusive.join('–') }},
                     {{ t("impressions at least") }} {{ preview.thresholds.min_impressions }}, {{ t("CTR below") }} {{ preview.thresholds.ctr_below }}.
                     {{ t("These are candidate observations, not approved findings, proven intent conflicts or action recommendations.") }}</p>
-                  @if (!preview.candidates.length) { <p>{{ t("No candidate met these rules in this export; provider coverage remains unknown.") }}</p> }
+                  @if (!preview.candidates.length) { <p>{{ opportunityEmptyText() }}</p> }
                   <ul class="record-list">@for (candidate of preview.candidates; track candidate.detector + '-' + candidate.observation_id) {
                     <li><span lang="en">{{ candidate.detector }}</span> · <span lang="">{{ candidate.query || candidate.page }}</span> ·
                       {{ candidate.impressions }} {{ t("impressions,") }} {{ candidate.clicks }} {{ t("clicks,") }}
@@ -545,7 +552,9 @@ const connectionTypes = [
                       {{ t("source row") }} {{ candidate.observation_id }} · <span lang="en">{{ candidate.confidence }}</span>.</li>
                   }</ul>
                   @if (preview.truncated_candidates) { <p>{{ t("Additional candidates are not shown.") }}</p> }
+                  @for (note of opportunityScopeNotes(); track note) { <p class="scope-note">{{ note }}</p> }
                   @if (canRecordOpportunityPreview()) {
+                    @if (preview.dimension === 'page' && scopeNarrows()) { <p class="scope-note">{{ t(PAGES_NOT_RECORDED) }}</p> }
                     <button type="button" (click)="recordOpportunityCandidates(selectedImportSource()!, preview.window.import_id)"
                       [disabled]="findingsBusy() !== null">{{ t("Record immutable candidate evidence for human review") }}</button>
                   }
@@ -633,6 +642,11 @@ const connectionTypes = [
                       · {{ t("performance evidence") }} {{ finding.source_performance_id || t('not attached') }}
                       · {{ t("import") }} {{ finding.source_import_id || t('not attached') }} · {{ t(finding.source_current ? 'source current' : 'historical source; review unavailable') }}
                       · <span lang="en">{{ finding.confidence }}</span> · {{ t("detected") }} {{ finding.detected_at }}{{ t(". This is observed candidate evidence, not proven business value.") }}</p>
+                    @if (backlinkEvidence(finding); as backlink) {
+                      <p>{{ backlinkSentence(backlink.crawlDate) }}
+                        @if (backlink.omitted) { {{ t("Sample links left out of this evidence to fit its size limit:") }} {{ backlink.omitted }}. }
+                        @if (!finding.source_current) { {{ t("Not checked by the latest crawl; this is not a statement that it was fixed.") }} }</p>
+                    }
                     <details><summary>{{ t("Source evidence, observed values and limits") }}</summary>
                       <pre lang="en" style="white-space: pre-wrap; overflow-wrap: anywhere">{{ finding.evidence | json }}</pre>
                     </details>
@@ -641,7 +655,7 @@ const connectionTypes = [
                         {{ t("effort") }} <span lang="en">{{ review.estimated_effort }}</span>, {{ t("business relevance") }} <span lang="en">{{ review.business_relevance }}</span>;
                         {{ t("reason:") }} <span lang="">{{ review.review_reason }}</span>{{ t(". No recommendation or change has been approved.") }}</p>
                     } @else { <p>{{ t("Not yet prioritized by a human reviewer.") }}</p> }
-                    @if (canManage() && finding.source_current && (finding.source_metric_id || finding.source_indexation_id || finding.source_diagnostics_id || finding.source_performance_id || finding.source_ga4_landing_id)) {
+                    @if (canManage() && findingReviewable(finding)) {
                       <form (submit)="submitFindingReview($event, finding)">
                         <label [for]="'finding-priority-' + finding.id">{{ t("Priority for") }} <span lang="">{{ finding.subject }}</span></label>
                         <select [id]="'finding-priority-' + finding.id" name="priority">
@@ -834,6 +848,8 @@ const connectionTypes = [
                       @if (!grant.sites.length) { <p>{{ t("No property is within the project's current scope. Reauthorize if its scope changed.") }}</p> }
                     } @else if (grant.state === 'active') {
                        <p>{{ t("Property authorization recorded. Sync history is shown on its source record above.") }}</p>
+                       <app-gsc-bulk-import [organizationId]="organizationId" [projectId]="projectId" [grantId]="grant.id"
+                         [language]="uiLanguage()" (grantChanged)="reloadGoogleGrants()" />
                     } @else if (grant.state === 'revocation_pending') {
                       <p>{{ t("Local access is disabled. Google revocation has not been confirmed; retry revocation.") }}</p>
                     } @else if (grant.state === 'reconnect_required') {
@@ -922,6 +938,7 @@ const connectionTypes = [
               <span><strong>{{ t("Goal:") }}</strong> {{ configuration()!.business_goal || t('Not set') }}</span>
               <span><strong>{{ t("Source preference:") }}</strong> {{ t(sourceLabel(configuration()!.source_state)) }}</span>
               <span><strong>{{ t("Manual measurement notes (unverified):") }}</strong> {{ configuration()!.measurement_notes || t('None recorded') }}</span>
+              <span><strong>{{ t("Project scope:") }}</strong> {{ scopeText() }}</span>
             </div>
           </section>
         } @else if (view() === 'basics') {
@@ -966,6 +983,8 @@ const connectionTypes = [
           <section class="workspace-panel" aria-labelledby="advanced-title">
             <h2 #stepHeading id="advanced-title" tabindex="-1">{{ t("Optional advanced project settings") }}</h2>
             <p>{{ t("These editable inputs improve later evidence and defaults. They do not activate providers, schedules, commercial allowances, crawling, or publishing.") }}</p>
+            <p><a [routerLink]="['/app/brand-profile', organizationId, projectId]">{{ t("Suggest brand names, places, topics, offer and audience from a crawl") }}</a></p>
+            <p><a [routerLink]="['/app/competitor-suggestions', organizationId, projectId]">{{ t("Review sites that repeat in your tracked keywords' top 10 as possible competitors") }}</a></p>
             <form (submit)="saveAdvanced($event)" [attr.aria-busy]="saving()">
               <label for="audience">{{ t("Ideal audience") }}</label><textarea id="audience" name="audience" maxlength="2000" [value]="configuration()!.audience"></textarea>
               <label for="offer">{{ t("Products or services") }}</label><textarea id="offer" name="offer" maxlength="2000" [value]="configuration()!.offer"></textarea>
@@ -976,6 +995,7 @@ const connectionTypes = [
               <label for="brand-aliases">{{ t("Brand names and aliases") }} <span class="field-help">{{ t("One per line") }}</span></label><textarea id="brand-aliases" name="brand-aliases" [value]="lines(configuration()!.brand_aliases)"></textarea>
               <label for="measurement-notes">{{ t("Manual measurement-quality notes") }} <span class="field-help">{{ t("Optional: note conversion definitions, consent gaps or tracking changes. Notes are unverified, not GA4 data.") }}</span></label><textarea id="measurement-notes" name="measurement-notes" maxlength="2000" [value]="configuration()!.measurement_notes"></textarea>
               <label for="competitors">{{ t("Competitor origins") }} <span class="field-help">{{ t("One HTTP or HTTPS origin per line") }}</span></label><textarea id="competitors" name="competitors" [value]="lines(configuration()!.competitor_origins)"></textarea>
+              <label for="competitor-names">{{ t("Competitor names") }} <span class="field-help">{{ t("Optional, for AI visibility reviews. One name per line: a competitor origin from the list above, a space, then a name that competitor goes by (up to 3 per competitor). Names only suggest matches; a person confirms each one.") }}</span></label><textarea id="competitor-names" name="competitor-names" [value]="competitorNameLines(configuration()!.competitor_names)"></textarea>
               <label for="research-allowed">{{ t("Allowed research origins") }} <span class="field-help">{{ t("One origin per line") }}</span></label><textarea id="research-allowed" name="research-allowed" [value]="lines(configuration()!.research_allowed_origins)"></textarea>
               <label for="rss-feeds">{{ t("RSS or Atom feed URLs") }} <span class="field-help">{{ t("Optional, up to five HTTPS URLs, one per line, each on an explicitly allowed research origin; no URL queries/credentials. Saving does not fetch a feed.") }}</span></label><textarea id="rss-feeds" name="rss-feeds" [value]="lines(configuration()!.rss_feed_urls)"></textarea>
               <label for="research-blocked">{{ t("Blocked research origins") }} <span class="field-help">{{ t("One origin per line") }}</span></label><textarea id="research-blocked" name="research-blocked" [value]="lines(configuration()!.research_blocked_origins)"></textarea>
@@ -1008,6 +1028,7 @@ const connectionTypes = [
             <p><strong>{{ t("Goal:") }}</strong> {{ configuration()!.business_goal }}</p>
             <p><strong>{{ t("Source preference:") }}</strong> {{ t(sourceLabel(configuration()!.source_state)) }}</p>
             <p><strong>{{ t("Manual measurement notes (unverified):") }}</strong> {{ configuration()!.measurement_notes || t('None recorded') }}</p>
+            <p><strong>{{ t("Project scope:") }}</strong> {{ scopeText() }}</p>
             @if (configuration()!.source_choice === 'synthetic_demo') { <ng-container [ngTemplateOutlet]="demo" /> }
             <div class="onboarding-actions">
               <button type="button" class="secondary-button" (click)="show('basics')">{{ t("Edit website and goals") }}</button>
@@ -1015,6 +1036,11 @@ const connectionTypes = [
               <button type="button" class="secondary-button" (click)="show('advanced')">{{ t("Edit advanced settings") }}</button>
             </div>
           </section>
+        }
+
+        @if (canManage()) {
+          <app-project-scope-fields [canonicalOrigin]="configuration()!.canonical_origin" [initial]="configuration()!"
+            [language]="uiLanguage()" [busy]="saving()" (saved)="saveScope($event)" />
         }
 
         <ng-template #demo>
@@ -1141,6 +1167,8 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
   readonly ga4SyncSourceId = signal<number | null>(null);
   readonly ga4SyncJob = signal<GA4JobInfo | null>(null);
   readonly ga4SyncPages = signal<GA4PageInfo[]>([]);
+  /** C06.2d2c: the status response's own `scope` block (null when absent or malformed). */
+  readonly ga4SyncScope = signal<SourceScopeBlock | null>(null);
   readonly ga4SyncLoading = signal(false);
   readonly ga4SyncError = signal(false);
   readonly ga4SyncBusy = signal<number | null>(null);
@@ -1304,6 +1332,7 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
       this.ga4SyncSourceId.set(null);
       this.ga4SyncJob.set(null);
       this.ga4SyncPages.set([]);
+      this.ga4SyncScope.set(null);
       this.ga4SyncLoading.set(false);
       this.ga4SyncError.set(false);
       this.ga4SyncBusy.set(null);
@@ -1830,6 +1859,7 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     this.ga4SyncError.set(false);
     this.ga4SyncJob.set(null);
     this.ga4SyncPages.set([]);
+    this.ga4SyncScope.set(null);
     try {
       const response = await this.api.ga4SyncStatus(this.organizationId, this.projectId, connectionId);
       if (generation !== this.generation || request !== this.ga4SyncRequest || this.ga4SyncSourceId() !== connectionId) return;
@@ -1841,6 +1871,7 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
         || pages.length > 2 || !pages.every(isGA4PageInfo)) throw new Error();
       this.ga4SyncJob.set(job);
       this.ga4SyncPages.set(pages);
+      this.ga4SyncScope.set(readSourceScope(response.body['scope']));
     } catch {
       if (generation === this.generation && request === this.ga4SyncRequest) this.ga4SyncError.set(true);
     } finally {
@@ -2389,6 +2420,46 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     }
   }
 
+  readonly PAGES_NOT_RECORDED = PAGES_NOT_RECORDED;
+
+  /** C06.2d2b: the preview's own `scope` block, worded as stored rows left out (never a page count). */
+  opportunityScopeNotes() {
+    return sourceScopeNotes(readSourceScope(this.opportunityPreview()?.scope), (text) => this.t(text), (value) => String(value));
+  }
+
+  /**
+   * The empty-preview line. When the scope withheld or dropped page rows, those rows were never checked against the
+   * rules, so "no candidate met these rules" would overclaim; in-scope rows can still miss the thresholds, so the
+   * applied wording names both instead of saying every row falls outside the scope.
+   */
+  opportunityEmptyText() {
+    const scope = readSourceScope(this.opportunityPreview()?.scope);
+    const scoped = scopedEmptyText(scope);
+    if (!scope || !scoped) return this.t('No candidate met these rules in this export; provider coverage remains unknown.');
+    if (scope.state === 'invalid_scope_rows_withheld') return this.t(scoped);
+    return `${this.t('No in-scope row met these rules;')} ${scope.rows_outside_scope} ${this.t('stored rows outside the project scope were not checked.')}`;
+  }
+
+  /** C06.2d2c: notes under the Analytics landing pages; rows are "stored landing rows left out", never a page count. */
+  ga4ScopeNotes() {
+    const scope = this.ga4SyncScope();
+    const notes = sourceScopeNotes(scope, (text) => this.t(text), (value) => String(value), GA4_ROWS_LEFT_OUT);
+    if (scope?.applied && isWholeProperty(scope, 'pages.result.coverage')) notes.push(this.t(GA4_COVERAGE_WHOLE));
+    return notes;
+  }
+
+  /** Replaces an empty landing-page list's silence when the scope, not the report, emptied it. */
+  ga4ScopeEmptyText() {
+    const text = scopedEmptyText(this.ga4SyncScope());
+    return text ? this.t(text) : null;
+  }
+
+  /** The record responses carry no scope block, so the note keys on the saved project scope (path or exact URL). */
+  scopeNarrows() {
+    const mode = this.configuration()?.scope_mode;
+    return mode === 'path' || mode === 'exact_url';
+  }
+
   canRecordOpportunityPreview() {
     const selected = this.selectedImportSource();
     const preview = this.opportunityPreview();
@@ -2480,10 +2551,31 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     }
   }
 
+  /** One source list for the review form and its submit handler: a current finding from a source `review_finding` accepts. */
+  findingReviewable(finding: FindingInfo) {
+    return finding.source_current && Boolean(finding.source_metric_id || finding.source_indexation_id
+      || finding.source_diagnostics_id || finding.source_performance_id
+      || finding.source_ga4_landing_id || finding.source_backlink_id || finding.source_api_page_id);
+  }
+
+  /** Wording facts of a backlink-sourced finding, read defensively from its bounded evidence; null for other sources. */
+  backlinkEvidence(finding: FindingInfo) {
+    if (!finding.source_backlink_id) return null;
+    const date = finding.evidence['crawl_completed_at'];
+    const omitted = finding.evidence['sample_links_omitted'];
+    return { crawlDate: typeof date === 'string' && date.length > 0 && date.length <= 64 ? date : null,
+      omitted: typeof omitted === 'number' && Number.isInteger(omitted) && omitted > 0 ? omitted : 0 };
+  }
+
+  backlinkSentence(crawlDate: string | null) {
+    return this.t('Reported by the index') + (crawlDate ? `${this.t(", confirmed by this project's crawl on")} ${crawlDate}` : '')
+      + this.t('. A provider claim checked once by a crawl, not a live link check.');
+  }
+
   async submitFindingReview(event: SubmitEvent, finding: FindingInfo) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
-    if (!this.canManage() || !finding.source_current || (!finding.source_metric_id && !finding.source_indexation_id)
+    if (!this.canManage() || !this.findingReviewable(finding)
       || !this.findings().some((item) => item.id === finding.id) || this.findingsBusy() !== null
       || !form.reportValidity()) return;
     const fields = new FormData(form);
@@ -2747,6 +2839,10 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     this.moveTo(step);
   }
 
+  competitorNameLines(entries: { origin: string; names: string[] }[]) {
+    return entries.flatMap((entry) => entry.names.map((name) => `${entry.origin} ${name}`)).join('\n');
+  }
+
   lines(values: string[]) {
     return values.join('\n');
   }
@@ -2794,12 +2890,19 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     const fields = new FormData(form);
     const crawlLimit = value(fields, 'crawl-page-limit');
     const queryVariantLimit = Number(value(fields, 'query-variant-limit'));
+    const competitorOrigins = list(fields, 'competitors');
+    const competitorNames = readCompetitorNameLines(list(fields, 'competitor-names'), competitorOrigins);
+    if (!competitorNames) {
+      this.showError('Each competitor name line needs a competitor origin from the list above, a space, then the name.');
+      return;
+    }
     if (await this.save({
       audience: value(fields, 'audience'), offer: value(fields, 'offer'), brand_voice: value(fields, 'brand-voice'),
       seed_topics: list(fields, 'seed-topics'), prohibited_claims: list(fields, 'prohibited-claims'),
       conversion_goals: list(fields, 'conversion-goals'), brand_aliases: list(fields, 'brand-aliases'),
       measurement_notes: value(fields, 'measurement-notes'),
-      competitor_origins: list(fields, 'competitors'), research_allowed_origins: list(fields, 'research-allowed'),
+      competitor_origins: competitorOrigins, competitor_names: competitorNames,
+      research_allowed_origins: list(fields, 'research-allowed'),
       rss_feed_urls: list(fields, 'rss-feeds'),
       research_blocked_origins: list(fields, 'research-blocked'), crawl_page_limit: crawlLimit ? Number(crawlLimit) : null,
       ignored_query_parameters: list(fields, 'ignored-query-parameters'),
@@ -2810,6 +2913,16 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
       profile_urls: list(fields, 'profile-urls'), local_eligibility_notes: value(fields, 'eligibility-notes'),
       current_step: 'complete',
     }, 'Project setup saved. No live work or commercial access was started.')) this.moveTo('complete');
+  }
+
+  /** C06.2d1: the scope has its own PATCH; it never moves the setup step. */
+  async saveScope(change: ScopeChange) {
+    await this.save({ ...change }, 'Project scope saved. No crawl or job was started.');
+  }
+
+  scopeText() {
+    const configuration = this.configuration();
+    return configuration ? scopeSummary(configuration, this.uiLanguage()) : '';
   }
 
   reloadAfterMapping() { void this.load(); }
@@ -2878,6 +2991,13 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     }
   }
 
+  /** C06.1c: the import panel reports a grant that now needs reconnecting. */
+  reloadGoogleGrants() {
+    // The reload re-renders the grant list and destroys the import panel, so the explanation lives here.
+    this.showError('Search Console import needs fresh Google consent. Authorize Google Search Console again, then list the properties.');
+    void this.loadGrants(this.generation, this.organizationId, this.projectId);
+  }
+
   private async loadGrants(generation: number, organizationId: number, projectId: number) {
     if (generation !== this.generation) return;
     const request = ++this.grantsRequest;
@@ -2924,6 +3044,10 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
         this.project.set(null);
         this.configuration.set(null);
         this.denied.set(true);
+        return false;
+      }
+      if (result.status === 400 && 'scope_mode' in changes) {
+        this.showError('The project scope was not saved. Enter a path such as /blog without ?, # or . segments; to leave a path mode choose another mode and keep the path empty. The subdomain scope needs a website with a domain name, so change the scope before changing the website to an IP address.');
         return false;
       }
       const updated = readConfiguration(result.body['configuration']);
@@ -2987,6 +3111,30 @@ function value(fields: FormData, name: string) {
 
 function list(fields: FormData, name: string) {
   return value(fields, name).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+}
+
+function comparableOrigin(origin: string) {
+  return origin.trim().toLowerCase().replace(/\/+$/, '');
+}
+
+/** `origin name` lines grouped per listed competitor origin; null when a line has no listed origin or no name. */
+function readCompetitorNameLines(lines: string[], origins: string[]) {
+  const listed = new Map(origins.map((origin) => [comparableOrigin(origin), origin]));
+  const grouped = new Map<string, string[]>();
+  for (const line of lines) {
+    const token = line.split(/\s/, 1)[0];
+    const origin = listed.get(comparableOrigin(token));
+    const name = line.slice(token.length).trim();
+    if (!origin || !name) return null;
+    grouped.set(origin, [...(grouped.get(origin) ?? []), name]);
+  }
+  return [...grouped].map(([origin, names]) => ({ origin, names }));
+}
+
+function readCompetitorNames(value: unknown) {
+  return Array.isArray(value) && value.every((entry) => entry && typeof entry === 'object'
+    && typeof (entry as Record<string, unknown>)['origin'] === 'string'
+    && stringList((entry as Record<string, unknown>)['names']) !== null);
 }
 
 function isSourceChoice(value: string): value is OnboardingSourceChoice {
@@ -3141,6 +3289,8 @@ function isFindingInfo(value: unknown): value is FindingInfo {
     && (finding['source_diagnostics_id'] === null || positiveInteger(finding['source_diagnostics_id']))
     && (finding['source_performance_id'] === null || positiveInteger(finding['source_performance_id']))
     && (finding['source_ga4_landing_id'] === undefined || finding['source_ga4_landing_id'] === null || positiveInteger(finding['source_ga4_landing_id']))
+    && (finding['source_backlink_id'] === undefined || finding['source_backlink_id'] === null || positiveInteger(finding['source_backlink_id']))
+    && (finding['source_api_page_id'] === undefined || finding['source_api_page_id'] === null || positiveInteger(finding['source_api_page_id']))
     && (finding['source_import_id'] === null || positiveInteger(finding['source_import_id']))
     && (finding['source_connection_id'] === null || positiveInteger(finding['source_connection_id']))
     && typeof finding['source_current'] === 'boolean' && typeof finding['confidence'] === 'string'
@@ -3373,11 +3523,13 @@ function readConfiguration(value: unknown): ProjectConfigurationInfo | null {
   const arrays = ['target_languages', 'seed_topics', 'prohibited_claims', 'conversion_goals', 'brand_aliases',
     'competitor_origins', 'research_allowed_origins', 'research_blocked_origins', 'rss_feed_urls', 'business_locations', 'service_areas', 'profile_urls',
     'ignored_query_parameters', 'pagination_query_parameters', 'facet_query_parameters'];
-  if (!arrays.every((field) => stringList(item[field]) !== null)) return null;
+  if (!arrays.every((field) => stringList(item[field]) !== null) || !readCompetitorNames(item['competitor_names'])) return null;
   const strings = ['canonical_origin', 'target_country', 'business_goal', 'timezone', 'audience', 'offer', 'brand_voice',
     'measurement_notes',
     'contact_details', 'business_hours', 'local_eligibility_notes'];
   if (!strings.every((field) => typeof item[field] === 'string')) return null;
+  if (!SCOPE_MODES.includes(item['scope_mode'] as ScopeMode) || typeof item['scope_path'] !== 'string'
+    || !SCOPE_PROTOCOLS.includes(item['scope_protocol'] as ScopeProtocol)) return null;
   if (typeof item['project_id'] !== 'number' || !positiveInteger(item['project_id'])
     || typeof item['revision'] !== 'number' || !Number.isInteger(item['revision']) || item['revision'] < 0) return null;
   if (item['crawl_page_limit'] !== null
@@ -3393,7 +3545,18 @@ function readConfiguration(value: unknown): ProjectConfigurationInfo | null {
 }
 
 // Partial local draft: integration/report panels retain their explicit English region.
+const PAGES_NOT_RECORDED = 'Pages outside the project scope are not recorded.';
+const GA4_ROWS_LEFT_OUT = 'stored landing rows left out (a row count, not a page count).';
+const GA4_COVERAGE_WHOLE = 'Whole property: the job, row-count and coverage figures are not filtered by the project scope.';
+
 const onboardingTurkish: Readonly<Record<string, string>> = {
+  ...SOURCE_SCOPE_TURKISH,
+  [GA4_ROWS_LEFT_OUT]: 'kayıtlı açılış satırı dışarıda bırakıldı (satır sayısıdır, sayfa sayısı değil).',
+  [GA4_COVERAGE_WHOLE]: 'Tüm mülk: iş, satır sayısı ve kapsam rakamları proje kapsamına göre süzülmez.',
+  [PAGES_NOT_RECORDED]: 'Proje kapsamı dışındaki sayfalar kaydedilmez.',
+  "Project scope:": "Proje kapsamı:",
+  "Project scope saved. No crawl or job was started.": "Proje kapsamı kaydedildi. Hiçbir tarama veya iş başlatılmadı.",
+  "The project scope was not saved. Enter a path such as /blog without ?, # or . segments; to leave a path mode choose another mode and keep the path empty. The subdomain scope needs a website with a domain name, so change the scope before changing the website to an IP address.": "Proje kapsamı kaydedilmedi. ?, # veya . bölümleri olmadan /blog gibi bir yol girin; bir yol türünden çıkmak için başka bir tür seçip yolu boş bırakın. Alt alan adı kapsamı alan adı olan bir web sitesi ister; bu yüzden web sitesini bir IP adresine çevirmeden önce kapsamı değiştirin.",
   "Review recorded candidates in Findings": "Kaydedilen adayları Bulgular sayfasında inceleyin",
   "Project onboarding is temporarily unavailable. Return to the workspace and retry.": "Proje kurulumu geçici olarak kullanılamıyor. Çalışma alanına dönüp tekrar deneyin.",
   "Setup and sources": "Kurulum ve kaynaklar",
@@ -3579,6 +3742,7 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Google authorization could not be started. Check the connection and retry.": "Google yetkilendirmesi başlatılamadı. Bağlantıyı kontrol edip tekrar deneyin.",
   "Google authorization changed or is unavailable. Reload this project before retrying.": "Google yetkilendirmesi değişti veya kullanılamıyor. Tekrar denemeden önce bu projeyi yeniden yükleyin.",
   "Google authorization outcome is unknown. Reload before retrying.": "Google yetkilendirme sonucu bilinmiyor. Tekrar denemeden önce yeniden yükleyin.",
+  "Search Console import needs fresh Google consent. Authorize Google Search Console again, then list the properties.": "Search Console içe aktarması için yeniden Google onayı gerekiyor. Google Search Console'u yeniden yetkilendirin, ardından mülkleri listeleyin.",
   "Analytics consent unavailable. Check staff app configuration, project access and retry.": "Analytics onayı kullanılamıyor. Operatörün uygulama yapılandırmasını ve proje erişimini kontrol edip tekrar deneyin.",
   "Analytics web-stream candidate saved; no source or data sync is active.": "Analytics web akışı adayı kaydedildi; etkin kaynak veya veri eşitlemesi yok.",
   "Analytics source scoped to this project; data synchronization is not yet available.": "Analytics kaynağı bu proje kapsamına alındı; veri eşitlemesi henüz kullanılamıyor.",
@@ -3773,6 +3937,8 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "CTR below": "CTR üst sınırı",
   "These are candidate observations, not approved findings, proven intent conflicts or action recommendations.": "Bunlar aday gözlemleridir; onaylanmış bulgular, kanıtlanmış amaç çakışmaları veya eylem önerileri değildir.",
   "No candidate met these rules in this export; provider coverage remains unknown.": "Bu dışa aktarımda hiçbir aday bu kuralları karşılamadı; sağlayıcı kapsamı bilinmiyor.",
+  "No in-scope row met these rules;": "Kapsam içindeki hiçbir satır bu kuralları karşılamadı;",
+  "stored rows outside the project scope were not checked.": "kayıtlı satır proje kapsamının dışında kaldığı için denetlenmedi.",
   "impressions,": "gösterim,",
   "clicks,": "tıklama,",
   "average position": "ortalama konum",
@@ -3807,6 +3973,11 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "reason:": "gerekçe:",
   ". No recommendation or change has been approved.": ". Hiçbir öneri veya değişiklik onaylanmadı.",
   "Not yet prioritized by a human reviewer.": "Henüz insan incelemeci tarafından önceliklendirilmedi.",
+  "Reported by the index": "Dizin tarafından bildirildi",
+  ", confirmed by this project's crawl on": ", bu projenin taramasıyla şu tarihte doğrulandı:",
+  ". A provider claim checked once by a crawl, not a live link check.": ". Bir taramayla bir kez denetlenen sağlayıcı iddiasıdır; canlı bağlantı denetimi değildir.",
+  "Sample links left out of this evidence to fit its size limit:": "Boyut sınırına sığması için bu kanıttan çıkarılan örnek bağlantılar:",
+  "Not checked by the latest crawl; this is not a statement that it was fixed.": "Son tarama tarafından denetlenmedi; bunun düzeltildiği anlamına gelmez.",
   "Priority for": "Şu konu için öncelik:",
   "Not prioritized": "Önceliklendirilmedi",
   "Low": "Düşük",
@@ -3943,6 +4114,8 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Use the isolated synthetic setup preview": "Ayrı tutulan sentetik kurulum önizlemesini kullan",
   "Back to website and goals": "Web sitesi ve hedeflere dön",
   "Save and continue to advanced settings": "Kaydet ve gelişmiş ayarlara devam et",
+  "Suggest brand names, places, topics, offer and audience from a crawl": "Bir taramadan marka adları, yerler, konular, teklif ve hedef kitle önerin",
+  "Review sites that repeat in your tracked keywords' top 10 as possible competitors": "İzlediğiniz anahtar kelimelerin ilk 10'unda tekrar eden siteleri olası rakip olarak inceleyin",
   "Optional advanced project settings": "İsteğe bağlı gelişmiş proje ayarları",
   "These editable inputs improve later evidence and defaults. They do not activate providers, schedules, commercial allowances, crawling, or publishing.": "Bu düzenlenebilir bilgiler sonraki kanıtları ve varsayılanları iyileştirir. Sağlayıcıları, zamanlamaları, ticari kullanım haklarını, taramayı veya yayını etkinleştirmez.",
   "Ideal audience": "İdeal hedef kitle",
@@ -3957,6 +4130,9 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "Optional: note conversion definitions, consent gaps or tracking changes. Notes are unverified, not GA4 data.": "İsteğe bağlı: dönüşüm tanımlarını, izin eksiklerini veya izleme değişikliklerini belirtin. Notlar doğrulanmamıştır; GA4 verisi değildir.",
   "Competitor origins": "Rakip site kök adresleri",
   "One HTTP or HTTPS origin per line": "Her satırda bir HTTP veya HTTPS kök adresi",
+  "Competitor names": "Rakip adları",
+  "Optional, for AI visibility reviews. One name per line: a competitor origin from the list above, a space, then a name that competitor goes by (up to 3 per competitor). Names only suggest matches; a person confirms each one.": "İsteğe bağlı, yapay zekâ görünürlüğü incelemeleri için. Her satıra bir ad: yukarıdaki listeden bir rakip kök adresi, bir boşluk, ardından o rakibin kullandığı bir ad (rakip başına en fazla 3). Adlar yalnızca eşleşme önerir; her birini bir kişi onaylar.",
+  "Each competitor name line needs a competitor origin from the list above, a space, then the name.": "Her rakip adı satırında yukarıdaki listeden bir rakip kök adresi, bir boşluk ve ardından ad bulunmalıdır.",
   "Allowed research origins": "Araştırmaya izin verilen kök adresler",
   "One origin per line": "Her satırda bir kök adresi",
   "RSS or Atom feed URLs": "RSS veya Atom akış URL’leri",

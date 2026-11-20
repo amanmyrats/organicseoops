@@ -472,7 +472,9 @@ export class ActionWorkflow implements OnInit {
                 || Number.isSafeInteger(item['source_diagnostics_id'])
                 || Number.isSafeInteger(item['source_indexation_id'])
                 || Number.isSafeInteger(item['source_performance_id'])
-                || Number.isSafeInteger(item['source_ga4_landing_id']))) {
+                || Number.isSafeInteger(item['source_ga4_landing_id'])
+                || Number.isSafeInteger(item['source_backlink_id'])
+                || Number.isSafeInteger(item['source_api_page_id']))) {
           sourceOptions.push({ id: `opportunity:${(review as Record<string, unknown>)['id']}`,
             label: `Reviewed page finding: ${item['subject']}`, actionKind: '' });
         }

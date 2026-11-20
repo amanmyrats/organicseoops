@@ -1,14 +1,15 @@
 import hashlib
 import unittest
 
-from django.test.runner import DiscoverRunner
 from django.test.utils import iter_test_cases
+
+from .test_runner import FastHasherDiscoverRunner
 
 
 FULL_LABELS = ("accounts", "config", "tenancy", "jobs", "providers", "integrations")
 
 
-class ShardedDiscoverRunner(DiscoverRunner):
+class ShardedDiscoverRunner(FastHasherDiscoverRunner):
     @classmethod
     def add_arguments(cls, parser):
         super().add_arguments(parser)

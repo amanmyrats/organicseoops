@@ -124,6 +124,7 @@ AUTH_USER_MODEL = "accounts.User"
 AUTHENTICATION_BACKENDS = ["accounts.auth.EmailAuthenticationBackend"]
 ACCOUNT_ADAPTER = "accounts.auth.AccountAdapter"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+TEST_RUNNER = "config.test_runner.FastHasherDiscoverRunner"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -456,6 +457,8 @@ ACCOUNT_RATE_LIMITS = {
     "search_console_csv_upload": "10/h/user,30/h/ip",
     "google_oauth_start": "5/h/user,20/h/ip",
     "google_oauth_callback": "30/h/user,60/h/ip",
+    "google_property_import_list": "30/h/user,60/h/ip",
+    "google_property_import": "10/h/user,20/h/ip",
     "business_profile_request": "20/h/user,40/h/ip",
     "ga4_oauth_manage": "20/h/user,40/h/ip",
     "ga4_sync": "3/h/user,10/h/ip",
@@ -529,6 +532,7 @@ ACCOUNT_RATE_LIMITS = {
     "organization_closure_reconcile": "5/h/user,20/h/ip",
     "organization_closure_revoke": "50/h/user,100/h/ip",
     "ai_text_request": "10/h/user,30/h/ip",
+    "visibility_schedule_estimate": "60/h/user,120/h/ip",
 }
 ALLAUTH_TRUSTED_PROXY_COUNT = 1
 
@@ -788,6 +792,10 @@ CELERY_TASK_ROUTES = {
     "jobs.classify_competitor_heading_topics": {"queue": "ai"},
     "jobs.synthesize_competitor_headings_pair": {"queue": "ai"},
     "jobs.sample_ai_visibility": {"queue": "ai"},
+    "jobs.propose_visibility_prompt_classifications": {"queue": "ai"},
+    "jobs.propose_visibility_answer_sentiment": {"queue": "ai"},
+    "jobs.propose_brand_profile": {"queue": "ai"},
+    "jobs.check_competitor_candidates": {"queue": "ai"},
     "jobs.import_bot_logs": {"queue": "default"},
     "jobs.sync_yandex": {"queue": "default"},
     "jobs.sync_bing": {"queue": "default"},

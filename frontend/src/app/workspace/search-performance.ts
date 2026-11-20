@@ -2,13 +2,16 @@ import { Component, computed, Input, OnChanges, signal, SimpleChanges } from '@a
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { SearchPerformanceCompare } from './search-performance-compare';
+import { SearchPerformanceOpportunities } from './search-performance-opportunities';
+import { isWholeProperty, readSourceScope, SOURCE_SCOPE_TURKISH, scopedEmptyText, sourceScopeNotes } from './source-scope';
 
 type Point = { day: string; clicks: number | null; impressions: number | null; source: string | null };
 type Totals = { observed_days: number; clicks: number | null; impressions: number | null; ctr: string | null; position: string | null };
 type TopRow = { key: string; clicks: number; impressions: number; ctr: string | null; position: string | null };
 type Top = { source: string; start: string; end: string; rows: TopRow[] };
 type Summary = { window_days: number; end: string | null; series: Point[]; current: Totals | null; previous: Totals | null;
-  top_queries: Top | null; top_pages: Top | null };
+  top_queries: Top | null; top_pages: Top | null; scope?: unknown };
 type Metric = 'clicks' | 'impressions';
 
 const WIDTH = 640, HEIGHT = 200, TOP = 8;
@@ -16,6 +19,7 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
 /** D462: read-only Search Console performance from stored syncs and CSV imports. Missing days stay gaps, never zero. */
 @Component({
   selector: 'app-search-performance',
+  imports: [SearchPerformanceCompare, SearchPerformanceOpportunities],
   template: `
     <section class="sp" [attr.lang]="uiLanguage()" [attr.aria-labelledby]="'sp-title-' + connectionId">
       <div class="sp-head">
@@ -50,6 +54,7 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
               <span class="metric-value">{{ decimal(data.current?.position) }}</span>
               <span class="metric-hint">{{ t("Impression-weighted") }}</span></li>
           </ul>
+          @if (totalsScopeNote(); as note) { <p class="sp-coverage sp-whole-property">{{ note }}</p> }
           <p class="sp-coverage">{{ data.current?.observed_days }} {{ t("of") }} {{ data.window_days }} {{ t("days reported, through") }} {{ date(data.end) }}.
             {{ t("Unreported days are gaps, not zero.") }}</p>
           <figure class="sp-figure" [class.is-refreshing]="loading()">
@@ -113,6 +118,11 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
               @for (block of [{ title: 'Top queries', key: 'Query', data: data.top_queries }, { title: 'Top pages', key: 'Page', data: data.top_pages }]; track block.title) {
                 <section class="sp-top" [attr.aria-label]="t(block.title)">
                   <h3>{{ t(block.title) }}</h3>
+                  @if (block.key === 'Page') {
+                    @for (note of scopeNotes(); track note) { <p class="sp-top-note sp-scope-note">{{ note }}</p> }
+                  } @else if (wholeProperty('top_queries')) {
+                    <p class="sp-top-note sp-scope-note">{{ t("Whole property: these rows are not filtered by the project scope.") }}</p>
+                  }
                   @if (block.data; as report) {
                     <p class="sp-top-note">{{ t(sourceLabel(report.source)) }} · {{ dateRange(report.start, report.end) }}.
                       {{ t("Google reports top rows only; hidden rows are unknown.") }}</p>
@@ -129,11 +139,15 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
                           </tbody>
                         </table>
                       </div>
-                    } @else { <p>{{ t("The latest report returned no rows.") }}</p> }
+                    } @else { <p>{{ t((block.key === 'Page' && scopedEmpty()) || "The latest report returned no rows.") }}</p> }
                   } @else { <p class="muted">{{ t("No report recorded yet for this dimension.") }}</p> }
                 </section>
               }
             </div>
+            <app-search-performance-compare [organizationId]="organizationId" [projectId]="projectId" [connectionId]="connectionId"
+              [days]="window()" [language]="language" />
+            <app-search-performance-opportunities [organizationId]="organizationId" [projectId]="projectId" [connectionId]="connectionId"
+              [days]="window()" [language]="language" />
           }
         }
       } @else if (loading()) {
@@ -237,6 +251,26 @@ export class SearchPerformance implements OnChanges {
 
   uiLanguage() { return draftProductLanguage(this.language); }
   t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(performanceTurkish, text) : text; }
+
+  /** C06.2d2: what the server's `scope` block says about the top pages (empty in the default scope). */
+  scopeNotes() {
+    return sourceScopeNotes(this.scope(), (text) => this.t(text), (value) => this.count(value));
+  }
+
+  /** C06.2d2: an empty top-pages table caused by the scope says so instead of "the report returned no rows". */
+  scopedEmpty() { return scopedEmptyText(this.scope()); }
+
+  wholeProperty(field: string) { return isWholeProperty(this.scope(), field); }
+
+  /** C06.2d2: "whole property" beside the totals tiles and the daily chart when the scope cannot filter them. */
+  totalsScopeNote() {
+    const totals = this.wholeProperty('current') || this.wholeProperty('previous'), chart = this.wholeProperty('series');
+    return totals && chart ? this.t('Whole property: the totals and the daily chart are not filtered by the project scope.')
+      : totals ? this.t('Whole property: the totals are not filtered by the project scope.')
+        : chart ? this.t('Whole property: the daily chart is not filtered by the project scope.') : null;
+  }
+
+  private scope() { return readSourceScope(this.summary()?.scope); }
 
   ngOnChanges(changes: SimpleChanges) {
     if (Object.keys(changes).some((key) => key !== 'language' && key !== 'compact')) { this.summary.set(null); void this.load(); }
@@ -377,6 +411,7 @@ function isSummary(value: Record<string, unknown>): value is Record<string, unkn
 }
 
 const performanceTurkish: Readonly<Record<string, string>> = {
+  ...SOURCE_SCOPE_TURKISH,
   'Search performance': 'Arama performansı', 'Google search performance': 'Google arama performansı', 'Date range': 'Tarih aralığı',
   '7 days': '7 gün', '28 days': '28 gün', '90 days': '90 gün',
   'Search performance is unavailable; this does not mean there were no clicks. Try again later.':
@@ -401,4 +436,8 @@ const performanceTurkish: Readonly<Record<string, string>> = {
   'Change unknown: the earlier period is not fully reported': 'Değişim bilinmiyor: önceki dönem tam raporlanmadı',
   'No change vs previous period': 'Önceki döneme göre değişim yok', 'Up from zero vs previous period': 'Önceki dönemde sıfırdan yükseldi',
   'vs previous': 'önceki', 'Google API sync': 'Google API eşitlemesi', 'CSV import': 'CSV içe aktarma',
+  'Whole property: the totals and the daily chart are not filtered by the project scope.':
+    'Tüm mülk: toplamlar ve günlük grafik proje kapsamına göre süzülmez.',
+  'Whole property: the totals are not filtered by the project scope.': 'Tüm mülk: toplamlar proje kapsamına göre süzülmez.',
+  'Whole property: the daily chart is not filtered by the project scope.': 'Tüm mülk: günlük grafik proje kapsamına göre süzülmez.',
 };

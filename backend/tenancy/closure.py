@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from integrations.models import BingWebmasterGrant, BingWebmasterIntent, RepositoryConsent, RepositoryGrant, YandexOAuthGrant, YandexOAuthIntent, BusinessProfileOAuthGrant, BusinessProfileOAuthIntent, GA4OAuthGrant, GoogleOAuthGrant, IntegrationConnection
 from jobs.models import (JobCancellation, JobRun, JobSchedule, JobStatus,
-                         ProjectReportShare, UsageReservation)
+                         ProjectReportShare, RankTrackingCampaign, UsageReservation)
 from providers.models import AIProviderAccount, AIProviderSecret, OrganizationPerformanceKey
 
 from .models import (AuditEvent, AuditEventType, InvitationState, MembershipRole,
@@ -91,7 +91,10 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
             for pk in running.values_list("pk", flat=True)])
         schedules = JobSchedule.objects.filter(organization=organization, enabled=True).update(
             enabled=False, next_run_at=None, last_error_category="organization_closed")
-        shares = ProjectReportShare.objects.filter(project__organization=organization, revoked_at__isnull=True).update(
+        # A reopened organization never resumes paid rank tracking on the old acknowledgement.
+        RankTrackingCampaign.objects.filter(project__organization=organization, enabled=True).update(
+            enabled=False, next_run_at=None, stop_reason="organization_closed", updated_at=now)
+        shares =ProjectReportShare.objects.filter(project__organization=organization, revoked_at__isnull=True).update(
             revoked_at=now)
         connections = IntegrationConnection.objects.filter(project__organization=organization).exclude(
             state=IntegrationConnection.State.DISCONNECTED).update(

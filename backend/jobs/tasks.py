@@ -189,6 +189,34 @@ def execute_visibility_sample_task(job_id):
     return execute_visibility_sample(job_id)
 
 
+@shared_task(name="jobs.propose_visibility_prompt_classifications", ignore_result=True, soft_time_limit=45, time_limit=60,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def execute_visibility_classification_proposal_task(job_id):
+    from .visibility_classification_job import execute_classification_proposal
+    return execute_classification_proposal(job_id)
+
+
+@shared_task(name="jobs.propose_visibility_answer_sentiment", ignore_result=True, soft_time_limit=45, time_limit=60,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def execute_visibility_sentiment_proposal_task(job_id):
+    from .visibility_sentiment_job import execute_sentiment_proposal
+    return execute_sentiment_proposal(job_id)
+
+
+@shared_task(name="jobs.propose_brand_profile", ignore_result=True, soft_time_limit=45, time_limit=60,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def execute_brand_profile_proposal_task(job_id):
+    from .brand_profile_job import execute_brand_profile_proposal
+    return execute_brand_profile_proposal(job_id)
+
+
+@shared_task(name="jobs.check_competitor_candidates", ignore_result=True, soft_time_limit=45, time_limit=60,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def execute_competitor_check_task(job_id):
+    from .competitor_check_job import execute_competitor_check
+    return execute_competitor_check(job_id)
+
+
 @shared_task(name="jobs.generate_content", ignore_result=True, soft_time_limit=45, time_limit=60,
              acks_late=True, reject_on_worker_lost=True, max_retries=0)
 def execute_content_generation_task(job_id):
@@ -286,7 +314,8 @@ def schedule_due_task():
     from integrations.search_console_schedule import run_due_search_console_schedules
     from .visibility_schedule import run_due_visibility_schedules
     from .serp_schedule import run_due_schedules as run_due_serp_schedules
-    return run_due_schedules() + advance_search_console_backfills() + run_due_search_console_schedules() + run_due_visibility_schedules() + run_due_serp_schedules()
+    from .rank_tracking import run_due_campaigns
+    return run_due_schedules() + advance_search_console_backfills() + run_due_search_console_schedules() + run_due_visibility_schedules() + run_due_serp_schedules() + run_due_campaigns()
 
 
 @shared_task(name="jobs.reconcile", ignore_result=True, soft_time_limit=15, time_limit=30,

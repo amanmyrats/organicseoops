@@ -13,9 +13,11 @@ from providers.google_app import google_oauth_client
 from jobs.models import JobRun, JobSchedule
 from jobs.services import cancel_job
 from tenancy.models import Project
-from tenancy.services import Action, require_project_action
+from tenancy.services import Action, TrialAllowanceError, require_project_action
 
 from .google_oauth import complete_google_oauth, revoke_google_grant, select_google_site
+from .gsc_bulk_import import (ImportCandidatesUnavailable, import_properties, list_import_candidates,
+                              validate_import_selection)
 from .google_tokens import GoogleTokenError, revoke_google_tokens, SCOPE
 from .models import GoogleOAuthGrant, IntegrationConnection, SearchConsoleBackfill, verified_domain_origins
 from .oauth import OAuthStateError, begin_google_oauth_intent, configured_redirect_uri, consume_google_oauth_intent
@@ -212,6 +214,88 @@ def google_oauth_select(request, organization_id, project_id, grant_id):
     except (GoogleTokenError, SearchConsoleTransportError, ValidationError, TypeError):
         return _error("The Google property is unavailable. Reconnect and retry.", HTTPStatus.CONFLICT)
     return _response({"connection_id": connection.pk, "project_id": project.pk, "state": "active"})
+
+
+@require_POST
+def google_oauth_import_candidates(request, organization_id, project_id, grant_id):
+    # POST (CSRF-checked): it calls Google and can move the grant to reconnect_required.
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _error("Authentication required.", HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    grant = GoogleOAuthGrant.objects.filter(pk=grant_id, project=project).first() if project else None
+    if grant is None:
+        return _error("Connection not found.", HTTPStatus.NOT_FOUND)
+    try:
+        require_project_action(project=project, user=request.user, action=Action.MANAGE_PROJECT)
+        if grant.actor_id != request.user.pk:
+            raise PermissionDenied
+        _payload(request, set())
+        if not ratelimit.consume(request, action="google_property_import_list", user=request.user):
+            return _error("Search Console listing is temporarily limited.", HTTPStatus.TOO_MANY_REQUESTS)
+        result = list_import_candidates(grant=grant, user=request.user)
+    except PermissionDenied:
+        return _error("Only the person who connected this Google account can list its properties.", HTTPStatus.FORBIDDEN)
+    except ValidationError:
+        return _error("Send an empty JSON object.", HTTPStatus.BAD_REQUEST)
+    except ImportCandidatesUnavailable as exc:
+        if exc.category in {"provider_unavailable", "malformed_response"}:
+            return _error("Search Console is unavailable right now. Retry later.", HTTPStatus.SERVICE_UNAVAILABLE,
+                          code=exc.category)
+        return _error("Reconnect Search Console and retry.", HTTPStatus.CONFLICT, code=exc.category)
+    return _response(result)
+
+
+_IMPORT_CONFLICTS = {
+    "reconnect_required": "Reconnect Search Console and retry.",
+    "grant_not_active": "Reconnect Search Console and retry.",
+    "origin_configured": "An origin is already configured in this organization.",
+    "recheck_failed": "A chosen property is no longer available to this Google account.",
+    "not_site_owner": "Only properties you own in Search Console can be imported.",
+}
+
+
+@require_POST
+def google_oauth_import(request, organization_id, project_id, grant_id):
+    # C06.1b: re-checks each chosen property with Google, then creates projects all or none.
+    if not request.user.is_authenticated or not request.user.is_active:
+        return _error("Authentication required.", HTTPStatus.UNAUTHORIZED)
+    project = _project(request, organization_id, project_id)
+    grant = GoogleOAuthGrant.objects.filter(pk=grant_id, project=project).first() if project else None
+    if grant is None:
+        return _error("Connection not found.", HTTPStatus.NOT_FOUND)
+    try:
+        require_project_action(project=project, user=request.user, action=Action.MANAGE_PROJECT)
+        if grant.actor_id != request.user.pk:
+            raise PermissionDenied
+        if len(request.body) > 64 * 1024:
+            raise ValidationError("Check the submitted properties.", code="invalid_selection")
+        try:
+            payload = json.loads(request.body)
+        except (ValueError, UnicodeError):
+            raise ValidationError("Check the submitted properties.", code="invalid_selection") from None
+        if type(payload) is not dict or set(payload) != {"properties"}:
+            raise ValidationError("Check the submitted properties.", code="invalid_selection")
+        validate_import_selection(payload["properties"])
+        if not ratelimit.consume(request, action="google_property_import", user=request.user):
+            return _error("Search Console import is temporarily limited.", HTTPStatus.TOO_MANY_REQUESTS)
+        result = import_properties(grant=grant, user=request.user, properties=payload["properties"])
+    except PermissionDenied:
+        return _error("Only the person who connected this Google account can import its properties.",
+                      HTTPStatus.FORBIDDEN)
+    except TrialAllowanceError as exc:
+        return _error(exc.messages[0], HTTPStatus.CONFLICT, code=exc.code)
+    except ValidationError as exc:
+        code = exc.code if getattr(exc, "code", None) in {
+            "invalid_selection", "origin_required", "origin_outside_domain", "path_prefix_or_invalid",
+            "duplicate_origin"} else "invalid_selection"
+        return _error(exc.messages[0] if code != "invalid_selection" else "Check the submitted properties.",
+                      HTTPStatus.BAD_REQUEST, code=code)
+    except ImportCandidatesUnavailable as exc:
+        if exc.category in _IMPORT_CONFLICTS:
+            return _error(_IMPORT_CONFLICTS[exc.category], HTTPStatus.CONFLICT, code=exc.category)
+        return _error("Search Console is unavailable right now. Retry later.", HTTPStatus.SERVICE_UNAVAILABLE,
+                      code=exc.category if exc.category == "malformed_response" else "provider_unavailable")
+    return _response(result, HTTPStatus.CREATED)
 
 
 @require_POST

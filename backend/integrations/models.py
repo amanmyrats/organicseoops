@@ -1530,6 +1530,63 @@ class SearchConsoleBackfill(models.Model):
         return super().save(*args, **kwargs)
 
 
+class SearchConsoleOwnershipEvidence(models.Model):
+    """C06.1b: Search Console owner permission seen when a project was imported (D466).
+
+    Evidence only: it never creates or satisfies a ProjectOriginVerification, so active
+    features still need the HTTP-file challenge. Immutable once written.
+    """
+    METHOD = "gsc-bulk-import-v1"
+
+    class Kind(models.TextChoices):
+        URL_PREFIX = "url_prefix", "URL-prefix property"
+        DOMAIN = "domain", "Domain property"
+
+    project = models.OneToOneField(Project, on_delete=models.PROTECT, related_name="search_console_ownership_evidence")
+    origin = models.CharField(max_length=2048)
+    site_url = models.CharField(max_length=512)
+    property_kind = models.CharField(max_length=16, choices=Kind.choices)
+    permission_level = models.CharField(max_length=32)
+    # The grant belongs to another project; kept as an observed identifier, never a credential link.
+    source_grant_id = models.PositiveBigIntegerField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name="search_console_ownership_evidence")
+    method = models.CharField(max_length=32, default=METHOD)
+    observed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(permission_level="siteOwner"),
+                                   name="integrations_gsc_ownership_owner_only"),
+            models.CheckConstraint(condition=Q(property_kind__in=["url_prefix", "domain"]),
+                                   name="integrations_gsc_ownership_kind_valid"),
+            models.CheckConstraint(condition=Q(method="gsc-bulk-import-v1"),
+                                   name="integrations_gsc_ownership_method_valid"),
+        ]
+
+    def clean(self):
+        try:
+            origin = normalize_origin(self.origin)
+            site = normalize_external_property("google_search_console", self.site_url)
+        except ValidationError:
+            raise ValidationError("Search Console ownership evidence needs an exact origin and property.") from None
+        host = urlsplit(origin).hostname
+        if origin != self.origin or (
+            self.property_kind == self.Kind.URL_PREFIX and (site != origin or site.startswith("sc-domain:"))
+            or self.property_kind == self.Kind.DOMAIN and not (
+                site.startswith("sc-domain:") and (host == site[10:] or host.endswith("." + site[10:])))
+        ):
+            raise ValidationError("Search Console ownership evidence must match its property.")
+        if self.project_id and self.project.canonical_origin != origin:
+            raise ValidationError("Search Console ownership evidence must name the project's canonical origin.")
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Search Console ownership evidence is immutable.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
 from .yandex_models import YandexOAuthApplication, YandexOAuthGrant, YandexOAuthIntent
 from .bing_models import BingWebmasterApplication, BingWebmasterGrant, BingWebmasterIntent
 from .serp_models import SerpConfiguration

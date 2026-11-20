@@ -2014,3 +2014,33 @@ Selected 2026-11-16 by direct user instruction ("add all these into todo plan…
   - **Gates:** a `.agent/PAUSE` kill switch, a flock, and a busy Claude session in this repo (from the `~/.claude/sessions` registry). Also: files edited by someone else within 10 minutes, no open plan task, the API unreachable through proxy and direct, or 5-hour/weekly usage used up (probe).
   - **Per run:** one visible GNOME Terminal Claude Code session for one task, with Opus 5.5 plus the Fable 5.2 advisor, `dontAsk` permissions and an allowlist (no commit, push, credentials or curl). A Stop hook marks the end of the task. The window closes when the next run starts. Headless fallback when no desktop session is available.
 - **Installed paused** (`.agent/PAUSE`) until the user resumes it.
+
+## D466: Search Console Ownership Is Import Evidence, Not Origin Verification (Pending Confirmation)
+
+Selected 2026-11-17 by the unattended runner as the recommended routine choice (D435) for C06.1, pending user confirmation. When projects are imported in bulk from a Search Console grant, a `siteOwner` permission seen at import time is stored only as separate, dated GSC ownership evidence. It never creates or satisfies a `ProjectOriginVerification`. Every gate that needs a verified origin (passive security checks, publishing writes, GA4 and domain-property scope, bot logs) still requires the HTTP-file challenge.
+- **Why:** the evidence is a third party's claim at one moment, and it can be revoked in Google without our knowledge.
+- **Who can use a grant:** only its own actor (the person whose Google account consented). The grant's refresh token stays with its project; each imported project connects Search Console through its own OAuth.
+- **To change it:** if the user decides GSC ownership should count for some gates, that needs a new decision that names those gates.
+
+## D467: Project Scope Modes Narrow One Project; One Project Per Origin Stays (Pending Confirmation)
+
+Selected 2026-11-17 by the unattended runner as the recommended routine choice (D435) for C06.2, pending user confirmation. A project keeps one canonical origin, plus its aliases, and gets a scope:
+- **Modes:** `domain` (default, today's behaviour), `subdomains` (the canonical hostname and its label-boundary subdomains), `path` (a segment prefix such as `/blog`) or `exact_url` (one path).
+- **Protocol:** both schemes (default) or each configured origin's own scheme.
+
+Rules:
+- **Uniqueness unchanged:** the organization-wide uniqueness of canonical origins and aliases stays. Two path-scoped projects on the same origin therefore need separate organizations.
+- **Scope never verifies:** a scope never creates or satisfies `ProjectOriginVerification`, so verification stays per origin.
+- **Fetching outside a path is allowed:** a path or exact-URL scope only filters which pages belong to the project. Robots, sitemaps and redirects may still be fetched outside it.
+- **Why:** many origin-keyed records rely on the uniqueness: verification, Search Console grants, aliases, bot logs and competitor exclusion. Splitting one origin across projects in one organization would weaken isolation between them.
+- **To change it:** allowing several projects per origin needs a new decision that reworks those records.
+
+## D468: Runner Model Routing Trial (Sonnet Executes, Opus Reviews)
+
+Selected 2026-11-17 by direct user instruction (trial on the timer-triggered runner sessions of this project and CookieAsk only). Changes D465's runner models; everything else in D465 stays.
+- **Executor:** Sonnet 5.5 at `--effort high`, with the Fable 5.2 advisor.
+- **Opus 5.5 executes instead** when the task line is tagged `[opus]`, mentions security, tenancy, RLS, auth, billing or similar, or Sonnet already failed the task once (before rule 11 would block it after two `INCOMPLETE` lines).
+- **Review:** after a Sonnet `done`, a read-only headless Opus session reviews exactly that run's changes (a temp-index snapshot), re-runs the task's Check, and checks rule 5 scoping and rule 6 wiring. A reject unticks the task, adds a `REVIEW-REJECTED` Log line and leaves findings in `.agent/review/feedback-<task>.md` for the next run. A review that can't run is logged as unreviewed, never as approved.
+- **Where:** `scripts/runner-models.sh`, sourced by `scripts/agent-runner.sh`; decisions are logged as `trial:` lines in `.agent/runner.log`.
+- **Undo:** `RUN_MODEL=opus REVIEW=0` in the cron line restores Opus-only runs.
+- **Baseline before the trial (Opus only):** 33 done tasks on 2026-11-16 and 40 on 2026-11-17 until 10:00.

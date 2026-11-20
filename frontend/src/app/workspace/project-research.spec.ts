@@ -724,3 +724,65 @@ describe('Exact project research source history', () => {
   });
 
 });
+
+describe('Research draft handed over from the competitor gaps screen', () => {
+  const model = { id: 3, provider_id: 5, name: 'Synthetic model', access_tier: 'standard', price_known: true, max_output_tokens: null, privacy_policy_url: '' };
+  const account = { id: 4, provider_id: 5, label: 'Synthetic account', source: 'platform' };
+  const handoff = (over: Record<string, unknown>) => ({ gapResearchHandoff: { version: 'gap-research-handoff-v1', origin: 'keyword_gap',
+    topic: 'running shoes', language: 'en', sources: [], ...over } });
+  async function owner(role: string, language: 'en' | 'tr' = 'en') {
+    const made = await screen(undefined, { status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } });
+    made.api.projectOnboarding.mockResolvedValue({ status: 200, body: { project: { id: 9, organization_id: 7, name: 'Synthetic', role } } });
+    made.api.projectResearch.mockResolvedValue({ ...catalog([]), body: { ...catalog([]).body, languages: ['en', 'tr'], models: [model], accounts: [account] } });
+    return made;
+  }
+  afterEach(() => window.history.replaceState(null, ''));
+
+  it.each(['en', 'tr'] as const)('prefills a keyword as an editable draft and starts nothing in %s', async (language) => {
+    const { api, fixture, component } = await owner('owner', language);
+    window.history.replaceState(handoff({}), '');
+    await component.load(); fixture.detectChanges();
+    const form = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+    expect(form.querySelector<HTMLInputElement>('#research-topic')!.value).toBe('running shoes');
+    expect(form.querySelector<HTMLInputElement>('#research-topic')!.readOnly).toBe(false);
+    expect(form.querySelector<HTMLSelectElement>('#research-language')!.value).toBe('en');
+    expect(form.querySelector<HTMLTextAreaElement>('#research-urls')!.value).toBe('');
+    expect(fixture.nativeElement.querySelector('p.field-help')!.textContent).toContain(language === 'tr' ? 'Önceden doldurma hiçbir şey başlatmaz' : 'Prefilling starts nothing');
+    expect(api.queueProjectResearch).not.toHaveBeenCalled();
+  });
+
+  it('prefills linking pages as sources, leaves the topic empty and ignores a language that is not configured', async () => {
+    const { fixture, component } = await owner('member');
+    window.history.replaceState(handoff({ origin: 'link_gap', topic: null, language: 'de', sources: ['https://blog.example/a', 'https://wiki.example/b'] }), '');
+    await component.load(); fixture.detectChanges();
+    const form = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+    expect(form.querySelector<HTMLTextAreaElement>('#research-urls')!.value).toBe('https://blog.example/a\nhttps://wiki.example/b');
+    expect(form.querySelector<HTMLInputElement>('#research-topic')!.value).toBe('');
+    expect(form.querySelector<HTMLSelectElement>('#research-language')!.value).toBe('');
+  });
+
+  it('gives a viewer no draft', async () => {
+    const viewer = await owner('viewer');
+    window.history.replaceState(handoff({}), '');
+    await viewer.component.load(); viewer.fixture.detectChanges();
+    expect(viewer.component.gapHandoff()).toBeNull(); expect(viewer.component.selectedTopic()).toBe('');
+    expect(viewer.fixture.nativeElement.querySelector('form')).toBeNull();
+  });
+
+  it('ignores a foreign or malformed state', async () => {
+    const member = await owner('member');
+    for (const state of [{ other: 1 }, handoff({ extra: true }), handoff({ origin: 'link_gap', topic: 'also a topic', sources: ['https://blog.example/a'] }),
+      handoff({ origin: 'link_gap', topic: null, sources: ['http://blog.example/a'] })]) {
+      window.history.replaceState(state, ''); await member.component.load(); member.fixture.detectChanges();
+      expect(member.component.gapHandoff()).toBeNull(); expect(member.component.selectedTopic()).toBe('');
+    }
+  });
+
+  it('never overrides a requested topic review', async () => {
+    const bound = await screen('5');
+    bound.api.projectOnboarding.mockResolvedValue({ status: 200, body: { project: { id: 9, organization_id: 7, name: 'Synthetic', role: 'owner' } } });
+    window.history.replaceState(handoff({}), '');
+    await bound.component.load();
+    expect(bound.component.gapHandoff()).toBeNull(); expect(bound.component.selectedTopic()).toBe('');
+  });
+});

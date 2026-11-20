@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.validators import RegexValidator, URLValidator
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 from tenancy.artifacts import project_artifact_scope
 from tenancy.models import Organization, Project
@@ -138,7 +139,7 @@ class JobRun(models.Model):
                 raise ValidationError("Jobs must start queued.")
         else:
             previous = JobRun.objects.get(pk=self.pk)
-            if (self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "sample_ai_visibility", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "analyze_repository"} and previous.status not in LEGAL_TRANSITIONS
+            if (self.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "sample_ai_visibility", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "analyze_repository"} and previous.status not in LEGAL_TRANSITIONS
                 and (self.output != previous.output or self.error_category != previous.error_category)):
                 raise ValidationError("Final visibility answer evidence and collection status are immutable.")
             if any(getattr(self, field) != getattr(previous, field) for field in (
@@ -353,7 +354,7 @@ class AIUsageRecord(models.Model):
             and self.job.method_version == "repository-root-manifests-v1" and self.job.input_snapshot.get("operation") == "selected_python_patch_generation"
             and self.step.sequence == 18 and self.step.name == "Repository patch model request")
         if self.job_id and self.step_id and (self.step.job_id != self.job_id or not repository_ai and
-            (self.job.handler not in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "ai_text", "research_topic", "generate_content", "sample_ai_visibility"}
+            (self.job.handler not in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "ai_text", "research_topic", "generate_content", "sample_ai_visibility", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates"}
                 or self.step.sequence != 1)):
             raise ValidationError("AI usage must refer to its attempted AI job step.")
         if self.job_id and (self.organization_id != self.job.organization_id or self.project_id != self.job.project_id
@@ -965,6 +966,265 @@ class IndexationEvidenceSnapshot(models.Model):
         return super().save(*args, **kwargs)
 
 
+class SiteHealthSnapshot(models.Model):
+    """CI-01 deterministic per-crawl health score and issue list (jobs/site_health.py)."""
+    crawl_run = models.ForeignKey(CrawlRun, on_delete=models.PROTECT, related_name="site_health_snapshots")
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="site_health_snapshots")
+    diagnostics = models.ForeignKey(TechnicalDiagnosticsSnapshot, on_delete=models.PROTECT,
+                                    related_name="site_health_snapshots")
+    method_version = models.CharField(max_length=64)
+    score = models.PositiveSmallIntegerField(null=True, blank=True)
+    band = models.CharField(max_length=16)
+    coverage = models.JSONField(default=dict)
+    areas = models.JSONField(default=dict)
+    issues = models.JSONField(default=list, blank=True)  # a clean crawl has no issue rows
+    suppressed = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["crawl_run", "method_version"], name="jobs_unique_site_health_crawl_method"),
+            models.CheckConstraint(condition=Q(score__isnull=True) | Q(score__lte=100), name="jobs_site_health_score_range"),
+        ]
+
+    def clean(self):
+        if self.crawl_run_id and self.project_id and self.crawl_run.project_id != self.project_id:
+            raise ValidationError("Site health must stay within its crawl run's project.")
+        if self.diagnostics_id and (self.diagnostics.crawl_run_id != self.crawl_run_id
+                                    or self.diagnostics.project_id != self.project_id):
+            raise ValidationError("Site health must use diagnostics from the same crawl and project.")
+        if (self.score is None) != (self.band == "not_scored"):
+            raise ValidationError("Site health band must match its score.")
+        try:
+            encoded = json.dumps([self.coverage, self.areas, self.issues, self.suppressed],
+                                 allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+        except (TypeError, ValueError):
+            raise ValidationError("Site health must be valid JSON.") from None
+        if (not isinstance(self.coverage, dict) or not isinstance(self.areas, dict)
+            or not isinstance(self.issues, list) or not isinstance(self.suppressed, list) or len(encoded) > 262144):
+            raise ValidationError("Site health must be bounded JSON.")
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Site health snapshots are immutable.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class SiteHealthSuppression(models.Model):
+    """CI-01 C01.3: a manager's reasoned, revocable exclusion of an issue type, or one URL of it, from the score.
+
+    Applied at read time (`site_health.effective_health`); snapshots stay immutable. A blank url means the whole
+    issue type. Revoking keeps the row with who revoked it and when.
+    """
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="site_health_suppressions")
+    issue_type = models.CharField(max_length=80)
+    url = models.CharField(max_length=2048, blank=True)
+    reason = models.CharField(max_length=500)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                              related_name="site_health_suppressions")
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name="revoked_site_health_suppressions")
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "issue_type", "url"], condition=Q(revoked_at__isnull=True),
+                                    name="jobs_unique_active_site_health_suppression"),
+            models.CheckConstraint(condition=Q(revoked_at__isnull=True, revoked_by__isnull=True)
+                                   | Q(revoked_at__isnull=False, revoked_by__isnull=False),
+                                   name="jobs_site_health_suppression_revoked_pair"),
+            models.CheckConstraint(condition=~Q(reason=""), name="jobs_site_health_suppression_reason"),
+        ]
+
+    def clean(self):
+        from .site_health import CRAWL_ISSUES
+        if self.issue_type not in CRAWL_ISSUES:
+            raise ValidationError("Choose a catalogued site health issue.")
+        if self.reason != self.reason.strip() or not self.reason:
+            raise ValidationError("A suppression needs a reason.")
+
+
+class SiteHealthSegment(models.Model):
+    """CI-01 C01.5a: a saved URL path segment (e.g. `/blog`) the site health score and issue list can be read for.
+
+    Applied at read time (`site_health.effective_health`); snapshots stay immutable. The path prefix is stored
+    normalized (`site_health.normalize_path_prefix`). A segment is a saved view, so deleting it removes the row.
+    """
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="site_health_segments")
+    name = models.CharField(max_length=80)
+    path_prefix = models.CharField(max_length=200)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name="site_health_segments")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["path_prefix", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "path_prefix"], name="jobs_unique_site_health_segment_prefix"),
+            models.CheckConstraint(condition=~Q(name=""), name="jobs_site_health_segment_name"),
+            models.CheckConstraint(condition=Q(path_prefix__startswith="/") & ~Q(path_prefix="/"),
+                                   name="jobs_site_health_segment_prefix"),
+        ]
+
+    def clean(self):
+        from .site_health import normalize_path_prefix
+        if self.name != self.name.strip() or not self.name:
+            raise ValidationError("A segment needs a name.")
+        if normalize_path_prefix(self.path_prefix) != self.path_prefix:
+            raise ValidationError("Enter a URL path such as /blog.")
+
+
+class SiteHealthCustomIssue(models.Model):
+    """CI-01 C01.5b: a manager's saved filter over a crawl's stored page facts, listed per crawl, never scored.
+
+    Evaluated at read time (`site_health_custom.custom_issue_rows`); it is not part of `site_health.CRAWL_ISSUES`,
+    the score or suppressions. `conditions` is a normalized list of {field, operator, value} that all must match.
+    A custom issue is a saved definition, so deleting it removes the row.
+    """
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="site_health_custom_issues")
+    name = models.CharField(max_length=80)
+    severity = models.CharField(max_length=8)
+    conditions = models.JSONField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name="site_health_custom_issues")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "name"], name="jobs_unique_site_health_custom_issue_name"),
+            models.CheckConstraint(condition=~Q(name=""), name="jobs_site_health_custom_issue_name"),
+            models.CheckConstraint(condition=Q(severity__in=["error", "warning", "notice"]),
+                                   name="jobs_site_health_custom_issue_severity"),
+        ]
+
+    def clean(self):
+        from .site_health_custom import normalize_conditions
+        if self.name != self.name.strip() or not self.name:
+            raise ValidationError("A custom issue needs a name.")
+        if normalize_conditions(self.conditions) != self.conditions:
+            raise ValidationError("Choose up to 10 supported conditions.")
+
+
+class RankTrackingCampaign(models.Model):
+    """CI-03 C03.1: one project's rank tracking cadence and monthly budget cap (`jobs/rank_tracking.py`).
+
+    Off by default. Enabling stores the manager who acknowledged paid SERP requests and when; the C03.2 scheduler
+    re-checks that actor's authority on every run. The cap is the customer's own estimate limit; the per-request
+    estimate comes from the operator-reviewed `SerpConfiguration`.
+    """
+    project = models.OneToOneField(Project, on_delete=models.PROTECT, related_name="rank_tracking_campaign")
+    cadence = models.CharField(max_length=16, default="weekly")
+    monthly_budget_usd = models.DecimalField(max_digits=10, decimal_places=6)
+    enabled = models.BooleanField(default=False)
+    enabled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="rank_tracking_enabled_campaigns")
+    enabled_at = models.DateTimeField(null=True, blank=True)
+    # C03.2 scheduler state: estimated exposure reserved in `budget_month` (UTC "YYYY-MM"), the next time the
+    # scheduler looks at this campaign (null = now; also its rotation order) and why it last stopped or paused.
+    budget_month = models.CharField(max_length=7, blank=True, default="")
+    reserved_usd = models.DecimalField(max_digits=12, decimal_places=6, default=0)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+    stop_reason = models.CharField(max_length=40, blank=True, default="")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name="rank_tracking_campaigns")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(cadence__in=["daily", "every_3_days", "weekly"]),
+                                   name="jobs_rank_tracking_campaign_cadence"),
+            models.CheckConstraint(condition=Q(monthly_budget_usd__gt=0, monthly_budget_usd__lte=1000),
+                                   name="jobs_rank_tracking_campaign_budget"),
+            models.CheckConstraint(condition=Q(enabled=False) | Q(enabled_by__isnull=False, enabled_at__isnull=False),
+                                   name="jobs_rank_tracking_campaign_enabled_by"),
+        ]
+
+
+class TrackedKeyword(models.Model):
+    """CI-03 C03.1: one keyword × market × device a project tracks, with tags and an optional target URL.
+
+    The keyword follows the existing SERP observation rules (`serp.validate_input`); market codes are checked for
+    shape here and against the operator-reviewed `SerpConfiguration` at read and schedule time.
+    """
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="tracked_keywords")
+    keyword = models.CharField(max_length=200)
+    location_code = models.PositiveIntegerField()
+    language_code = models.CharField(max_length=16)
+    device = models.CharField(max_length=8)
+    tags = models.JSONField(default=list, blank=True)
+    target_url = models.CharField(max_length=2048, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name="tracked_keywords")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["keyword", "id"]
+        constraints = [
+            models.UniqueConstraint(models.F("project"), Lower("keyword"), models.F("location_code"),
+                                    models.F("language_code"), models.F("device"),
+                                    name="jobs_unique_tracked_keyword_market"),
+            models.CheckConstraint(condition=~Q(keyword=""), name="jobs_tracked_keyword_keyword"),
+            models.CheckConstraint(condition=Q(device__in=["desktop", "mobile"]), name="jobs_tracked_keyword_device"),
+        ]
+
+    def clean(self):
+        from .rank_tracking import normalize_keyword, normalize_market, normalize_tags, valid_target_url
+        if normalize_keyword(self.keyword) != self.keyword:
+            raise ValidationError("Enter a plain keyword of up to 200 characters.")
+        if normalize_market(self.location_code, self.language_code, self.device) != (
+                self.location_code, self.language_code, self.device):
+            raise ValidationError("Choose a location code, a language code and desktop or mobile.")
+        if normalize_tags(self.tags) != self.tags:
+            raise ValidationError("Use up to 10 tags of up to 40 characters.")
+        if self.target_url and not valid_target_url(self.project, self.target_url):
+            raise ValidationError("Choose a target page URL inside this project's crawl scope.")
+
+
+class RankObservation(models.Model):
+    """CI-03 C03.3: one tracked keyword's parsed result from one succeeded rank-tracking SERP job.
+
+    Built only from the job's stored output (`rank_tracking.record_observation`), so it can be rebuilt. `position`
+    null means "not observed in the provider's returned top 10", never "unranked". Deleting the tracked keyword
+    deletes its observations; the SERP jobs stay as evidence.
+    """
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="rank_observations")
+    keyword = models.ForeignKey(TrackedKeyword, on_delete=models.PROTECT, related_name="observations")
+    job = models.OneToOneField(JobRun, on_delete=models.PROTECT, related_name="rank_observation")
+    method_version = models.CharField(max_length=32)
+    period_start = models.DateField()
+    observed_at = models.DateTimeField()
+    origin = models.CharField(max_length=2048)
+    target_url = models.CharField(max_length=2048, blank=True)
+    position = models.PositiveSmallIntegerField(null=True, blank=True)
+    rank_absolute = models.PositiveSmallIntegerField(null=True, blank=True)
+    landing_url = models.CharField(max_length=1024, blank=True)
+    own_results = models.JSONField(default=list, blank=True)
+    competitors = models.JSONField(default=list, blank=True)
+    features = models.JSONField(default=list, blank=True)
+    ai_overview = models.CharField(max_length=24)
+    ai_overview_cited = models.BooleanField(null=True, blank=True)
+    ai_overview_cited_hosts = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["keyword_id", "observed_at", "id"]
+        indexes = [models.Index(fields=["project", "keyword", "observed_at"], name="jobs_rank_obs_keyword_time")]
+        constraints = [
+            models.CheckConstraint(condition=Q(ai_overview__in=["absent", "present_loaded", "present_not_loaded",
+                                                                "present_unknown"]),
+                                   name="jobs_rank_observation_ai_overview"),
+            models.CheckConstraint(condition=Q(position__isnull=True, rank_absolute__isnull=True, landing_url="")
+                                   | Q(position__gte=1, position__lte=10, rank_absolute__gte=1, landing_url__gt=""),
+                                   name="jobs_rank_observation_position"),
+        ]
+
+
 class TopicCandidateSnapshot(models.Model):
     job = models.OneToOneField(JobRun, on_delete=models.PROTECT, related_name="topic_candidates")
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="topic_candidate_snapshots")
@@ -1218,6 +1478,9 @@ class Finding(models.Model):
     # P08-01b: mapped GA4 landing evidence (owner-confirmed stream→origin mapping, P06-05c).
     source_ga4_landing = models.ForeignKey("integrations.GA4LandingPageSnapshot", null=True, blank=True,
                                            on_delete=models.PROTECT, related_name="findings")
+    # C08.1b2: an own-project `collect_backlink_index` snapshot whose flagged target the project's crawl confirmed broken.
+    source_backlink = models.ForeignKey(JobRun, null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name="backlink_findings")
     detector = models.CharField(max_length=80)
     method_version = models.CharField(max_length=64)
     subject = models.CharField(max_length=2048)
@@ -1229,7 +1492,7 @@ class Finding(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["project", "fingerprint"], name="jobs_unique_project_finding_evidence"),
-            models.CheckConstraint(condition=Q(source_ga4_landing__isnull=True) & ((Q(source_passive_redirect_chain__isnull=True) & ((Q(source_passive_redirect__isnull=True) & ((Q(source_passive_tls__isnull=True) & ((Q(source_passive_resource__isnull=True) & ((Q(source_passive_header__isnull=True) & (
+            models.CheckConstraint(condition=Q(source_backlink__isnull=True) & (Q(source_ga4_landing__isnull=True) & ((Q(source_passive_redirect_chain__isnull=True) & ((Q(source_passive_redirect__isnull=True) & ((Q(source_passive_tls__isnull=True) & ((Q(source_passive_resource__isnull=True) & ((Q(source_passive_header__isnull=True) & (
                 Q(source_metric__isnull=False, source_api_page__isnull=True, source_diagnostics__isnull=True,
                   source_indexation__isnull=True, source_performance__isnull=True)
                 | Q(source_metric__isnull=True, source_api_page__isnull=False, source_diagnostics__isnull=True,
@@ -1258,7 +1521,12 @@ class Finding(models.Model):
                 | Q(source_metric__isnull=True, source_api_page__isnull=True, source_diagnostics__isnull=True,
                     source_indexation__isnull=True, source_performance__isnull=True, source_passive_header__isnull=True,
                     source_passive_resource__isnull=True, source_passive_tls__isnull=True, source_passive_redirect__isnull=True,
-                    source_passive_redirect_chain__isnull=True, source_ga4_landing__isnull=False),
+                    source_passive_redirect_chain__isnull=True, source_ga4_landing__isnull=False))
+                | Q(source_metric__isnull=True, source_api_page__isnull=True, source_diagnostics__isnull=True,
+                    source_indexation__isnull=True, source_performance__isnull=True, source_passive_header__isnull=True,
+                    source_passive_resource__isnull=True, source_passive_tls__isnull=True, source_passive_redirect__isnull=True,
+                    source_passive_redirect_chain__isnull=True, source_ga4_landing__isnull=True,
+                    source_backlink__isnull=False),
                 name="jobs_finding_one_source"),
         ]
 
@@ -1266,7 +1534,7 @@ class Finding(models.Model):
         sources = (self.source_metric, self.source_api_page, self.source_diagnostics,
                    self.source_indexation, self.source_performance, self.source_passive_header, self.source_passive_resource,
                    self.source_passive_tls, self.source_passive_redirect, self.source_passive_redirect_chain,
-                   self.source_ga4_landing)
+                   self.source_ga4_landing, self.source_backlink)
         if sum(item is not None for item in sources) != 1:
             raise ValidationError("A finding needs one project-owned observation source.")
         source = next(item for item in sources if item is not None)
@@ -1288,6 +1556,9 @@ class Finding(models.Model):
         if self.source_passive_redirect_chain_id:
             from .passive_redirect_chain_findings import validate_redirect_chain_finding
             validate_redirect_chain_finding(self)
+        if self.source_backlink_id:
+            from .backlink_broken import validate_backlink_finding
+            validate_backlink_finding(self)
         if type(self.evidence) is not dict or not self.subject or not self.detector or not self.method_version:
             raise ValidationError("A finding needs bounded source evidence and a detector version.")
         try:
@@ -1556,6 +1827,100 @@ class AIVisibilityPromptSet(models.Model):
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise ValidationError("AI visibility methodology needs a new immutable revision.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class AIVisibilityPromptClassification(models.Model):
+    """Append-only human intent/funnel tag of one exact prompt text; corrections are new revisions."""
+
+    class Funnel(models.TextChoices):
+        UNKNOWN = "unknown", "Unknown"
+        AWARENESS = "awareness", "Awareness"
+        CONSIDERATION = "consideration", "Consideration"
+        DECISION = "decision", "Decision"
+        RETENTION = "retention", "Retention"
+
+    class Origin(models.TextChoices):
+        HUMAN = "human", "Entered by a person"
+        AI_ACCEPTED = "ai_accepted", "AI proposal accepted by a person"
+        AI_CORRECTED = "ai_corrected", "AI proposal corrected by a person"
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="visibility_prompt_classifications")
+    prompt_set = models.ForeignKey(AIVisibilityPromptSet, on_delete=models.PROTECT, related_name="classifications")
+    set_id = models.UUIDField()
+    prompt_key = models.CharField(max_length=32, validators=[RegexValidator(r"^[a-z][a-z0-9_-]{0,31}$")])
+    prompt_sha256 = models.CharField(max_length=64, validators=[RegexValidator(r"^[0-9a-f]{64}$")])
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    request_key = models.CharField(max_length=64, validators=[RegexValidator(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")])
+    revision = models.PositiveSmallIntegerField()
+    method_version = models.CharField(max_length=40)
+    intent = models.CharField(max_length=20, choices=IntentClusterReview.Intent.choices)
+    funnel_stage = models.CharField(max_length=16, choices=Funnel.choices)
+    origin = models.CharField(max_length=16, choices=Origin.choices, default=Origin.HUMAN)
+    source_job = models.ForeignKey(JobRun, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["project", "set_id", "prompt_key", "revision"], name="jobs_prompt_class_revision"),
+            models.UniqueConstraint(fields=["project", "request_key"], name="jobs_prompt_class_request"),
+            models.CheckConstraint(condition=Q(revision__gte=1), name="jobs_prompt_class_positive"),
+            models.CheckConstraint(condition=Q(intent__in=["unknown", "informational", "commercial", "navigational",
+                                                           "transactional", "local", "mixed"]), name="jobs_prompt_class_intent"),
+            models.CheckConstraint(condition=Q(funnel_stage__in=["unknown", "awareness", "consideration", "decision", "retention"]),
+                                   name="jobs_prompt_class_funnel"),
+            models.CheckConstraint(condition=Q(origin="human", source_job__isnull=True)
+                                   | Q(origin__in=["ai_accepted", "ai_corrected"], source_job__isnull=False),
+                                   name="jobs_prompt_class_origin"),
+        ]
+
+    def clean(self):
+        from .visibility_classification import validate_prompt_classification
+        validate_prompt_classification(self)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Prompt classification corrections require a new immutable revision.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class AIVisibilityAnswerSentiment(models.Model):
+    """Append-only human aspect-sentiment review of one exact collected answer; corrections are new revisions (C05.3c)."""
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="visibility_answer_sentiments")
+    job = models.ForeignKey(JobRun, on_delete=models.PROTECT, related_name="visibility_sentiments")
+    answer_sha256 = models.CharField(max_length=64, validators=[RegexValidator(r"^[0-9a-f]{64}$")])
+    competitor_domains = models.JSONField(default=list, blank=True)
+    rows = models.JSONField(default=list, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    request_key = models.CharField(max_length=64, validators=[RegexValidator(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")])
+    revision = models.PositiveSmallIntegerField()
+    method_version = models.CharField(max_length=40)
+    origin = models.CharField(max_length=16, choices=AIVisibilityPromptClassification.Origin.choices,
+                              default=AIVisibilityPromptClassification.Origin.HUMAN)
+    source_job = models.ForeignKey(JobRun, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["job", "revision"], name="jobs_answer_sentiment_revision"),
+            models.UniqueConstraint(fields=["project", "request_key"], name="jobs_answer_sentiment_request"),
+            models.CheckConstraint(condition=Q(revision__gte=1), name="jobs_answer_sentiment_positive"),
+            models.CheckConstraint(condition=Q(origin="human", source_job__isnull=True)
+                                   | Q(origin__in=["ai_accepted", "ai_corrected"], source_job__isnull=False),
+                                   name="jobs_answer_sentiment_origin"),
+        ]
+
+    def clean(self):
+        from .visibility_sentiment import validate_answer_sentiment
+        validate_answer_sentiment(self)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Sentiment corrections require a new immutable revision.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -2122,6 +2487,7 @@ class ProjectAlertPreference(models.Model):
     frequency = models.CharField(max_length=5, choices=[("off", "Off"), ("daily", "Daily")], default="off")
     crawl_failure = models.BooleanField(default=False)
     integration_health = models.BooleanField(default=False)
+    rank_tracking = models.BooleanField(default=False)  # CI-03 C03.5a rank alerts (`rank_alert_source.py`).
     revision = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -2130,8 +2496,8 @@ class ProjectAlertPreference(models.Model):
             models.UniqueConstraint(fields=["project", "user"], name="jobs_alert_pref_project_user_unique"),
             models.CheckConstraint(condition=Q(frequency__in=["off", "daily"]), name="jobs_alert_pref_frequency_valid"),
             models.CheckConstraint(condition=Q(revision__gte=1), name="jobs_alert_pref_revision_positive"),
-            models.CheckConstraint(condition=Q(frequency="off") | Q(crawl_failure=True) | Q(integration_health=True),
-                                   name="jobs_alert_pref_daily_source"),
+            models.CheckConstraint(condition=Q(frequency="off") | Q(crawl_failure=True) | Q(integration_health=True)
+                                   | Q(rank_tracking=True), name="jobs_alert_pref_daily_source"),
         ]
 
 
@@ -2212,6 +2578,43 @@ class ProjectReportSnapshot(models.Model):
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise ValidationError("Report content and provenance are immutable.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class ProjectReportDocument(models.Model):
+    """CI-10 C10.1b: an immutable report built from frozen widget payloads (`jobs/report_widgets.py`).
+
+    The widgets are stored unchanged at build time, so later crawls, suppressions or deletions of the source
+    rows never rewrite an issued document. The template is a code-defined widget-kind list
+    (`jobs/report_documents.py`).
+    """
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="report_documents")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name="project_report_documents")
+    request_key = models.CharField(max_length=64, validators=[RegexValidator(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")])
+    template = models.CharField(max_length=40)
+    title = models.CharField(max_length=120)
+    widgets = models.JSONField(default=list)
+    content_sha256 = models.CharField(max_length=64, validators=[RegexValidator(r"^[0-9a-f]{64}$")])
+    size_bytes = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "request_key"], name="jobs_unique_project_report_document_key"),
+            models.CheckConstraint(condition=Q(size_bytes__gte=1, size_bytes__lte=262144),
+                                   name="jobs_report_document_size_valid"),
+        ]
+
+    def clean(self):
+        from .report_documents import validate_document
+        validate_document(self)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Report documents are immutable.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -2297,12 +2700,18 @@ class ProjectAlertDelivery(models.Model):
             or type(self.source_metadata["source"]) is not dict):
             raise ValidationError("Daily delivery needs original same-project recipient and source.")
         keys = self.source_metadata["claimed_episodes"]
-        if (type(keys) is not list or not 1 <= len(keys) <= 40 or any(type(key) is not str for key in keys)
-            or len(set(keys)) != len(keys)):
+        if (type(keys) is not list or not 1 <= len(keys) <= ALERT_EPISODES_PER_DELIVERY
+            or any(type(key) is not str for key in keys) or len(set(keys)) != len(keys)):
             raise ValidationError("Daily delivery needs bounded unique original episode claims.")
         for key in keys:
-            RegexValidator(r"^(crawl:[1-9][0-9]*|reconnect:[1-9][0-9]*:[1-9][0-9]*)$")(key)
+            RegexValidator(ALERT_EPISODE_KEY)(key)
         _fingerprint(self.source_metadata)
+
+
+# One digest claims at most 20 rows from each of the three source families (crawl, reconnect, rank).
+ALERT_EPISODES_PER_DELIVERY = 60
+ALERT_EPISODE_KEY = (r"^(crawl:[1-9][0-9]*|reconnect:[1-9][0-9]*:[1-9][0-9]*"
+                     r"|rank:[1-9][0-9]*:(lost|outranked))$")
 
 
 class ProjectAlertEpisodeClaim(models.Model):
@@ -2310,13 +2719,12 @@ class ProjectAlertEpisodeClaim(models.Model):
     project = models.ForeignKey(Project, on_delete=models.PROTECT)
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     delivery = models.ForeignKey(ProjectAlertDelivery, on_delete=models.PROTECT)
-    episode_key = models.CharField(max_length=64, validators=[
-        RegexValidator(r"^(crawl:[1-9][0-9]*|reconnect:[1-9][0-9]*:[1-9][0-9]*)$")])
+    episode_key = models.CharField(max_length=64, validators=[RegexValidator(ALERT_EPISODE_KEY)])
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["project", "recipient", "episode_key"], name="jobs_alert_episode_unique"),
-            models.CheckConstraint(condition=Q(episode_key__regex=r"^(crawl:[1-9][0-9]*|reconnect:[1-9][0-9]*:[1-9][0-9]*)$"),
+            models.CheckConstraint(condition=Q(episode_key__regex=ALERT_EPISODE_KEY),
                                    name="jobs_alert_episode_key_valid"),
         ]
 

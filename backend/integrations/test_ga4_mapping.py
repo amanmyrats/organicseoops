@@ -130,3 +130,61 @@ class GA4StreamMappingTests(TestCase):
         self.assertTrue(ga4_finding_current(project=self.project, finding=findings[0]))
         revoke_mapping(project=self.project, actor=self.owner, mapping_id=mapping.pk, expected_revision=mapping.revision)
         self.assertFalse(ga4_finding_current(project=self.project, finding=findings[0]))
+
+    def test_sync_status_landing_rows_follow_the_path_scope_and_default_scope_is_unchanged(self):
+        from django.test import Client
+        from tenancy.models import ProjectConfiguration
+        mapping = self.confirm()
+        rows = [{"hostname": "report.example", "path": "/blog/a", "sessions": 9, "key_events": "1", "total_revenue": "0"},
+                {"hostname": "report.example", "path": "/blogger", "sessions": 8, "key_events": "0", "total_revenue": "0"},
+                {"hostname": "report.example", "path": "/blog", "sessions": 7, "key_events": "0", "total_revenue": "0"}]
+        snapshot = self.mapped_day(mapping, timezone.now().date() - timedelta(days=3), rows)
+        stored = dict(snapshot.result)
+        browser = Client()
+        browser.force_login(self.owner)
+        url = (f"/api/organizations/{self.organization.pk}/projects/{self.project.pk}"
+               f"/analytics/sources/{self.connection.pk}/sync/status/")
+        body = browser.get(url).json()
+        self.assertEqual(body["pages"][0]["result"], stored)  # default scope: the stored result as is
+        self.assertEqual({key: body["scope"][key] for key in ("mode", "applied", "rows_outside_scope", "state")},
+                         {"mode": "domain", "applied": False, "rows_outside_scope": 0, "state": "valid"})
+        ProjectConfiguration.objects.update_or_create(project=self.project, defaults={
+            "scope_mode": "path", "scope_path": "/blog"})
+        body = browser.get(url).json()
+        result = body["pages"][0]["result"]
+        self.assertEqual([row["path"] for row in result["rows"]], ["/blog/a", "/blog"])
+        self.assertEqual({key: value for key, value in result.items() if key != "rows"},
+                         {key: value for key, value in stored.items() if key != "rows"})
+        self.assertEqual((body["scope"]["applied"], body["scope"]["rows_outside_scope"], body["scope"]["applies_to"]),
+                         (True, 1, ["pages.result.rows"]))
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.result, stored)  # stored evidence never changes
+        # An unreadable stored scope withholds the rows; it never serves them unfiltered.
+        with patch("tenancy.project_scope.ProjectScope.for_project", side_effect=ValidationError("invalid")):
+            body = browser.get(url).json()
+        self.assertEqual((body["pages"][0]["result"]["rows"], body["scope"]["state"], body["scope"]["applied"]),
+                         ([], "invalid_scope_rows_withheld", True))
+
+    def test_conversion_candidates_follow_the_path_scope_before_the_cut(self):
+        from jobs.ga4_findings import MAX_FINDINGS, record_ga4_conversion_findings
+        from tenancy.models import ProjectConfiguration
+        mapping = self.confirm()
+        day = timezone.now().date() - timedelta(days=3)
+        # More out-of-scope candidates than the cut, each with more sessions than the one in-scope candidate.
+        rows = [{"path": f"/shop/{index}", "sessions": 500 + index, "key_events": 0} for index in range(MAX_FINDINGS + 5)]
+        self.mapped_day(mapping, day, [*rows, {"path": "/blog/guide", "sessions": 60, "key_events": 0}])
+        ProjectConfiguration.objects.update_or_create(project=self.project, defaults={
+            "scope_mode": "path", "scope_path": "/blog"})
+        record = lambda: record_ga4_conversion_findings(project=self.project, actor=self.owner,
+            connection_id=self.connection.pk, date_start=day.isoformat(), date_end=day.isoformat())
+        with patch("tenancy.project_scope.ProjectScope.for_project", side_effect=ValidationError("invalid")):
+            self.assertEqual(record(), [])  # an unreadable scope records nothing
+        findings = record()
+        self.assertEqual([finding.subject for finding in findings], [self.origin + "/blog/guide"])
+        self.assertEqual(findings[0].evidence["sessions"], 60)
+        ProjectConfiguration.objects.filter(project=self.project).update(scope_mode="domain", scope_path="")
+        widened = record()  # a wider scope records the others; the stored in-scope finding replays unchanged
+        self.assertEqual(len(widened), MAX_FINDINGS)
+        self.assertNotIn(findings[0].pk, [finding.pk for finding in widened])
+        ProjectConfiguration.objects.filter(project=self.project).update(scope_mode="path", scope_path="/blog")
+        self.assertEqual([finding.pk for finding in record()], [findings[0].pk])
