@@ -1330,6 +1330,31 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-summaries/${summaryId}/review/`, 'POST', command);
   }
 
+  /** C10.4f: report schedules, their occurrences and pending deliveries (`report-schedule-v1`); any member reads, addresses for owners/admins only. */
+  projectReportSchedules(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-schedules/`);
+  }
+
+  /** C10.4f: create one schedule (owners/admins; 201 new, 200 for a repeated `request_key`). */
+  createProjectReportSchedule(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-schedules/`, 'POST', command);
+  }
+
+  /** C10.4f: pause (`{enabled: false}`) or resume from now (`{enabled: true}`) one schedule. */
+  setProjectReportScheduleEnabled(organizationId: number, projectId: number, scheduleId: number, enabled: boolean) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-schedules/${scheduleId}/enabled/`, 'POST', { enabled });
+  }
+
+  /** C10.4f: approve the previewed message of one pending scheduled delivery (`{message_sha256, acknowledge_external_delivery}`; 202). */
+  approveProjectReportPending(organizationId: number, projectId: number, pendingId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-schedules/pending/${pendingId}/approve/`, 'POST', command);
+  }
+
+  /** C10.4f: dismiss one pending scheduled delivery (idempotent; never sent). */
+  dismissProjectReportPending(organizationId: number, projectId: number, pendingId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-schedules/pending/${pendingId}/dismiss/`, 'POST', {});
+  }
+
   projectSummaryPreference(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/summary-preference/`);
   }

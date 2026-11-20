@@ -9,6 +9,7 @@ import { ReportBranding } from './report-branding';
 import { ReportDocumentCreate, ReportTemplate } from './report-document-create';
 import { ReportEmailDeliveries } from './report-email-deliveries';
 import { ReportLiveShares } from './report-live-shares';
+import { ReportSchedules } from './report-schedules';
 import { ReportSummaries } from './report-summaries';
 import { readReportDocument,readReportDocumentSummary, ReportDocument, ReportDocumentSummary, ReportDocumentView } from './report-document-view';
 
@@ -19,11 +20,11 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
 
 /**
  * C10.4a: the report builder page. It lists the project's frozen report documents (newest first) and opens one in the
- * read-only viewer; C10.4b adds the create form. Branding, live links, delivery and schedules are the later C10.4 parts.
+ * read-only viewer; the C10.4b–f panels add the create form, branding, live links, email delivery, AI summaries and schedules.
  */
 @Component({
   selector: 'app-report-builder',
-  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding, ReportLiveShares, ReportEmailDeliveries, ReportSummaries],
+  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding, ReportLiveShares, ReportEmailDeliveries, ReportSummaries, ReportSchedules],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel rb" aria-labelledby="rb-title">
       <h1 id="rb-title">{{ t("Report builder") }}</h1>
@@ -39,6 +40,8 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
         <app-report-live-shares [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()" />
         <app-report-email-deliveries [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()" />
         <app-report-summaries [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()" />
+        <app-report-schedules [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()"
+          [templates]="templates()" />
         <section class="rb-list" aria-labelledby="rb-list-title">
           <h2 id="rb-list-title">{{ t("Report documents") }}</h2>
           @if (!documents().length) {

@@ -32,6 +32,14 @@ function api(overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
     projectReportSummaries: vi.fn(async (): Promise<Result> => ({ status: 200, body: { method: 'report-summary-v1',
       draft_method: 'report-summary-draft-v1', can_review: false, rules: ['A draft joins no email until an owner or admin approves its exact sentences.'],
       summaries: [], has_more: false, drafts: [], drafts_has_more: false } })),
+    projectReportSchedules: vi.fn(async (): Promise<Result> => ({ status: 200, body: { method: 'report-schedule-v1', enabled: false,
+      can_manage: false, rules: ['Nothing is emailed until an owner or admin previews and approves each recipient\'s message.'],
+      limits: { max_enabled: 5, max_recipients: 10, cadences: ['weekly', 'monthly'] },
+      schedules: [{ id: 3, template: 'site_health_overview', widget_kinds: ['site_health'], title: 'Weekly', language: 'en', cadence: 'weekly',
+        recipient_count: 2, recipients: null, enabled: true, next_run_at: '2026-11-24T08:00:00+00:00', last_run_at: null, skipped_occurrences: 0,
+        last_error_category: '', created_by: 'another_member', created_at: '2026-11-20T08:00:00+00:00' }],
+      has_more: false, runs: [], runs_has_more: false, pending: [], pending_has_more: false,
+      disclosure: 'An approved report email leaves your organization.' } })),
     projectResearch: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, models: [], accounts: [] } })),
     projectSiteHealth: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, snapshots: [
       { snapshot_id: 8, crawl_completed_at: '2026-11-08T10:00:00Z', score: 82 }] } })),
@@ -97,6 +105,14 @@ describe('ReportBuilder', () => {
     // A viewer gets no draft form, so the model choices are never asked for.
     expect(root.querySelector('app-report-summaries form')).toBeNull();
     expect(mock.projectResearch).not.toHaveBeenCalled();
+    // A viewer reads the schedules without addresses, a create form or pause buttons.
+    expect(mock.projectReportSchedules).toHaveBeenCalledExactlyOnceWith(7, 9);
+    const schedules = root.querySelector('app-report-schedules') as HTMLElement;
+    expect(schedules.querySelector('h2')?.textContent).toBe('Report schedules');
+    expect(schedules.textContent).toContain('2 recipients');
+    expect(schedules.textContent).not.toContain('@');
+    expect(schedules.querySelector('form')).toBeNull();
+    expect(Array.from(schedules.querySelectorAll('button')).map((item) => item.textContent?.trim())).toEqual(['Refresh schedules']);
     const pick = async (id: string, value: string) => {
       const element = root.querySelector(`#${id}`) as HTMLSelectElement;
       element.value = value; element.dispatchEvent(new Event('change'));
