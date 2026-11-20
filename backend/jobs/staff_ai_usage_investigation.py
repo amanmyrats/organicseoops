@@ -26,7 +26,8 @@ OPERATIONS = {("ai_text", "ai-text-v2"), ("research_topic", "research-v1"),
               ("propose_visibility_answer_sentiment", "visibility-sentiment-proposal-v1"),
               ("propose_brand_profile", "brand-profile-proposal-v1"),
               ("check_competitor_candidates", "competitor-same-business-check-v1"),
-              ("draft_report_summary", "report-summary-draft-v1")}
+              ("draft_report_summary", "report-summary-draft-v1"),
+              ("draft_keyword_cluster_review", "keyword-cluster-review-draft-v1")}
 FIELDS = ("id", "job_id", "organization_id", "project_id", "step_id", "step__job_id", "step__sequence",
           "step__created_at", "operation_version", "provider_id", "model_id", "model__provider_id",
           "account_id", "account__provider_id", "account__organization_id", "status", "input_tokens",

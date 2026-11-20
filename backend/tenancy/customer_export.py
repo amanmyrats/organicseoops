@@ -249,6 +249,8 @@ def _row(record, fields):
             row["scope"] = "historical_unverified_ai_same_business_verdicts_about_serp_candidate_sites_from_stored_counts_not_confirmed_competitors_saved_configuration_or_human_approval"
         if job.handler == "draft_report_summary":
             row["scope"] = "historical_ai_report_summary_draft_job_from_one_stored_report_sections_only_text_kept_on_the_summary_row_not_sent_or_approved"
+        if job.handler == "draft_keyword_cluster_review":
+            row["scope"] = "historical_ai_keyword_cluster_review_draft_job_from_the_cluster_keywords_only_name_kept_on_the_review_row_not_approved"
         if job.handler == "synthesize_competitor_headings_pair":
             row["scope"] = "historical_original_heading_facts_and_unverified_ai_notes_not_current_use_page_topics_content_gaps_freshness_or_human_approval"
         if job.handler == "synthesize_competitor_pair":

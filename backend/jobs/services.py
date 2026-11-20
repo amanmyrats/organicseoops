@@ -117,6 +117,11 @@ def _report_summary(data):
     return validate_input(data)
 
 
+def _cluster_review(data):
+    from .keyword_cluster_review_job import validate_input
+    return validate_input(data)
+
+
 def _repository_analysis(data):
     from .repository_analysis import validate_input
     return validate_input(data)
@@ -257,6 +262,7 @@ HANDLERS = {
     "propose_brand_profile": _brand_profile_proposal,
     "check_competitor_candidates": _competitor_check,
     "draft_report_summary": _report_summary,
+    "draft_keyword_cluster_review": _cluster_review,
     "diagnostic_probe": _diagnostic_probe,
     "crawl_site": _crawl_site,
     "verify_project_origin": _verify_project_origin,
@@ -305,6 +311,7 @@ METHOD_VERSIONS = {
     "propose_brand_profile": "brand-profile-proposal-v1",
     "check_competitor_candidates": "competitor-same-business-check-v1",
     "draft_report_summary": "report-summary-draft-v1",
+    "draft_keyword_cluster_review": "keyword-cluster-review-draft-v1",
     "diagnostic_probe": "diagnostic-v1",
     "crawl_site": "crawl-http-v2",
     "verify_project_origin": "origin-http-file-v1",
@@ -361,7 +368,7 @@ def _usage_request(handler, data, config):
         return "search_console_coverage", 3
     if handler == "audit_performance":
         return "performance", len(data["sources"])
-    if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "ai_text", "generate_content", "sample_ai_visibility", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "draft_report_summary"}:
+    if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "ai_text", "generate_content", "sample_ai_visibility", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "draft_report_summary", "draft_keyword_cluster_review"}:
         return "ai", 1
     if handler == "research_topic":
         return "ai", len(data["source_urls"]) + 1
@@ -462,6 +469,10 @@ def queue_job(*, project, actor, handler, input_snapshot, idempotency_key, confi
             from .report_summary_job import validate_current_job as validate_current_report_summary_job
             validate_current_report_summary_job(project, actor, data, config, retry_of=retry_of, schedule=schedule,
                                                 scheduled_for=scheduled_for)
+        if handler == "draft_keyword_cluster_review":
+            from .keyword_cluster_review_job import validate_current_job as validate_current_cluster_review_job
+            validate_current_cluster_review_job(project, actor, data, config, retry_of=retry_of, schedule=schedule,
+                                                scheduled_for=scheduled_for)
         if handler == "ai_text":
             from .ai_text import _selection
             _selection(data, organization_id=project.organization_id)
@@ -552,6 +563,11 @@ def dispatch_pending(job_id, *, stale_after=None):
                 return False
         if job.handler == "draft_report_summary":
             from .report_summary_job import _denial, _finish
+            if _denial(job):
+                _finish(job.pk)
+                return False
+        if job.handler == "draft_keyword_cluster_review":
+            from .keyword_cluster_review_job import _denial, _finish
             if _denial(job):
                 _finish(job.pk)
                 return False
@@ -680,6 +696,9 @@ def dispatch_pending(job_id, *, stale_after=None):
             elif job.handler == "draft_report_summary":
                 from .tasks import execute_report_summary_task
                 task, queue = execute_report_summary_task, "ai"
+            elif job.handler == "draft_keyword_cluster_review":
+                from .tasks import execute_cluster_review_task
+                task, queue = execute_cluster_review_task, "ai"
             elif job.handler == "analyze_repository":
                 from .tasks import analyze_repository_task
                 task, queue = analyze_repository_task, "repository"
@@ -829,6 +848,9 @@ def execute_job(job_id):
     if JobRun.objects.filter(pk=job_id, handler="draft_report_summary").exists():
         from .report_summary_job import execute_report_summary
         return execute_report_summary(job_id)
+    if JobRun.objects.filter(pk=job_id, handler="draft_keyword_cluster_review").exists():
+        from .keyword_cluster_review_job import execute_cluster_review
+        return execute_cluster_review(job_id)
     if JobRun.objects.filter(pk=job_id, handler="generate_content").exists():
         from .content_generation import execute_content_generation
         return execute_content_generation(job_id)
@@ -960,7 +982,7 @@ def retry_job(*, job, actor, idempotency_key):
             raise ValidationError("Source imports require a new source upload instead of generic retry.")
         if current.handler == "discover_topics":
             raise ValidationError("Topic discovery requires a fresh source selection instead of generic retry.")
-        if current.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "research_topic", "generate_content", "sample_ai_visibility", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "draft_report_summary"}:
+        if current.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "research_topic", "generate_content", "sample_ai_visibility", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "draft_report_summary", "draft_keyword_cluster_review"}:
             raise ValidationError("Source-grounded research and drafts require fresh source/model selection instead of generic retry.")
         if current.handler == "sync_search_console":
             raise ValidationError("Search Console requires a fresh authorized sync selection instead of generic retry.")

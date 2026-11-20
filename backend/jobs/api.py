@@ -99,7 +99,7 @@ def _job_payload(job, *, detailed=False):
     }
     # D132 observations require exact current-source/private readback delivery.
     # Generic diagnostic status never discloses their output, citations or artifacts.
-    if job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "draft_report_summary"}:
+    if job.handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "propose_visibility_prompt_classifications", "propose_visibility_answer_sentiment", "propose_brand_profile", "check_competitor_candidates", "draft_report_summary", "draft_keyword_cluster_review"}:
         data["estimate"] = {"internal_operation_units_max": 1, "provider_charge": "separate_ai_usage_observation"}
         return data
     if job.handler == "collect_competitor_lighthouse":

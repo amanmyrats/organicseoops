@@ -224,6 +224,13 @@ def execute_report_summary_task(job_id):
     return execute_report_summary(job_id)
 
 
+@shared_task(name="jobs.draft_keyword_cluster_review", ignore_result=True, soft_time_limit=45, time_limit=60,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def execute_cluster_review_task(job_id):
+    from .keyword_cluster_review_job import execute_cluster_review
+    return execute_cluster_review(job_id)
+
+
 @shared_task(name="jobs.generate_content", ignore_result=True, soft_time_limit=45, time_limit=60,
              acks_late=True, reject_on_worker_lost=True, max_retries=0)
 def execute_content_generation_task(job_id):

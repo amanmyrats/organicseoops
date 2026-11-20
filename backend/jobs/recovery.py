@@ -370,6 +370,7 @@ def reconcile_diagnostic_jobs():
         "brand_profile_proposals": reconcile_stuck_brand_profile_proposals(),
         "competitor_checks": reconcile_stuck_competitor_checks(),
         "report_summaries": reconcile_stuck_report_summaries(),
+        "cluster_reviews": reconcile_stuck_cluster_reviews(),
         "static_link_sources": reconcile_stuck_static_link_sources(),
         "competitor_roots": reconcile_stuck_competitor_roots(),
         "competitor_synthesis": reconcile_stuck_competitor_synthesis(),
@@ -514,6 +515,23 @@ def reconcile_stuck_report_summaries(*, limit=100, stale_seconds=90):
         raise ValidationError("Invalid report summary recovery limit.")
     from .crawler import _crawl_execution_lock
     from .report_summary_job import HANDLER, _finish
+    cutoff = timezone.now() - timedelta(seconds=stale_seconds)
+    ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
+        updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
+    recovered = 0
+    for job_id in ids:
+        with _crawl_execution_lock(job_id) as acquired:
+            if acquired and JobRun.objects.filter(pk=job_id, status=JobStatus.RUNNING, updated_at__lte=cutoff).exists():
+                recovered += bool(_finish(job_id, error="request_outcome_unknown"))
+    return recovered
+
+
+def reconcile_stuck_cluster_reviews(*, limit=100, stale_seconds=90):
+    """A cluster review job stuck after its model request ends failed; recovery never requests again or stores one."""
+    if type(limit) is not int or not 1 <= limit <= 100 or type(stale_seconds) is not int or stale_seconds < 75:
+        raise ValidationError("Invalid cluster review recovery limit.")
+    from .crawler import _crawl_execution_lock
+    from .keyword_cluster_review_job import HANDLER, _finish
     cutoff = timezone.now() - timedelta(seconds=stale_seconds)
     ids = list(JobRun.objects.filter(handler=HANDLER, status=JobStatus.RUNNING,
         updated_at__lte=cutoff).order_by("updated_at", "pk").values_list("pk", flat=True)[:limit])
