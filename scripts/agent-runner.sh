@@ -8,7 +8,15 @@
 #   - nobody else has edited the repo in the last IDLE_MIN minutes
 #   - RUNNER_PLAN.md still has an open task
 #   - 5-hour Claude usage is below USAGE_LIMIT_5H (95%) and weekly below USAGE_LIMIT_7D (90%)
+# After a run that ends "done" (and an approved review) the script commits the tree (COMMIT=0 turns
+# that off; since 2026-11-20); the session itself never commits. A secret-looking staged file stops
+# the commit.
 # DRY_RUN=1 runs every check (including the usage probe) but doesn't start the coding run.
+#
+# Parallel slots (2026-11-20): cron calls scripts/agent-parallel.sh, which runs this script inside
+# git worktrees under .agent/slots/ with SLOT=N set; see scripts/runner-slots.sh. Without SLOT the
+# script works on the main checkout as before. Each slot has its own Docker stack
+# (backend-dev.sh derives the project name and port from the worktree path).
 #
 # Visible runs: when a desktop session is logged in, the run opens in its own GNOME Terminal
 # window as a normal interactive Claude Code session. The window stays open after the task so
@@ -18,8 +26,8 @@
 #
 # Models (trial since 2026-11-17, see scripts/runner-models.sh): RUN_MODEL=auto routes each task.
 # Sonnet 5.5 (--effort high) writes the code; security/tenancy/RLS/auth/billing tasks, `[opus]` tasks
-# and a task Sonnet failed once go to Opus 5.5. An Opus review checks every Sonnet "done" (runs
-# don't commit here, so a rejected review unticks the task for the next run to fix). The executor
+# and a task Sonnet failed once go to Opus 5.5. An Opus review checks every Sonnet "done" before
+# the commit; a rejected review unticks the task for the next run to fix. The executor
 # can consult Fable 5.2 through the advisor tool (--advisor). ADVISOR_MODEL= (empty) turns the
 # advisor off. RUN_MODEL=opus REVIEW=0 is the setup before the trial.
 set -uo pipefail
@@ -34,6 +42,8 @@ USAGE_FILE="$STATE_DIR/usage.json"
 LAST_END="$STATE_DIR/last-run-end"
 WINDOW_PID="$STATE_DIR/window.pid"
 SESSIONS_DIR="${SESSIONS_DIR:-$HOME/.claude/sessions}"  # Claude Code session registry (busy check)
+PLAN="$REPO_DIR/$PLAN_FILE"
+WAITING="$STATE_DIR/waiting"                  # plan hash at the last "nothing available" run
 
 USAGE_LIMIT_5H="${USAGE_LIMIT_5H:-${USAGE_LIMIT:-0.95}}"  # skip when the 5-hour window is at/above this
 USAGE_LIMIT_7D="${USAGE_LIMIT_7D:-${USAGE_LIMIT:-0.90}}"  # skip when the weekly window is at/above this (USAGE_LIMIT sets both)
@@ -46,16 +56,30 @@ RUN_MODEL="${RUN_MODEL-auto}"                 # executor: auto = route per task 
 SONNET_TRIES="${SONNET_TRIES:-1}"             # Sonnet attempts per task before Opus (rule 11 blocks after 2 INCOMPLETE)
 REVIEW_EXTRA="${REVIEW_EXTRA:-Also check Runner rule 5 (every query, endpoint, job, cache key and export is project-scoped; roles enforced; paid providers off by default) and, for every new customer/project-owned model, the rule 6 wiring (customer_inventory, customer_export digest, deletion/closure, job recovery) and migrations.}"
 ADVISOR_MODEL="${ADVISOR_MODEL-fable}"        # advisor; empty = no advisor
+NAME="organicseoops runner"
+SLOT="${SLOT:-}"                              # set by agent-parallel.sh: this copy runs in .agent/slots/slotN
+STOP_IDLE_MIN="${STOP_IDLE_MIN:-20}"          # a turn ended without a RESULT line and nothing happened since
+SLOT_EXPORTS=()                               # per-slot environment for the session
+if [ -n "$SLOT" ]; then
+  MAIN_DIR="${MAIN_DIR:?agent-parallel.sh sets MAIN_DIR}"
+  BASE_BRANCH="${BASE_BRANCH:?agent-parallel.sh sets BASE_BRANCH}"
+  NAME="organicseoops slot $SLOT"
+  RUNNER_LOG_MAIN="$MAIN_DIR/.agent/runner.log"
+  USAGE_FILE_SHARED="$MAIN_DIR/.agent/usage.json"
+fi
+for e in "${SLOT_EXPORTS[@]}"; do export "${e?}"; done
 
 # Cron starts with a bare PATH: find node/claude from nvm.
 NODE_BIN="$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1)"
 export PATH="${NODE_BIN:+$NODE_BIN:}$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
 mkdir -p "$LOG_DIR"
+[ -n "$SLOT" ] && { RUNNER_LOG="$RUNNER_LOG_MAIN"; USAGE_FILE="$USAGE_FILE_SHARED"; }
 [ -f "$LAST_END" ] || touch -d '2000-01-01' "$LAST_END"
-log() { echo "$(date '+%F %T') $*" >> "$RUNNER_LOG"; [ "$DRY_RUN" = 1 ] && echo "$*"; return 0; }
+log() { echo "$(date '+%F %T') ${SLOT:+s$SLOT }$*" >> "$RUNNER_LOG"; [ "$DRY_RUN" = 1 ] && echo "$*"; return 0; }
 
 # 1. Kill switch.
+if [ -n "$SLOT" ] && [ -f "$MAIN_DIR/.agent/PAUSE" ]; then log "skip: paused"; exit 0; fi
 if [ -f "$STATE_DIR/PAUSE" ]; then log "skip: paused (scripts/agent-cron.sh resume)"; exit 0; fi
 
 # 2. One runner at a time; the lock is released automatically if the process dies.
@@ -85,6 +109,7 @@ for path in glob.glob(os.path.join(folder, '*.json')):
     break
 PY
 )"
+[ -n "$SLOT" ] && busy=""   # a slot worktree is only used by its own runs
 if [ -n "$busy" ]; then log "skip: Claude session busy in this repo ($busy)"; exit 0; fi
 
 # 3b. Someone else is editing: files changed after the last runner finished, within IDLE_MIN
@@ -94,6 +119,7 @@ recent="$(find . \
      -o -name .venv -o -name .agent -o -name graphify-out -o -name test-results \
      -o -name playwright-report -o -name .pytest_cache -o -name .mypy_cache -o -name .credentials \) -prune \
   -o -type f -mmin "-$IDLE_MIN" -newer "$LAST_END" -print -quit 2>/dev/null)"
+[ -n "$SLOT" ] && recent=""
 if [ -n "$recent" ]; then log "skip: repo edited recently by someone else ($recent)"; exit 0; fi
 
 # 4. Anything left to do?
@@ -177,7 +203,32 @@ if [[ "$verdict" == skip:* ]]; then log "$verdict"; exit 0; fi
 PLAN_PATH="$REPO_DIR/$PLAN_FILE"
 # shellcheck source=runner-models.sh
 source "$SCRIPT_DIR/runner-models.sh"
+if [ -n "$SLOT" ]; then
+  source "$SCRIPT_DIR/runner-slots.sh"
+  # Route and claim under one lock, against the base branch's current PLAN.md, so two slots never
+  # take the same task.
+  exec 7>"$MAIN_DIR/.agent/claims.lock"; flock 7
+  own="$(slot_claim_of "$SLOT")"
+  if [ -n "$own" ] && ! slot_clean "$REPO_DIR"; then
+    export TRIAL_FORCE="$own"   # its work is still in this tree: finish it here
+  else
+    slot_release "$SLOT"; own=""; rm -f "$STATE_DIR/fail-streak"
+    if [ "${DRAIN:-0}" = 1 ]; then flock -u 7; log "skip: slot above the parallel count, nothing left to finish"; exit 0; fi
+    if slot_clean "$REPO_DIR" && ! slot_ahead "$SLOT" && [ "$(git rev-parse HEAD)" != "$(git rev-parse "$BASE_BRANCH")" ]; then
+      git reset -q --hard "$BASE_BRANCH"   # the base moved since the dispatcher synced this slot
+    fi
+  fi
+  export TRIAL_EXCLUDE="$(slot_taken_ids "$SLOT")" TRIAL_BUSY_GROUPS="$(slot_busy_groups "$SLOT")"
+  ROUTE_PLAN="$STATE_DIR/route-plan.md"
+  git -C "$MAIN_DIR" show "$BASE_BRANCH:${PLAN#"$REPO_DIR"/}" > "$ROUTE_PLAN" 2>/dev/null || ROUTE_PLAN="$PLAN"
+  [ -n "$own" ] && ROUTE_PLAN="$PLAN"
+fi
 trial_route   # TASK_ID, EXEC_MODEL, ROUTE_WHY, ATTEMPT, EXEC_ARGS
+if [ -n "$SLOT" ]; then
+  if [ "$TASK_ID" = none ]; then flock -u 7; log "skip: no free task for this slot (others hold: ${TRIAL_EXCLUDE:- none})"; exit 0; fi
+  [ "$DRY_RUN" = 1 ] || slot_set_claim "$SLOT" "$TASK_ID"
+  flock -u 7
+fi
 [ -n "$ADVISOR_MODEL" ] && EXEC_ARGS+=(--advisor "$ADVISOR_MODEL")
 reviewer=none; [ "$REVIEW" = 1 ] && [ "$EXEC_MODEL" = sonnet ] && reviewer="$REVIEW_MODEL"
 MODELS="model $EXEC_MODEL for $TASK_ID ($ROUTE_WHY, attempt $ATTEMPT), advisor ${ADVISOR_MODEL:-none}, review $reviewer"
@@ -189,6 +240,9 @@ stamp="$(date +%Y%m%d-%H%M%S)"
 
 PROMPT="${RUN_PROMPT:-You are the unattended runner for OrganicSEOOps. Read AGENTS.md and docs/RUNNER_PLAN.md, then follow the \"Runner rules\" in docs/RUNNER_PLAN.md exactly: do only the first available task, run its check, update its checkbox and the Log in docs/RUNNER_PLAN.md, then stop. Never commit or push. Choose the recommended option for routine choices without asking. End your reply with one line: RESULT: <task id> <done|incomplete|blocked> - <short reason>.}"
 PROMPT+="$(trial_prompt_note)"
+if [ -n "$SLOT" ]; then
+  PROMPT+=" Parallel mode: several runners work on this project at the same time, each in its own git worktree (this one is slot $SLOT, with its own Docker stack: ./backend-dev.sh picks it from the folder). The dispatcher assigned you task $TASK_ID. Do only $TASK_ID, even if Runner rule 3 would pick a different task: other runners are doing those. Never run scripts/agent-cron.sh pause in parallel mode. If $TASK_ID can't be finished, follow the rules for an incomplete or blocked task and say so in your final RESULT line. If the slot's stack is down or its database is behind, run ./backend-dev.sh up and ./backend-dev.sh migrate; that is not a broken tree. Other slots run checks at the same time, so a test can time out under load: rerun a failing check once before treating the tree as broken."
+fi
 
 CLAUDE_ARGS=(
   --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "TodoWrite" "Agent"
@@ -215,6 +269,61 @@ CLAUDE_ARGS=(
 
 # Last "RESULT: ..." line in a log/transcript, ignoring the template inside the prompt itself.
 result_of() { grep -o 'RESULT: [^"\\]*' "$1" 2>/dev/null | grep -vF '<task id>' | tail -1; }
+# After a run: "RESULT: none" means nothing was available; remember this PLAN.md until it changes.
+# Runs that end without "done" (incomplete, blocked, timeout, no RESULT line) are counted; after
+# MAX_FAILS in a row the runner also waits for a PLAN.md edit, so one stuck task can't burn usage.
+MAX_FAILS="${MAX_FAILS:-3}"
+STREAK="$STATE_DIR/fail-streak"
+COMMIT="${COMMIT:-1}"   # 1 = commit each finished task (rollback point); the session itself never commits
+# Commits everything after a "done" run. Refuses (and unstages) when a secret file would be committed.
+commit_run() {
+  local result="$1" secrets
+  [ "$COMMIT" = 1 ] && [ -d "$REPO_DIR/.git" ] || return 0
+  git -C "$REPO_DIR" add -A || { log "commit: git add failed"; return 0; }
+  if git -C "$REPO_DIR" diff --cached --quiet; then log "commit: nothing to commit"; return 0; fi
+  secrets="$(git -C "$REPO_DIR" diff --cached --name-only | grep -E '(^|/)\.env(\.local|\.production)?$|^\.credentials/|\.pem$|\.p8$|\.p12$|\.keystore$' || true)"
+  if [ -n "$secrets" ]; then
+    git -C "$REPO_DIR" reset -q
+    log "commit refused: secret-looking files staged ($(echo "$secrets" | tr '\n' ' ')); fix .gitignore"; return 0
+  fi
+  local co="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  if [ "$EXEC_MODEL" = sonnet ]; then
+    co="Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+    [ "$GATE" = approved ] && co+=$'\n'"Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  fi
+  if git -C "$REPO_DIR" commit -q -m "runner: ${result#RESULT: } [$EXEC_MODEL, review: $GATE]" -m "$co"; then
+    log "commit: $(git -C "$REPO_DIR" log --oneline -1)"
+  else
+    log "commit: git commit failed"
+  fi
+}
+after_run() {
+  local result="$1" n
+  if [ -z "$SLOT" ] && [[ "$result" == "RESULT: none"* ]]; then
+    sha256sum "$PLAN" | cut -d' ' -f1 > "$WAITING"; rm -f "$STREAK"; return
+  fi
+  trial_after "$result"   # Opus review of a Sonnet "done"; sets GATE
+  if [ "$GATE" != failed ] && [ "$GATE" != rejected ]; then
+    rm -f "$STREAK"; commit_run "$result"
+    # Slot: bring the commit to the base branch; the claim stays until it is there.
+    if [ -n "$SLOT" ]; then slot_integrate "$SLOT" && slot_release "$SLOT"; fi
+    return
+  fi
+  if [ -n "$SLOT" ] && [[ "$result" =~ ^RESULT:\ C[0-9][0-9A-Za-z.]*\ blocked ]]; then
+    # The Blocked entry has to reach the base branch, or every slot would keep picking the task.
+    rm -f "$STREAK"; commit_run "$result"; slot_integrate "$SLOT" && slot_release "$SLOT"; return
+  fi
+  n=$(( $(cat "$STREAK" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$STREAK"
+  if [ "$n" -ge "$MAX_FAILS" ] && [ -n "$SLOT" ]; then
+    rm -f "$STREAK"; slot_park "$SLOT"; return
+  fi
+  if [ "$n" -ge "$MAX_FAILS" ]; then
+    sha256sum "$PLAN" | cut -d' ' -f1 > "$WAITING"; rm -f "$STREAK"
+    log "stuck: $n runs in a row without a finished task; waiting until PLAN.md changes (see its Log)"
+  fi
+}
+
 
 # Desktop session variables (cron has none), read from the running gnome-shell.
 gui_env() {
@@ -264,33 +373,53 @@ if gui_env; then
       echo "export HTTPS_PROXY=$PROXY_URL HTTP_PROXY=$PROXY_URL https_proxy=$PROXY_URL http_proxy=$PROXY_URL"
       echo "export NO_PROXY=localhost,127.0.0.0/8,::1 no_proxy=localhost,127.0.0.0/8,::1"
     fi
+    for e in "${SLOT_EXPORTS[@]}"; do echo "export $(printf '%q' "$e")"; done
     echo "cd $(printf '%q' "$REPO_DIR") || exit 1"
     printf 'exec claude'
-    printf ' %q' "$PROMPT" --session-id "$sid" --name "organicseoops runner $stamp" \
+    printf ' %q' "$PROMPT" --session-id "$sid" --name "$NAME $stamp" \
       --permission-mode dontAsk --settings "$settings" "${CLAUDE_ARGS[@]}" "${EXEC_ARGS[@]}"
     echo
   } > "$launcher"
   rm -f "$WINDOW_PID"
   log "start: $verdict, $open_tasks open tasks, net $NET, $MODELS, window, session $sid"
 
-  if ! gnome-terminal --title "organicseoops runner $stamp" -- bash "$launcher" >/dev/null 2>&1; then
+  if ! gnome-terminal --title "$NAME $stamp" -- bash "$launcher" >/dev/null 2>&1; then
     log "end: could not open a terminal window"; exit 0
   fi
   for _ in $(seq 30); do window_alive && break; sleep 1; done
   if ! window_alive; then log "end: window did not start"; touch "$LAST_END"; exit 0; fi
 
   deadline=$(( $(date +%s) + RUN_TIMEOUT_MIN * 60 ))
-  how="finished"
-  while [ ! -f "$done_flag" ]; do
+  # No transcript soon after launch means claude is stuck on a startup dialog (for example
+  # "Do you trust this folder?"), which nobody will answer: close it instead of waiting the full timeout.
+  start_deadline=$(( $(date +%s) + ${START_TIMEOUT_SEC:-120} ))
+  how="finished"; stopped=0
+  # The Stop hook fires at the end of every turn, also when the session only paused to wait for a
+  # background command and carries on when it finishes. So the task is over when a turn ends with
+  # a RESULT line, or when a turn ended without one and the transcript has been quiet for
+  # STOP_IDLE_MIN minutes since.
+  while :; do
+    if [ -f "$done_flag" ]; then
+      rm -f "$done_flag"
+      [ -n "$(result_of "$transcript")" ] && break
+      stopped=1
+    fi
+    if [ "$stopped" = 1 ] && [ -n "$(find "$transcript" -mmin "+$STOP_IDLE_MIN" 2>/dev/null)" ]; then
+      how="turn ended without a RESULT line, idle for ${STOP_IDLE_MIN}m"; break
+    fi
     if ! window_alive; then how="window closed before the task finished"; break; fi
+    if [ ! -f "$transcript" ] && [ "$(date +%s)" -ge "$start_deadline" ]; then
+      how="session did not start (stuck on a startup dialog such as folder trust; run claude once in $REPO_DIR and answer it), window closed"
+      close_window; break
+    fi
     if [ "$(date +%s)" -ge "$deadline" ]; then how="timeout after ${RUN_TIMEOUT_MIN}m, window closed"; close_window; break; fi
     sleep 5
   done
   rm -f "$done_flag"
   touch "$LAST_END"
   result="$(result_of "$transcript")"
+  after_run "$result"   # Opus review of a Sonnet "done", then commit (and integrate in a slot)
   log "end: $how ${result:-no RESULT line}"
-  trial_after "$result"   # Opus review of a Sonnet "done"; a reject unticks the task
 else
   # Headless run (no desktop session).
   run_log="$LOG_DIR/run-$stamp.jsonl"
@@ -303,8 +432,8 @@ else
   save_usage "$run_log"
   touch "$LAST_END"
   result="$(result_of "$run_log")"
+  after_run "$result"
   log "end: exit $code ${result:-no RESULT line}"
-  trial_after "$result"
 fi
 
 find "$LOG_DIR" -name 'run-*.jsonl' -mtime +14 -delete 2>/dev/null

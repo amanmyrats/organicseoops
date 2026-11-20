@@ -23,6 +23,12 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 project=organicseoops-dev
 proxy_port=18000
+# Parallel runner slots (git worktrees in .agent/slots/slotN, scripts/runner-slots.sh) each run
+# their own stack: project organicseoops-slotN (own containers and database volume), port 18000+N.
+if [[ "$root" =~ /\.agent/slots/slot([0-9]+)$ ]]; then
+  project="organicseoops-slot${BASH_REMATCH[1]}"
+  proxy_port=$((18000 + BASH_REMATCH[1]))
+fi
 env_file="$root/backend/.env"
 backend_services=(api proxy worker-default worker-ai worker-crawl worker-audit beat renderer)
 worker_services=(worker-default worker-ai worker-crawl worker-audit beat renderer)
@@ -124,7 +130,7 @@ has_argument() {
 }
 
 lock_test_database() {
-  local lock_file="/tmp/organicseoops-${UID}-dev-test.lock"
+  local lock_file="/tmp/organicseoops-${UID}-${project#organicseoops-}-test.lock"
   exec 9>>"$lock_file"
   if ! flock --nonblock 9; then
     printf 'Another backend test is using the shared test database; wait for it to finish instead of retrying in a loop.\n' >&2

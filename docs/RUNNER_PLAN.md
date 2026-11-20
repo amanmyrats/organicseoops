@@ -16,7 +16,7 @@ This file is the single source of truth for unattended runner sessions (`scripts
 2. **Check the tree first:**
    - Run `./backend-dev.sh status`. If the stack is down, start it with `./backend-dev.sh up` before anything else; a stopped stack is not a broken tree.
    - Then run `./backend-dev.sh quickmanage check` (seconds). Don't build the frontend here: the previous run ended with a build.
-   - If the check fails, the last run left the tree broken: fix only that, add a Log line, and stop. Runs don't commit, so a clean tree is the only safety net between runs.
+   - If the check fails, the last run left the tree broken: fix only that, add a Log line, and stop. The runner script commits each task that ends `done` after its review (message `runner: <task id> done - …`), so a bad run can be rolled back with git; uncommitted changes from an unfinished run stay in the tree for the next run to repair. The session itself never commits.
 3. **Pick one task:**
    - Take the **first** task below that is unchecked (`- [ ]`), not listed under **Blocked**, and whose **Needs** tasks are all ticked.
    - Do only that one task.

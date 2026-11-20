@@ -138,7 +138,25 @@ if mode == 'list':
         print(f"{t['id']:<10} {model:<7} {ready:<6} {why}")
     sys.exit()
 
+# Parallel slots (runner-slots.sh): TRIAL_FORCE keeps a slot on the task whose work is still in its
+# tree; TRIAL_EXCLUDE (ids held by other slots or parked) and TRIAL_BUSY_GROUPS (plan phases other
+# slots work in) keep two slots off the same task and the same area.
+import os
+forced_id = os.environ.get('TRIAL_FORCE', '').strip()
+exclude = set(os.environ.get('TRIAL_EXCLUDE', '').split())
+busy = {int(g) for g in os.environ.get('TRIAL_BUSY_GROUPS', '').split() if g.isdigit()}
+def group(tid):
+    m = re.match(r'C0*(\d+)', tid)
+    return int(m.group(1)) if m else -1
+if forced_id:
+    for t in tasks:
+        if t['id'] == forced_id and not t['done']:
+            model, why, f = route(t)
+            print(f"{t['id']}\t{model}\t{why}, continuing\t{f + 1}")
+            sys.exit()
 for t in auto:
+    if t['id'] in exclude or group(t['id']) in busy:
+        continue
     if all(satisfied(n) for n in needs(t)):
         model, why, f = route(t)
         print(f"{t['id']}\t{model}\t{why}\t{f + 1}")
@@ -151,7 +169,7 @@ PY
 # Sets TASK_ID, EXEC_MODEL, ROUTE_WHY, ATTEMPT and EXEC_ARGS.
 trial_route() {
   local out
-  out="$(_trial_py next "$PLAN_PATH" "$ATTEMPTS_FILE" "$SONNET_TRIES" "${RUN_MODEL:-auto}" "$SENSITIVE_RE")"
+  out="$(_trial_py next "${ROUTE_PLAN:-$PLAN_PATH}" "$ATTEMPTS_FILE" "$SONNET_TRIES" "${RUN_MODEL:-auto}" "$SENSITIVE_RE")"
   IFS=$'\t' read -r TASK_ID EXEC_MODEL ROUTE_WHY ATTEMPT <<< "$out"
   [ -n "${EXEC_MODEL:-}" ] || { TASK_ID=none; EXEC_MODEL=opus; ROUTE_WHY="routing failed"; ATTEMPT=1; }
   EXEC_ARGS=(--model "$EXEC_MODEL" --effort high)

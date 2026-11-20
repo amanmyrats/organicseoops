@@ -1,0 +1,4 @@
+# Parallel runner slots (scripts/runner-slots.sh) append Log and decision lines to these files at the
+# same time; the union driver keeps both sides instead of stopping on a conflict.
+docs/RUNNER_PLAN.md merge=union
+docs/DECISIONS.md merge=union
