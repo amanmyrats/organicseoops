@@ -74,6 +74,9 @@ test('generated CDN stack uses the approved paired build inventory without expos
   for (const uri of ['/preview/help', '/unknown', '/tr/unknown']) assert.equal(request(uri).statusCode, 404);
   assert.equal(request('/account/login').uri, '/index.csr.html');
   assert.equal(request('/app/project').uri, '/index.csr.html');
+  assert.equal(request('/reports/live/' + 'A'.repeat(43)).uri, '/index.csr.html', 'The live report bearer page is a client route');
+  assert.equal(request('/reports/other').statusCode, 404);
+  assert.equal(request('/reports').statusCode, 404);
   assert.equal(request('/missing.js').uri, '/missing.js');
   const before = structuredClone(template), after = structuredClone(generated);
   delete before.Resources.StaticRouteFunction.Properties.FunctionCode;

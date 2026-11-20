@@ -116,6 +116,7 @@ Current P3A-02 interface drafts: human-report11/bounded-repeat8/API sample10/pro
 
 Run only when the user asks. Local code for these is written to work once real values are configured; none of it has been exercised against the real service.
 
+- [ ] Live report links page (C10.4d1): deploy the CDN function change (`/reports/live/*` served from `index.csr.html`), load `/reports/live/<token>` in a real browser against a running backend, and add a CDN access-log redaction rule for that path (the token is in the URL; the backend log filter covers only `/api/reports/live/…`).
 - [ ] Email: real SES/SMTP sender, domain authentication and bounce/complaint feedback (summaries, alerts, account/security mail).
 - [ ] Payments: Paddle sandbox then live seller/catalog/webhook, checkout, renewals, refunds.
 - [ ] Google: OAuth app, Search Console sync/backfill, GA4, PageSpeed/CrUX, Business Profile, YouTube with real grants.

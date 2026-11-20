@@ -44,7 +44,7 @@ function readComparison(value: unknown): FrozenComparison | null {
   return value as FrozenComparison;
 }
 
-function readWidget(value: unknown): FrozenWidget | null {
+export function readWidget(value: unknown): FrozenWidget | null {
   if (!isRecord(value)) return null;
   const base = ['kind', 'method', 'as_of', 'evidence_label', 'source', 'data', 'limitations'];
   const keys = Object.keys(value);
@@ -57,7 +57,7 @@ function readWidget(value: unknown): FrozenWidget | null {
   return value as FrozenWidget;
 }
 
-function readBranding(value: unknown): FrozenBranding | null | undefined {
+export function readBranding(value: unknown): FrozenBranding | null | undefined {
   if (value === null) return null;
   if (!isRecord(value) || typeof value['display_name'] !== 'string' || typeof value['method'] !== 'string'
       || typeof value['primary_color'] !== 'string' || !COLOR.test(value['primary_color'])
@@ -101,7 +101,7 @@ export function readReportDocument(value: unknown): ReportDocument | null {
         [style.--rdv-primary]="primary()" [style.--rdv-accent]="accent()">
       <header class="rdv-head" [class.rdv-branded]="!!document.branding">
         @if (logoUrl(); as src) {
-          <img class="rdv-logo" [src]="src" [attr.alt]="t('Logo of') + ' ' + (document.branding?.display_name ?? '')"
+          <img class="rdv-logo" [src]="src" referrerpolicy="no-referrer" [attr.alt]="t('Logo of') + ' ' + (document.branding?.display_name ?? '')"
             [attr.width]="document.branding?.logo?.width" [attr.height]="document.branding?.logo?.height" />
         }
         <div>
@@ -199,6 +199,8 @@ export class ReportDocumentView implements OnChanges {
   @Input() organizationId = 0;
   @Input() projectId = 0;
   @Input() language: 'en' | 'tr' = 'en';
+  /** C10.4d1: the public live page passes its own checked logo path (a bearer link has no project route); null keeps the project route. */
+  @Input() logoSrc: string | null = null;
   readonly views = signal<WidgetView[]>([]);
 
   ngOnChanges() { this.views.set(this.document ? this.document.widgets.map((widget) => this.view(widget)) : []); }
@@ -211,6 +213,7 @@ export class ReportDocumentView implements OnChanges {
   accent() { return this.document.branding && COLOR.test(this.document.branding.accent_color) ? this.document.branding.accent_color : null; }
 
   logoUrl() {
+    if (this.logoSrc !== null) return this.document.branding?.logo ? this.logoSrc : null;
     if (!this.document.branding?.logo || !this.organizationId || !this.projectId) return null;
     return `${environment.apiBase}/organizations/${this.organizationId}/projects/${this.projectId}/report-documents/${this.document.id}/logo/`;
   }

@@ -152,6 +152,24 @@ describe('ReportDocumentView', () => {
     expect(render(documentBody()).root.querySelector('img')).toBeNull();
   });
 
+  it('uses a checked logo source instead of the project route when one is given, and never invents one', () => {
+    const branded = documentBody({ branded: true, branding: { method: 'organization-report-branding-v1', display_name: 'Acme',
+      primary_color: '#112233', accent_color: '#445566', logo: { content_type: 'image/png', width: 120, height: 40 } } });
+    const parsed = readReportDocument(branded) as ReportDocument;
+    TestBed.configureTestingModule({});
+    const fixture = TestBed.createComponent(ReportDocumentView);
+    fixture.componentRef.setInput('document', parsed);
+    fixture.componentRef.setInput('logoSrc', '/api/reports/live/t/documents/11/logo/');
+    fixture.detectChanges();
+    const logo = (fixture.nativeElement as HTMLElement).querySelector('img') as HTMLImageElement;
+    expect(logo.getAttribute('src')).toBe('/api/reports/live/t/documents/11/logo/');
+    expect(logo.getAttribute('referrerpolicy')).toBe('no-referrer');
+    // An empty source (a bearer page whose document has no logo route) shows no image at all.
+    fixture.componentRef.setInput('logoSrc', '');
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('img')).toBeNull();
+  });
+
   it('shows Turkish frame text, evidence labels and dates, and marks untranslated keys as English', () => {
     const { root } = render(documentBody({ widgets: [widget({ comparison: siteComparison() })] }), 'tr');
     expect(root.querySelector('article')?.getAttribute('lang')).toBe('tr');
