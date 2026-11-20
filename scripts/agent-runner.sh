@@ -69,6 +69,9 @@ if [ -n "$SLOT" ]; then
 fi
 for e in "${SLOT_EXPORTS[@]}"; do export "${e?}"; done
 
+# Started from inside a Claude Code session (a manual test), the run would inherit its markers,
+# and CLAUDE_CODE_CHILD_SESSION turns transcript saving off: drop them so it behaves like cron.
+for v in $(compgen -e); do case "$v" in CLAUDE*) unset "$v" ;; esac; done
 # Cron starts with a bare PATH: find node/claude from nvm.
 NODE_BIN="$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1)"
 export PATH="${NODE_BIN:+$NODE_BIN:}$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
@@ -368,7 +371,7 @@ if gui_env; then
     echo '#!/usr/bin/env bash'
     echo "echo \$\$ > $(printf '%q' "$WINDOW_PID")"
     echo "export PATH=$(printf '%q' "$PATH")"
-    echo 'unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SSE_PORT HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NO_PROXY no_proxy'
+    echo 'unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SSE_PORT CLAUDE_CODE_CHILD_SESSION HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NO_PROXY no_proxy'
     if [ "$NET" = proxy ]; then
       echo "export HTTPS_PROXY=$PROXY_URL HTTP_PROXY=$PROXY_URL https_proxy=$PROXY_URL http_proxy=$PROXY_URL"
       echo "export NO_PROXY=localhost,127.0.0.0/8,::1 no_proxy=localhost,127.0.0.0/8,::1"
