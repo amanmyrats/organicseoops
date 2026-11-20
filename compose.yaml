@@ -135,6 +135,7 @@ services:
       SITE_API_ENCRYPTION_KEYS: ${SITE_API_ENCRYPTION_KEYS:-}
       META_SOCIAL_ENABLED: ${META_SOCIAL_ENABLED:-0}
       META_ENCRYPTION_KEYS: ${META_ENCRYPTION_KEYS:-}
+      SEND_TO_ENCRYPTION_KEYS: ${SEND_TO_ENCRYPTION_KEYS:-}
     networks: [data, outbound, edge]
     command: [gunicorn, "--bind=0.0.0.0:8000", "--workers=2", "config.wsgi:application"]
     healthcheck:
@@ -173,6 +174,7 @@ services:
       SITE_API_ENCRYPTION_KEYS: ${SITE_API_ENCRYPTION_KEYS:-}
       META_SOCIAL_ENABLED: ${META_SOCIAL_ENABLED:-0}
       META_ENCRYPTION_KEYS: ${META_ENCRYPTION_KEYS:-}
+      SEND_TO_ENCRYPTION_KEYS: ${SEND_TO_ENCRYPTION_KEYS:-}
     command: [celery, -A, config, worker, "--loglevel=INFO", "--hostname=worker@%h", "--queues=default", "--concurrency=2"]
 
   worker-ai:

@@ -350,6 +350,14 @@ def collect_serp_task(job_id):
     return execute_observation(job_id)
 
 
+@shared_task(name="jobs.send_to_webhook", ignore_result=True, soft_time_limit=40, time_limit=55,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def send_to_webhook_task(delivery_id):
+    # Redelivery is safe: only a fresh queued row can send, and it is marked sending before the request leaves.
+    from .send_to_delivery import execute_delivery
+    return execute_delivery(delivery_id)
+
+
 @shared_task(name="jobs.analyze_repository", ignore_result=True, soft_time_limit=270, time_limit=300,
              acks_late=True, reject_on_worker_lost=True, max_retries=0)
 def analyze_repository_task(job_id):

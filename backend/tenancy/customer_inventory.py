@@ -70,6 +70,7 @@ CUSTOMER = {
     "jobs.ProjectAlertDelivery": "project__organization_id",
     "jobs.ProjectAlertEpisodeClaim": "project__organization_id",
     "jobs.ProjectReportShare": "project__organization_id",
+    "jobs.SendToDelivery": "project__organization_id",
     "integrations.IntegrationConnection": "project__organization_id",
     "integrations.ImportRun": "project__organization_id",
     "integrations.ImportRowError": "import_run__project__organization_id",
@@ -124,6 +125,8 @@ SECRETS = {
     "integrations.BusinessProfileOAuthIntent": "organization_id", "integrations.BusinessProfileOAuthGrant": "organization_id",
     "providers.AIProviderSecret": "account__organization_id",
     "providers.OrganizationPerformanceKey": "organization_id",
+    # C11.1b: the address can carry a token and the signing secret is encrypted; never in customer exports.
+    "jobs.SendToWebhook": "project__organization_id",
 }
 
 # These resources have no one-organization ownership: never infer tenancy from a

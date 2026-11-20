@@ -228,6 +228,8 @@ if os.environ.get("META_SOCIAL_ENABLED", "0") not in {"0", "1"}:
     raise ImproperlyConfigured("META_SOCIAL_ENABLED must be 0 or 1")
 META_SOCIAL_ENABLED = os.environ.get("META_SOCIAL_ENABLED", "0") == "1"
 META_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("META_ENCRYPTION_KEYS", "").split(",")))
+# C11.1b/D455: project webhook signing secrets; without keys no endpoint can be added, so nothing is ever sent.
+SEND_TO_ENCRYPTION_KEYS = tuple(filter(None, os.environ.get("SEND_TO_ENCRYPTION_KEYS", "").split(",")))
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GOOGLE_OAUTH_REDIRECT_URI = os.environ.get("GOOGLE_OAUTH_REDIRECT_URI", "")
@@ -491,6 +493,7 @@ ACCOUNT_RATE_LIMITS = {
     "local_visibility_review": "30/h/user,60/h/ip",
     "visibility_manual_review": "30/h/user,60/h/ip",
     "report_export": "5/h/user,20/h/ip",
+    "send_to": "30/h/user,60/h/ip",
     "summary_preference_read": "60/m/user,120/m/ip",
     "alert_preference_read": "60/m/user,120/m/ip",
     "alert_preference_write": "30/m/user,60/m/ip",
@@ -802,6 +805,7 @@ CELERY_TASK_ROUTES = {
     "publishing.publish_wordpress": {"queue": "default"},
     "publishing.publish_site_api": {"queue": "default"},
     "publishing.schedule_meta": {"queue": "default"},
+    "jobs.send_to_webhook": {"queue": "default"},
     "jobs.collect_serp": {"queue": "default"},
     "jobs.discover_external_keywords": {"queue": "default"},
     "jobs.collect_backlink_index": {"queue": "default"},

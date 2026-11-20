@@ -253,6 +253,9 @@ def _delete_customer_database_records(*, run, now=None):
             or MetaConnection.objects.filter(organization=organization, state__in=["selecting", "active"]).exists()
             or SocialSchedule.objects.filter(organization=organization, state__in=["queued", "sending"]).exists()):
             raise ValidationError("Disconnect WordPress and settle in-flight publications before deleting customer records.")
+        from jobs.send_to_models import SendToDelivery
+        if SendToDelivery.objects.filter(project__organization=organization, state__in=["queued", "sending"]).exists():
+            raise ValidationError("Settle in-flight webhook deliveries before deleting customer records.")
         if BusinessProfileOAuthIntent.objects.filter(organization=organization, status="consumed",
                 used_at__gt=now - timedelta(minutes=10), businessprofileoauthgrant__isnull=True).exists():
             raise ValidationError("Wait for the in-flight business consent exchange before deleting customer records.")

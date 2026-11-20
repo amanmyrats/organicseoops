@@ -77,6 +77,11 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
         from publishing.site_api_models import SiteApiPublication
         if SiteApiPublication.objects.filter(organization=organization, state="sending").exists():
             raise ValidationError("Wait for the in-flight website draft request to finish before closing.")
+        from jobs.send_to_delivery import close_organization_deliveries
+        from jobs.send_to_models import SendToDelivery
+        if SendToDelivery.objects.filter(project__organization=organization, state="sending").exists():
+            raise ValidationError("Wait for the in-flight webhook delivery to finish before closing.")
+        close_organization_deliveries(organization)
         now = timezone.now()
         PaddleCheckoutAttempt.objects.filter(organization=organization,
             state=PaddleCheckoutAttempt.State.RESERVED).update(state=PaddleCheckoutAttempt.State.REJECTED)

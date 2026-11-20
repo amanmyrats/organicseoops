@@ -103,6 +103,8 @@ SCHEMAS = {
     "jobs.RankTrackingCampaign": "020692a5b118ba9a",
     "jobs.TrackedKeyword": "68a606a02432dd53",
     "jobs.RankObservation": "06ecac6050e439a5",
+    # C11.1b: no endpoint address or secret; delivery_key is a digest, message is the approved text.
+    "jobs.SendToDelivery": "2e84340afa3ac553",
     "jobs.TopicCandidateSnapshot": "8360bb14389ad5d3",
     "providers.AIProviderAccount": "ec704dab2b094ccd",
     "providers.AIRoutingPolicy": "be9df13dfe59d34a",
@@ -119,7 +121,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "92baa433576f4a61"
+FIELD_TYPES = "08942330e1093ac6"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",

@@ -337,7 +337,9 @@ def reconcile_diagnostic_jobs():
     from .keyword_discovery import recover_discoveries
     from .serp import recover_observations
     from .repository_analysis import enqueue_recovery
+    from .send_to_delivery import recover_deliveries
     return {
+        "send_to": recover_deliveries(),
         "dispatch": reconcile_dispatch(),
         "yandex": reconcile_stuck_syncs(),
         "bing": reconcile_stuck_bing_syncs(),
