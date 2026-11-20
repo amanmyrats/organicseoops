@@ -1259,6 +1259,32 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-documents/${documentId}/`);
   }
 
+  /** C10.4c: the organization's report branding state (`organization-report-branding-v1`); any member reads, `can_edit` says who writes. */
+  organizationReportBranding(organizationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/report-branding/`);
+  }
+
+  /** C10.4c: set the display name and two colours; `expected_revision` is 0 for none yet, else the revision that was loaded. */
+  saveOrganizationReportBranding(organizationId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/report-branding/`, 'POST', command);
+  }
+
+  /** C10.4c: remove the branding (and its logo); documents already issued keep their frozen copy. */
+  clearOrganizationReportBranding(organizationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/report-branding/`, 'DELETE');
+  }
+
+  /** C10.4c: replace the logo with a raw PNG/JPEG body; the server decides the type from the bytes. */
+  uploadOrganizationReportLogo(organizationId: number, expectedRevision: number, file: Blob) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/report-branding/logo/?expected_revision=${expectedRevision}`,
+      'POST', undefined, { 'Content-Type': 'application/octet-stream' }, file);
+  }
+
+  /** C10.4c: remove only the logo. */
+  removeOrganizationReportLogo(organizationId: number, expectedRevision: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/report-branding/logo/?expected_revision=${expectedRevision}`, 'DELETE');
+  }
+
   projectSummaryPreference(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/summary-preference/`);
   }

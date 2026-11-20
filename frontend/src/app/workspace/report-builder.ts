@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { ReportBranding } from './report-branding';
 import { ReportDocumentCreate, ReportTemplate } from './report-document-create';
 import { readReportDocument, readReportDocumentSummary, ReportDocument, ReportDocumentSummary, ReportDocumentView } from './report-document-view';
 
@@ -19,7 +20,7 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
  */
 @Component({
   selector: 'app-report-builder',
-  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate],
+  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel rb" aria-labelledby="rb-title">
       <h1 id="rb-title">{{ t("Report builder") }}</h1>
@@ -29,6 +30,7 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
       @if (loading()) { <p role="status" class="is-loading">{{ t("Loading report documents.") }}</p> }
       @if (error()) { <p role="alert" class="alert alert-warning">{{ t(error()) }}</p> }
       @if (!loading() && !error()) {
+        <app-report-branding [organizationId]="organizationId" [language]="uiLanguage()" />
         <app-report-document-create [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [templates]="templates()" (created)="onCreated($event)" />
         <section class="rb-list" aria-labelledby="rb-list-title">
