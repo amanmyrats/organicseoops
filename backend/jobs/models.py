@@ -2844,3 +2844,4 @@ class ProjectReportShare(models.Model):
 from .send_to_models import SendToDelivery, SendToWebhook  # noqa: E402,F401
 from .report_branding_models import OrganizationReportBranding, OrganizationReportLogo  # noqa: E402,F401
 from .report_live_models import ProjectReportLiveShare  # noqa: E402,F401
+from .report_delivery_models import ProjectReportEmailDelivery  # noqa: E402,F401

@@ -769,6 +769,8 @@ LOGGING = {
 WEEKLY_SUMMARY_DELIVERY_ENABLED = os.environ.get("WEEKLY_SUMMARY_DELIVERY_ENABLED", "0") == "1"
 ALERT_DIGEST_DELIVERY_ENABLED = os.environ.get("ALERT_DIGEST_DELIVERY_ENABLED", "0") == "1"
 CRUX_ALERT_DELIVERY_ENABLED = os.environ.get("CRUX_ALERT_DELIVERY_ENABLED", "0") == "1"
+# C10.3a: approved report emails to external recipients; off until real mail settings are in place (API + default worker).
+REPORT_EMAIL_DELIVERY_ENABLED = os.environ.get("REPORT_EMAIL_DELIVERY_ENABLED", "0") == "1"
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://redis:6379/0")
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_QUEUES = tuple(Queue(name, routing_key=name) for name in ("default", "ai", "crawl", "audit", "repository"))
@@ -807,6 +809,7 @@ CELERY_TASK_ROUTES = {
     "publishing.publish_site_api": {"queue": "default"},
     "publishing.schedule_meta": {"queue": "default"},
     "jobs.send_to_webhook": {"queue": "default"},
+    "jobs.send_report_email": {"queue": "default"},
     "jobs.collect_serp": {"queue": "default"},
     "jobs.discover_external_keywords": {"queue": "default"},
     "jobs.collect_backlink_index": {"queue": "default"},

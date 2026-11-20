@@ -74,6 +74,7 @@ CUSTOMER = {
     "jobs.ProjectReportShare": "project__organization_id",
     "jobs.ProjectReportLiveShare": "project__organization_id",
     "jobs.SendToDelivery": "project__organization_id",
+    "jobs.ProjectReportEmailDelivery": "project__organization_id",
     "integrations.IntegrationConnection": "project__organization_id",
     "integrations.ImportRun": "project__organization_id",
     "integrations.ImportRowError": "import_run__project__organization_id",

@@ -256,6 +256,10 @@ def _delete_customer_database_records(*, run, now=None):
         from jobs.send_to_models import SendToDelivery
         if SendToDelivery.objects.filter(project__organization=organization, state__in=["queued", "sending"]).exists():
             raise ValidationError("Settle in-flight webhook deliveries before deleting customer records.")
+        from jobs.report_delivery_models import ProjectReportEmailDelivery
+        if ProjectReportEmailDelivery.objects.filter(project__organization=organization,
+                                                     state__in=["queued", "sending"]).exists():
+            raise ValidationError("Settle in-flight report emails before deleting customer records.")
         if BusinessProfileOAuthIntent.objects.filter(organization=organization, status="consumed",
                 used_at__gt=now - timedelta(minutes=10), businessprofileoauthgrant__isnull=True).exists():
             raise ValidationError("Wait for the in-flight business consent exchange before deleting customer records.")

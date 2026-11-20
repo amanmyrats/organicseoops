@@ -82,6 +82,11 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
         if SendToDelivery.objects.filter(project__organization=organization, state="sending").exists():
             raise ValidationError("Wait for the in-flight webhook delivery to finish before closing.")
         close_organization_deliveries(organization)
+        from jobs.report_delivery import close_organization_report_emails
+        from jobs.report_delivery_models import ProjectReportEmailDelivery
+        if ProjectReportEmailDelivery.objects.filter(project__organization=organization, state="sending").exists():
+            raise ValidationError("Wait for the in-flight report email to finish before closing.")
+        close_organization_report_emails(organization)
         now = timezone.now()
         PaddleCheckoutAttempt.objects.filter(organization=organization,
             state=PaddleCheckoutAttempt.State.RESERVED).update(state=PaddleCheckoutAttempt.State.REJECTED)
