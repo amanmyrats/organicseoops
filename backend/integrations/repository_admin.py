@@ -27,7 +27,7 @@ def require_idle_application(*, purpose):
 class RepositoryApplicationForm(forms.ModelForm):
     client_secret = forms.CharField(required=False, max_length=512, strip=False, widget=forms.PasswordInput(render_value=False))
     webhook_secret = forms.CharField(required=False, min_length=32, max_length=512, strip=False, widget=forms.PasswordInput(render_value=False),
-        help_text="Secrets are write-only. Read-only App: Contents:read/Metadata:read. Separate publication App: Contents:write/Pull requests:write/Metadata:read; no other permissions.")
+        help_text="Secrets are write-only. Read-only App: Contents:read/Metadata:read. Separate publication App: Contents:write/Pull requests:write/Metadata:read. Separate issues App: Issues:write/Metadata:read; no other permissions.")
 
     class Meta:
         model = RepositoryApplication
@@ -60,7 +60,7 @@ class RepositoryApplicationAdmin(admin.ModelAdmin):
         return False
 
     def has_add_permission(self, request):
-        return super().has_add_permission(request) and RepositoryApplication.objects.count() < 2
+        return super().has_add_permission(request) and RepositoryApplication.objects.count() < 3
 
     @method_decorator(sensitive_post_parameters("client_secret", "webhook_secret"))
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):

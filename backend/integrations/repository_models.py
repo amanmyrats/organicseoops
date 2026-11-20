@@ -8,7 +8,8 @@ from django.utils import timezone
 
 class RepositoryApplication(models.Model):
     key = models.CharField(max_length=8, default="primary", unique=True,
-        choices=[("primary", "Read-only observations"), ("write", "Reviewed branch and draft PR")])
+        choices=[("primary", "Read-only observations"), ("write", "Reviewed branch and draft PR"),
+                 ("issues", "Send-to GitHub Issues")])
     app_id = models.PositiveBigIntegerField()
     client_id = models.CharField(max_length=128)
     redirect_uri = models.URLField(max_length=512)
@@ -25,11 +26,12 @@ class RepositoryApplication(models.Model):
         callback_uri(self.redirect_uri, purpose=self.key)
         if self.pk and RepositoryApplication.objects.get(pk=self.pk).key != self.key:
             raise ValidationError("An existing application's consent purpose is immutable.")
-        if (self.key not in {"primary", "write"} or type(self.app_id) is not int or not 0 < self.app_id < 2**53
+        from .repository_oauth import PURPOSES
+        if (self.key not in PURPOSES or type(self.app_id) is not int or not 0 < self.app_id < 2**53
             or not self.encrypted_secrets.startswith("v1:")):
             raise ValidationError("Configure an exact GitHub App and encrypted operator secrets.")
         if RepositoryApplication.objects.exclude(pk=self.pk).filter(app_id=self.app_id).exists():
-            raise ValidationError("Read-only and publication use separate least-privilege GitHub Apps.")
+            raise ValidationError("Read-only, publication and issues use separate least-privilege GitHub Apps.")
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -44,7 +46,7 @@ class RepositoryConsent(models.Model):
     app_revision = models.PositiveIntegerField()
     repository = models.CharField(max_length=140)
     repository_id = models.PositiveBigIntegerField()
-    commit_sha = models.CharField(max_length=40)
+    commit_sha = models.CharField(max_length=40, blank=True)  # empty only for the issues App (no code access)
     state_digest = models.CharField(max_length=64, unique=True)
     session_digest = models.CharField(max_length=64)
     encrypted_verifier = models.TextField(blank=True)
@@ -60,7 +62,7 @@ class RepositoryConsent(models.Model):
 
     def clean(self):
         from .repository_oauth import source_selection
-        source_selection(self.repository, self.repository_id, self.commit_sha)
+        source_selection(self.repository, self.repository_id, self.commit_sha, purpose=self.application.key)
         if self.project.organization_id != self.organization_id or not timezone.is_aware(self.expires_at):
             raise ValidationError("Repository consent must stay in its project with an aware expiry.")
 
@@ -89,7 +91,7 @@ class RepositoryGrant(models.Model):
     consent = models.OneToOneField(RepositoryConsent, on_delete=models.PROTECT)
     repository = models.CharField(max_length=140)
     repository_id = models.PositiveBigIntegerField()
-    commit_sha = models.CharField(max_length=40)
+    commit_sha = models.CharField(max_length=40, blank=True)  # empty only for the issues App (no code access)
     github_user_id = models.PositiveBigIntegerField(null=True, blank=True)
     installation_id = models.PositiveBigIntegerField(null=True, blank=True)
     encrypted_tokens = models.TextField(blank=True)
@@ -108,7 +110,7 @@ class RepositoryGrant(models.Model):
 
     def clean(self):
         from .repository_oauth import source_selection
-        source_selection(self.repository, self.repository_id, self.commit_sha)
+        source_selection(self.repository, self.repository_id, self.commit_sha, purpose=self.application.key)
         consent = self.consent
         if (self.project.organization_id != self.organization_id or consent.status != "consumed"
             or any(getattr(self, field) != getattr(consent, field) for field in (

@@ -19,6 +19,33 @@ class RepositoryError(Exception):
         super().__init__(category)
 
 
+WRITE_PATHS = {"tree": "git/trees", "commit": "git/commits", "branch": "git/refs", "draft_pr": "pulls", "create_issue": "issues"}
+ISSUE_TITLE_LIMIT = 256
+ISSUE_BODY_LIMIT = 65536
+
+
+def issue_payload_valid(payload):
+    """`POST /repos/{owner}/{repo}/issues` with a title and body only: no labels, assignees, milestone or type."""
+    title, body = payload.get("title"), payload.get("body")
+    return (type(title) is str and 1 <= len(title) <= ISSUE_TITLE_LIMIT and title == title.strip()
+            and not re.search(r"[\x00-\x1f\x7f]", title)
+            and type(body) is str and 1 <= len(body) <= ISSUE_BODY_LIMIT and "\x00" not in body)
+
+
+def issue_receipt(value, *, repository, repository_id):
+    """The created issue in exactly the granted repository: its number and canonical web address only."""
+    number = value.get("number") if type(value) is dict else None
+    html_url = value.get("html_url") if type(value) is dict else None
+    expected = f"https://github.com/{repository}/issues/{number}"
+    if (type(number) is not int or not 0 < number < 2**53 or type(html_url) is not str
+            or html_url.casefold() != expected.casefold() or value.get("state") != "open"
+            or value.get("pull_request") is not None
+            or type(value.get("repository_url")) is not str
+            or value["repository_url"].casefold() != f"https://api.github.com/repos/{repository}".casefold()):
+        raise RepositoryError("issue_receipt_unavailable")
+    return {"repository_id": repository_id, "number": number, "url": expected}
+
+
 @sensitive_variables()
 def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, basic=None, before_send=None, response_limit=524288, write=None):
     if (type(response_limit) is not int or response_limit not in {524288, 1048576}
@@ -44,19 +71,20 @@ def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, 
             raise RepositoryError("invalid_request")
         if write is not None:
             if (type(write) is not dict or set(write) != {"operation", "payload"} or not callable(before_send)
-                or write["operation"] not in {"tree", "commit", "branch", "draft_pr"}
-                or not re.fullmatch(r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/" +
-                    {"tree": "git/trees", "commit": "git/commits", "branch": "git/refs", "draft_pr": "pulls"}[write["operation"]], path)
+                or write["operation"] not in WRITE_PATHS
+                or not re.fullmatch(r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/" + WRITE_PATHS[write["operation"]], path)
                 or type(write["payload"]) is not dict
                 or set(write["payload"]) != {"tree": {"base_tree", "tree"}, "commit": {"message", "tree", "parents"},
-                    "branch": {"ref", "sha"}, "draft_pr": {"title", "head", "base", "body", "draft", "maintainer_can_modify"}}[write["operation"]]
-                or write["operation"] == "draft_pr" and (write["payload"]["draft"] is not True or write["payload"]["maintainer_can_modify"] is not False)):
+                    "branch": {"ref", "sha"}, "draft_pr": {"title", "head", "base", "body", "draft", "maintainer_can_modify"},
+                    "create_issue": {"title", "body"}}[write["operation"]]
+                or write["operation"] == "draft_pr" and (write["payload"]["draft"] is not True or write["payload"]["maintainer_can_modify"] is not False)
+                or write["operation"] == "create_issue" and not issue_payload_valid(write["payload"])):
                 raise RepositoryError("invalid_publication_request")
             method, body = "POST", json.dumps(write["payload"], separators=(",", ":"), allow_nan=False).encode()
             if len(body) > 500000:
                 raise RepositoryError("publication_request_limit")
             headers["Content-Type"] = "application/json"
-            headers["User-Agent"] = "OrganicSEOOps-reviewed-publication"
+            headers["User-Agent"] = "OrganicSEOOps-send-to-issue" if write["operation"] == "create_issue" else "OrganicSEOOps-reviewed-publication"
         elif not re.fullmatch(r"/(?:user|user/installations\?per_page=100|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/git/(?:commits|trees|blobs)/[0-9a-f]{40}|/git/ref/heads/[A-Za-z0-9_./-]{1,120}|/pulls/[1-9][0-9]{0,15})?)", path):
             raise RepositoryError("invalid_request")
         headers["Authorization"] = "Bearer " + token

@@ -18,7 +18,10 @@ from tenancy.services import Action, _recent_authentication, require_project_act
 from .oauth_views import _project, _response, _redirect
 from .repository_models import RepositoryApplication, RepositoryConsent, RepositoryGrant
 from .repository_oauth import (application, begin_consent, complete_consent, grant_current, lock_application,
-    report_grant_revoked, report_unknown_revoked, revoke_grant, unseal, PERMISSIONS, WRITE_PERMISSIONS)
+    purpose_spec, report_grant_revoked, report_unknown_revoked, revoke_grant, unseal, PURPOSES)
+
+ACKNOWLEDGEMENTS = {"primary": "acknowledge_read_only_access", "write": "acknowledge_branch_pull_request_access",
+    "issues": "acknowledge_issue_creation_access"}
 from .repository_transport import RepositoryError
 from .search_console_transport import _reject_constant, _unique_object
 
@@ -60,12 +63,13 @@ def repository_connections(request, organization_id, project_id):
         return _response({"project_id": project.pk, "method": "github-readonly-consent-v1", "can_manage": can_manage,
             "application_configured": RepositoryApplication.objects.filter(key="primary").exists(), "analysis_available": available(),
             "publication_configured": RepositoryApplication.objects.filter(key="write").exists() and publication_available(),
+            "issues_configured": RepositoryApplication.objects.filter(key="issues").exists(),
             "connections": [{"id": row.pk, "project_id": row.project_id, "repository": row.repository,
                 "repository_id": row.repository_id, "commit_sha": row.commit_sha, "state": row.state, "revision": row.revision,
                 "purpose": row.application.key, "expires_at": row.expires_at.isoformat(), "source_current": grant_current(row, purpose=row.application.key),
                 "revocation_evidence": row.revocation_evidence,
                 "can_report_revoked": row.state == "revocation_pending" and row.created_at <= timezone.now() - timedelta(minutes=10),
-                "created_at": row.created_at.isoformat(), "permissions": WRITE_PERMISSIONS if row.application.key == "write" else PERMISSIONS} for row in rows[:20]],
+                "created_at": row.created_at.isoformat(), "permissions": PURPOSES[row.application.key]["permissions"]} for row in rows[:20]],
             "next_before": rows[19].pk if len(rows) > 20 else None,
             "unknown_exchanges": [{"id": row.pk, "repository": row.repository, "repository_id": row.repository_id,
                 "commit_sha": row.commit_sha, "purpose": row.application.key,
@@ -78,7 +82,7 @@ def repository_connections(request, organization_id, project_id):
 
 
 @require_POST
-def repository_command(request, organization_id, project_id, grant_id=None, consent_id=None, reported=False, write=False):
+def repository_command(request, organization_id, project_id, grant_id=None, consent_id=None, reported=False, purpose="primary"):
     project = _project(request, organization_id, project_id)
     if project is None:
         return _response({"error": "Project unavailable."}, HTTPStatus.NOT_FOUND)
@@ -106,10 +110,13 @@ def repository_command(request, organization_id, project_id, grant_id=None, cons
             RepositoryConsent.objects.get(pk=consent_id, project=project, organization_id=organization_id)
             report_unknown_revoked(consent_id=consent_id, actor=request.user)
             return _response({"project_id": project.pk, "state": "user_reported_revoked_not_provider_verified"})
-        acknowledgement = "acknowledge_branch_pull_request_access" if write else "acknowledge_read_only_access"
-        data = _body(request, {"repository", "repository_id", "commit_sha", acknowledgement})
+        acknowledgement = ACKNOWLEDGEMENTS[purpose]
+        with_commit = purpose_spec(purpose)["commit"]
+        data = _body(request, {"repository", "repository_id", acknowledgement} | ({"commit_sha"} if with_commit else set()))
         data["acknowledge_read_only_access"] = data.pop(acknowledgement)
-        url = begin_consent(project=project, actor=request.user, session_key=request.session.session_key, purpose="write" if write else "primary", **data)
+        if not with_commit:
+            data["commit_sha"] = ""
+        url = begin_consent(project=project, actor=request.user, session_key=request.session.session_key, purpose=purpose, **data)
         return _response({"project_id": project.pk, "authorization_url": url})
     except (PermissionDenied, ObjectDoesNotExist):
         return _response({"error": "Current verified project management access is required."}, HTTPStatus.FORBIDDEN)
@@ -119,7 +126,7 @@ def repository_command(request, organization_id, project_id, grant_id=None, cons
 
 @require_GET
 @sensitive_variables("code", "state")
-def repository_callback(request, write=False):
+def repository_callback(request, purpose="primary"):
     if not request.user.is_authenticated or not request.user.is_active:
         return _redirect("/account/login")
     try:
@@ -129,7 +136,7 @@ def repository_callback(request, write=False):
             raise ValidationError("Invalid repository consent response.")
         grant = complete_consent(actor=request.user, session_key=request.session.session_key, state=request.GET.get("state"),
             callback_url=request.build_absolute_uri(request.path), code=request.GET.get("code"), denied="error" in request.GET,
-            purpose="write" if write else "primary")
+            purpose=purpose)
         return _redirect(f"/app/repositories/{grant.organization_id}/{grant.project_id}")
     except (PermissionDenied, ObjectDoesNotExist, ValidationError, RepositoryError, IntegrityError):
         return _redirect("/app")
@@ -138,12 +145,12 @@ def repository_callback(request, write=False):
 @csrf_exempt
 @require_POST
 @sensitive_variables()
-def repository_webhook(request, write=False):
+def repository_webhook(request, purpose="primary"):
     """Signed revocations only; neither repository text nor events can grant local authority."""
     try:
         if request.content_type != "application/json" or len(request.body) > 65536:
             raise ValueError
-        app = RepositoryApplication.objects.get(key="write" if write else "primary")
+        app = RepositoryApplication.objects.get(key=purpose)
         secret = unseal("application", app.encrypted_secrets)["webhook_secret"]
         expected = "sha256=" + hmac.new(secret.encode(), request.body, sha256).hexdigest()
         if not hmac.compare_digest(expected, request.headers.get("X-Hub-Signature-256", "")):

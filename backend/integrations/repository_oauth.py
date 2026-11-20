@@ -27,6 +27,24 @@ LIFETIME = timedelta(minutes=10)
 PERMISSIONS = {"contents": "read", "metadata": "read"}
 WRITE_PERMISSIONS = {"contents": "write", "metadata": "read", "pull_requests": "write"}
 WRITE_CALLBACK = "/api/integrations/repository/write/oauth/callback/"
+# C11.1c: a third least-privilege App that can only open issues (no code access, so no commit is bound or checked).
+ISSUES_PERMISSIONS = {"issues": "write", "metadata": "read"}
+ISSUES_CALLBACK = "/api/integrations/repository/issues/oauth/callback/"
+PURPOSES = {
+    "primary": {"permissions": PERMISSIONS, "callback": CALLBACK, "commit": True,
+                "audit_kind": "repository_readonly_connected", "audit_permission": "contents_read"},
+    "write": {"permissions": WRITE_PERMISSIONS, "callback": WRITE_CALLBACK, "commit": True,
+              "audit_kind": "repository_publication_connected", "audit_permission": "contents_and_pull_requests_write"},
+    "issues": {"permissions": ISSUES_PERMISSIONS, "callback": ISSUES_CALLBACK, "commit": False,
+               "audit_kind": "repository_issues_connected", "audit_permission": "issues_write"},
+}
+
+
+def purpose_spec(purpose):
+    """Every purpose-dependent choice comes from here; an unknown purpose is refused, never treated as read-only."""
+    if type(purpose) is not str or purpose not in PURPOSES:
+        raise ValidationError("Choose the exact repository consent purpose.")
+    return PURPOSES[purpose]
 
 
 def credential(value, *, limit=4096):
@@ -35,12 +53,15 @@ def credential(value, *, limit=4096):
     return value
 
 
-def source_selection(repository, repository_id, commit_sha):
+def source_selection(repository, repository_id, commit_sha, *, purpose="primary"):
+    commit_ok = (re.fullmatch(r"[0-9a-f]{40}", commit_sha) if purpose_spec(purpose)["commit"] else commit_sha == "") \
+        if type(commit_sha) is str else False
     if (type(repository) is not str or len(repository) > 140
         or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}", repository)
         or repository.split("/")[1] in {".", ".."} or type(repository_id) is not int or not 0 < repository_id < 2**53
-        or type(commit_sha) is not str or not re.fullmatch(r"[0-9a-f]{40}", commit_sha)):
-        raise ValidationError("Select a GitHub owner/repository, numeric repository ID and full lowercase40-character commit SHA.")
+        or not commit_ok):
+        raise ValidationError("Select a GitHub owner/repository, numeric repository ID and full lowercase40-character commit SHA."
+            if purpose_spec(purpose)["commit"] else "Select a GitHub owner/repository and numeric repository ID, without a commit.")
 
 
 def callback_uri(value, *, purpose="primary"):
@@ -49,7 +70,7 @@ def callback_uri(value, *, purpose="primary"):
         secure = parts.scheme == "https" and parts.hostname and parts.port in {None, 443}
         local = settings.DEBUG and parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"} and parts.port in {None, 80, 4210, 18000}
         if (type(value) is not str or len(value) > 512 or not (secure or local) or parts.username or parts.password
-            or purpose not in {"primary", "write"} or parts.path != (WRITE_CALLBACK if purpose == "write" else CALLBACK) or parts.query or parts.fragment):
+            or purpose not in PURPOSES or parts.path != PURPOSES[purpose]["callback"] or parts.query or parts.fragment):
             raise ValueError
     except (TypeError, ValueError):
         raise ValidationError("Configure the exact repository OAuth callback URL.") from None
@@ -102,11 +123,10 @@ def _authority(project_id, actor):
 
 @sensitive_variables()
 def begin_consent(*, project, actor, session_key, repository, repository_id, commit_sha, acknowledge_read_only_access, purpose="primary"):
-    source_selection(repository, repository_id, commit_sha)
+    purpose_spec(purpose)
+    source_selection(repository, repository_id, commit_sha, purpose=purpose)
     if acknowledge_read_only_access is not True:
-        raise ValidationError("Explicitly authorize read-only access to this repository and exact commit.")
-    if purpose not in {"primary", "write"}:
-        raise ValidationError("Choose the exact repository consent purpose.")
+        raise ValidationError("Explicitly authorize the shown access to this repository.")
     if purpose == "write":
         from jobs.repository_publication import configuration
         configuration()
@@ -162,7 +182,9 @@ def _provider_identity(token, *, consent, checkpoint, request=github_request):
         app = application(consent.application_id)
         if app.key == "write" and repo.get("permissions", {}).get("push") is not True:
             raise ValueError
-        required = WRITE_PERMISSIONS if app.key == "write" else PERMISSIONS
+        if app.key == "issues" and (repo.get("has_issues") is not True or repo.get("archived") is not False):
+            raise ValueError
+        required = PURPOSES[app.key]["permissions"]
         matches = []
         for item in installs["installations"]:
             permissions = item.get("permissions")
@@ -174,6 +196,8 @@ def _provider_identity(token, *, consent, checkpoint, request=github_request):
                 matches.append(item["id"])
         if len(matches) != 1:
             raise ValueError
+        if not PURPOSES[app.key]["commit"]:  # the issues App has no contents permission to read a commit with
+            return uid, matches[0]
         commit = request(f"/repos/{consent.repository}/git/commits/{consent.commit_sha}", token=token, checkpoint=checkpoint)
         if commit.get("sha") != consent.commit_sha:
             raise ValueError
@@ -198,7 +222,7 @@ def complete_consent(*, actor, session_key, state, callback_url, code=None, deni
         Organization.objects.select_for_update().get(pk=identity["organization_id"])
         Project.objects.select_for_update().get(pk=identity["project_id"])
         consent = RepositoryConsent.objects.select_for_update().get(state_digest=digest)
-        if (purpose not in {"primary", "write"} or app.key != purpose
+        if (purpose not in PURPOSES or app.key != purpose
             or consent.actor_id != actor.pk or consent.status != "pending" or consent.session_digest != _session(session_key)
             or app.revision != consent.app_revision or callback_url != app.redirect_uri):
             raise PermissionDenied
@@ -247,16 +271,16 @@ def complete_consent(*, actor, session_key, state, callback_url, code=None, deni
         current.state, current.revision = "active", 1
         current.save()
         AuditEvent.objects.create(organization_id=current.organization_id, project_id=current.project_id, actor=actor,
-            event_type=AuditEventType.INTEGRATION_CREDENTIAL_UPDATED, details={"kind": "repository_publication_connected" if purpose == "write" else "repository_readonly_connected",
+            event_type=AuditEventType.INTEGRATION_CREDENTIAL_UPDATED, details={"kind": PURPOSES[purpose]["audit_kind"],
                 "grant_id": current.pk, "repository_id": current.repository_id, "commit_sha": current.commit_sha,
-                "permission": "contents_and_pull_requests_write" if purpose == "write" else "contents_read"})
+                "permission": PURPOSES[purpose]["audit_permission"]})
         return current
 
 
 def grant_current(grant, *, purpose="primary"):
     try:
         _authority(grant.project_id, grant.actor)
-        return (purpose in {"primary", "write"} and application(grant.application_id).key == purpose
+        return (purpose in PURPOSES and application(grant.application_id).key == purpose
             and grant.state == "active" and timezone.now() < grant.expires_at
             and application(grant.application_id).revision == grant.consent.app_revision)
     except (PermissionDenied, RepositoryError):
@@ -281,7 +305,7 @@ def verify_grant_source(grant, *, request=github_request, authority_checkpoint=N
         raise RepositoryError("source_identity_changed")
     return {"provider": "github", "repository_id": grant.repository_id, "repository": grant.repository,
         "commit_sha": grant.commit_sha, "grant_id": grant.pk, "grant_revision": revision,
-        "permissions": WRITE_PERMISSIONS if purpose == "write" else PERMISSIONS}
+        "permissions": PURPOSES[purpose]["permissions"]}
 
 
 @sensitive_variables()
