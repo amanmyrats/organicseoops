@@ -23,11 +23,15 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 project=organicseoops-dev
 proxy_port=18000
+postgres_port=15432
+redis_port=16379
 # Parallel runner slots (git worktrees in .agent/slots/slotN, scripts/runner-slots.sh) each run
 # their own stack: project organicseoops-slotN (own containers and database volume), port 18000+N.
 if [[ "$root" =~ /\.agent/slots/slot([0-9]+)$ ]]; then
   project="organicseoops-slot${BASH_REMATCH[1]}"
   proxy_port=$((18000 + BASH_REMATCH[1]))
+  postgres_port=$((15432 + BASH_REMATCH[1]))
+  redis_port=$((16379 + BASH_REMATCH[1]))
 fi
 env_file="$root/backend/.env"
 backend_services=(api proxy worker-default worker-ai worker-crawl worker-audit beat renderer)
@@ -49,7 +53,7 @@ compose() {
     -u ARTIFACT_MAX_BYTES -u ARTIFACT_ALLOWED_CONTENT_TYPES \
     -u ARTIFACT_S3_BUCKET -u ARTIFACT_S3_PREFIX -u AWS_REGION \
     COMPOSE_PROJECT_NAME="$project" \
-    PROXY_PORT="$proxy_port" \
+    PROXY_PORT="$proxy_port" DEV_POSTGRES_PORT="$postgres_port" DEV_REDIS_PORT="$redis_port" \
     docker compose --project-name "$project" --env-file "$env_file" \
       -f "$root/compose.yaml" -f "$root/compose.development.yaml" "$@"
 }
