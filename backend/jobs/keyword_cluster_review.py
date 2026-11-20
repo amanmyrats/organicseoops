@@ -126,6 +126,22 @@ def review_joins(review, cluster, min_shared):
             and stored_fields_valid(review))
 
 
+def approved_reviews(project, clusters, min_shared):
+    """{cluster_id: [approved review shown beside it]} for these listed clusters, from one query (C13.2b3); the hub
+    keyword stays the cluster's label and the AI fields are labelled as AI-drafted."""
+    by_id = {cluster["cluster_id"]: cluster for cluster in clusters}
+    joined = {}
+    rows = KeywordClusterReview.objects.filter(project=project, min_shared=min_shared, cluster_id__in=list(by_id),
+                                               state=KeywordClusterReview.State.APPROVED).order_by("language", "pk")
+    for review in rows:
+        if review_joins(review, by_id[review.cluster_id], min_shared):
+            joined.setdefault(review.cluster_id, []).append({
+                "review_id": review.pk, "label": "ai_drafted", "state": review.state, "language": review.language,
+                "name": review.name, "intents": review.intents, "roles": review.roles,
+                "reviewed_at": review.reviewed_at.isoformat()})
+    return joined
+
+
 def current_sources(project, cluster_id, min_shared):
     """The sources of the project's current cluster with this id, or a ValidationError when it is gone."""
     if (type(cluster_id) is not str or len(cluster_id) != 16 or any(char not in "0123456789abcdef" for char in cluster_id)

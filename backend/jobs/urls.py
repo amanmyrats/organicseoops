@@ -50,6 +50,7 @@ from .failure_source_api import project_crawl_failures
 from .crawl_pages_compare import project_crawl_pages_compare
 from .crawl_statistics import project_crawl_statistics
 from .keyword_clusters import project_keyword_clusters_view
+from .keyword_cluster_review_api import project_keyword_cluster_review_decision, project_keyword_cluster_reviews
 from .change_calendar import project_change_calendar
 from .crux_history_source_api import project_crux_history_source, project_material_crux_source
 from .report_share_api import project_report_share_revoke, project_report_shares, shared_report_download
@@ -507,6 +508,10 @@ urlpatterns = [
          name="project-rank-tracking"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keyword-clusters/",
          project_keyword_clusters_view, name="project-keyword-clusters"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/keyword-cluster-reviews/",
+         project_keyword_cluster_reviews, name="project-keyword-cluster-reviews"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/keyword-cluster-reviews/<int:review_id>/review/",
+         project_keyword_cluster_review_decision, name="project-keyword-cluster-review-decision"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/cost-preview/",
          project_rank_tracking_cost_preview, name="project-rank-tracking-cost-preview"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/metrics/",

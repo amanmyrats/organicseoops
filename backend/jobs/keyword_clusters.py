@@ -2,8 +2,10 @@
 
 Read at request time from the project's succeeded `collect_serp` jobs (the stored, parsed top-10 organic rows; rank
 tracking runs and manual observations alike). No model, nothing is written, no request leaves the platform, and no AI
-is involved: provider volume/difficulty/CPC, traffic potential and presets (C13.2a) are read-time too; naming,
-pillar/subpage roles and multi-label intent belong to C13.2b. Only SERPs of the same market
+is involved in the clustering: provider volume/difficulty/CPC, traffic potential and presets (C13.2a) are read-time
+too. An AI-drafted name, multi-label intent and pillar/subpage roles (C13.2b) join a listed cluster as `ai_reviews` only
+after an owner or admin approved them and while the cluster's keywords still match; the hub stays the label. Only SERPs
+of the same market
 (location, language, device) are ever compared, and only each keyword's newest stored SERP counts.
 
 Two keywords are *related* when their top 10 share at least `min_shared` URLs (same page as `rank_metrics.same_page`:
@@ -68,6 +70,9 @@ RULES = (
     "presets only reorder clusters: volume = volume_total; commercial = commercial_value_usd; balanced = "
     "traffic_potential x (100 - mean difficulty) / 100; a cluster whose score is unknown comes after all scored ones "
     "in the default order",
+    "the hub keyword is each cluster's label; an AI-drafted name, search intents and pillar/subpage roles are shown "
+    "beside it, labelled as AI-drafted, only after an owner or admin approved them for this shared-URL count and only "
+    "while the cluster's keywords stay the same",
 )
 
 
@@ -364,10 +369,15 @@ def project_keyword_clusters(project, *, min_shared=DEFAULT_MIN_SHARED, device=N
     rate1 = table["rates"].get(1) if table is not None else None
     if table is not None and rate1 is None:
         rate_reason = "ctr_table_invalid"
+    from .keyword_cluster_review import approved_reviews  # that module imports this one
+
     markets = []
     for market in sorted(by_market):
         clusters, too_few = cluster_market(by_market[market], min_shared, facts, rate1, rate_reason)
         clusters = _ranked(clusters, preset)
+        reviews = approved_reviews(project, clusters[:MAX_CLUSTERS_LISTED], min_shared)
+        for cluster in clusters[:MAX_CLUSTERS_LISTED]:
+            cluster["ai_reviews"] = reviews.get(cluster["cluster_id"], [])
         markets.append({
             "location_code": market[0], "language_code": market[1], "device": market[2],
             "keywords_sampled": len(by_market[market]),
