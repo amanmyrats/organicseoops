@@ -1315,6 +1315,21 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-deliveries/`, 'POST', command);
   }
 
+  /** C10.4e2: the project's AI report summaries and their draft jobs (`report-summary-v1`); any member reads. */
+  projectReportSummaries(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-summaries/`);
+  }
+
+  /** C10.4e2: queue one AI summary draft (owners/admins; 202 `{draft, rules}`, the same job for a repeated `idempotency_key`). */
+  queueProjectReportSummary(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-summaries/`, 'POST', command);
+  }
+
+  /** C10.4e2: approve/reject a draft or withdraw an approved summary by its shown `sentences_sha256` (owners/admins; 200 `{summary}`). */
+  reviewProjectReportSummary(organizationId: number, projectId: number, summaryId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-summaries/${summaryId}/review/`, 'POST', command);
+  }
+
   projectSummaryPreference(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/summary-preference/`);
   }

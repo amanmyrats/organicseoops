@@ -29,6 +29,10 @@ function api(overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
     projectReportLiveShares: vi.fn(async (): Promise<Result> => ({ status: 403, body: {} })),
     projectReportDeliveries: vi.fn(async (): Promise<Result> => ({ status: 200, body: { method: 'report-email-delivery-v1', enabled: false,
       can_send: false, deliveries: [], has_more: false, disclosure: 'An approved report email leaves your organization.' } })),
+    projectReportSummaries: vi.fn(async (): Promise<Result> => ({ status: 200, body: { method: 'report-summary-v1',
+      draft_method: 'report-summary-draft-v1', can_review: false, rules: ['A draft joins no email until an owner or admin approves its exact sentences.'],
+      summaries: [], has_more: false, drafts: [], drafts_has_more: false } })),
+    projectResearch: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, models: [], accounts: [] } })),
     projectSiteHealth: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, snapshots: [
       { snapshot_id: 8, crawl_completed_at: '2026-11-08T10:00:00Z', score: 82 }] } })),
     projectSources: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, sources: [] } })),
@@ -87,6 +91,12 @@ describe('ReportBuilder', () => {
     expect(root.querySelector('app-report-email-deliveries h2')?.textContent).toBe('Report emails');
     expect(root.querySelector('app-report-email-deliveries')?.textContent).toContain('off on this platform until it is configured');
     expect(root.querySelector('app-report-email-deliveries form')).toBeNull();
+    expect(mock.projectReportSummaries).toHaveBeenCalledExactlyOnceWith(7, 9);
+    expect(root.querySelector('app-report-summaries h2')?.textContent).toBe('AI report summaries');
+    expect(root.querySelector('app-report-summaries')?.textContent).toContain('requested, approved, rejected and withdrawn by owners and admins');
+    // A viewer gets no draft form, so the model choices are never asked for.
+    expect(root.querySelector('app-report-summaries form')).toBeNull();
+    expect(mock.projectResearch).not.toHaveBeenCalled();
     const pick = async (id: string, value: string) => {
       const element = root.querySelector(`#${id}`) as HTMLSelectElement;
       element.value = value; element.dispatchEvent(new Event('change'));

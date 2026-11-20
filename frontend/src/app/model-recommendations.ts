@@ -1,9 +1,13 @@
 // Recommended models shown under every model selection input. Advice only: the operator catalog, account
 // eligibility and server checks still decide what can run. Update when providers release models or change prices
 // (USD per 1M tokens, input / output). D458: agent-authored Turkish is production text.
-export type ModelUse = 'drafting' | 'synthesis' | 'visibility' | 'catalog' | 'shortText' | 'research' | 'codePatch';
+export type ModelUse = 'drafting' | 'synthesis' | 'visibility' | 'catalog' | 'shortText' | 'research' | 'codePatch' | 'reportSummary';
 
 const ADVICE: Record<ModelUse, { en: string; tr: string }> = {
+  reportSummary: {
+    en: 'Recommended: claude-sonnet-5-5 ($2 / $10) for report summaries; it keeps each sentence to its cited section and copies numbers exactly, so fewer sentences are refused by the checks. claude-haiku-5-5 ($0.10 / $0.50) is a cheaper choice for short reports with one or two sections; read its sentences closely before approving.',
+    tr: 'Önerilen: Rapor özetleri için claude-sonnet-5-5 (2 / 10 USD); her cümleyi andığı bölümle sınırlı tutar ve sayıları aynen yazar, bu yüzden kontrollerde daha az cümle reddedilir. Bir veya iki bölümlü kısa raporlar için claude-haiku-5-5 (0,10 / 0,50 USD) daha ucuz bir seçenektir; onaylamadan önce cümlelerini dikkatle okuyun.',
+  },
   shortText: {
     en: 'Recommended: claude-haiku-5-5 ($0.10 / $0.50) for these short answers; it is fast and the cheapest reliable choice. Choose claude-sonnet-5-5 ($2 / $10) when the wording needs more nuance.',
     tr: 'Önerilen: Bu kısa yanıtlar için claude-haiku-5-5 (0,10 / 0,50 USD); hızlıdır ve en ucuz güvenilir seçenektir. İfadenin daha incelikli olması gerektiğinde claude-sonnet-5-5 (2 / 10 USD) seçin.',

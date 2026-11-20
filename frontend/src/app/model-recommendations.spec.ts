@@ -1,7 +1,7 @@
 import { ModelUse, modelRecommendation } from './model-recommendations';
 
 describe('Model recommendations', () => {
-  const uses: ModelUse[] = ['drafting', 'synthesis', 'visibility', 'catalog', 'shortText', 'research', 'codePatch'];
+  const uses: ModelUse[] = ['drafting', 'synthesis', 'visibility', 'catalog', 'shortText', 'research', 'codePatch', 'reportSummary'];
 
   it.each(uses)('gives plain English and Turkish advice for %s', (use) => {
     const en = modelRecommendation(use, 'en'), tr = modelRecommendation(use, 'tr');
