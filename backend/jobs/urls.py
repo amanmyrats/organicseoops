@@ -50,6 +50,8 @@ from .crawl_pages_compare import project_crawl_pages_compare
 from .change_calendar import project_change_calendar
 from .crux_history_source_api import project_crux_history_source, project_material_crux_source
 from .report_share_api import project_report_share_revoke, project_report_shares, shared_report_download
+from .send_to_api import (project_send_to, project_send_to_deliveries, project_send_to_preview,
+                          project_send_to_webhook_disable, project_send_to_webhooks)
 from .research_api import project_research, project_research_job
 from .content_brief_api import project_content_briefs, project_content_brief
 from .first_audit_api import (project_first_audit, project_first_audit_job, project_first_audit_completion,
@@ -389,6 +391,16 @@ urlpatterns = [
          project_report_shares, name="project-report-shares"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/report-shares/<int:share_id>/revoke/",
          project_report_share_revoke, name="project-report-share-revoke"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/",
+         project_send_to, name="project-send-to"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/webhooks/",
+         project_send_to_webhooks, name="project-send-to-webhooks"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/webhooks/<int:webhook_id>/disable/",
+         project_send_to_webhook_disable, name="project-send-to-webhook-disable"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/preview/",
+         project_send_to_preview, name="project-send-to-preview"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/deliveries/",
+         project_send_to_deliveries, name="project-send-to-deliveries"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/reports/",
          project_reports, name="project-reports"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/reports/<int:report_id>/download/",

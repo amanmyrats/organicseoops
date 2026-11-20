@@ -27,6 +27,7 @@ MAX_WEBHOOK_URL = 512
 # Hosts that can only name an internal service. The sender still resolves the name and refuses non-public addresses.
 _INTERNAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".home", ".corp", ".test", ".invalid")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f  ‪-‮⁦-⁩]")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")  # a lone surrogate from JSON cannot be stored or encoded as UTF-8
 _HOST_LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
 
 
@@ -34,7 +35,7 @@ def clean_text(value, limit):
     """Untrusted text as one bounded plain string: control and bidi characters removed, whitespace kept single."""
     if type(value) is not str:
         return ""
-    text = _CONTROL.sub("", value).replace("\r\n", "\n").replace("\r", "\n")
+    text = _SURROGATE.sub("", _CONTROL.sub("", value)).replace("\r\n", "\n").replace("\r", "\n")
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n"))
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
@@ -137,10 +138,10 @@ def normalize_webhook_url(value):
     if type(value) is not str or not 12 <= len(value) <= MAX_WEBHOOK_URL or value != value.strip() or not value.isascii() \
             or any(ord(char) < 33 for char in value):
         raise ValidationError("Use an https:// address of at most 512 plain characters.")
-    parts = urlsplit(value)
     try:
+        parts = urlsplit(value)
         port = parts.port
-    except ValueError:
+    except ValueError:  # an unclosed IPv6 bracket or a non-numeric port
         raise ValidationError("Use the default HTTPS port.") from None
     host = (parts.hostname or "").lower().rstrip(".")
     if (parts.scheme != "https" or not host or port not in {None, 443} or parts.query or parts.fragment or parts.username

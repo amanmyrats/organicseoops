@@ -84,7 +84,9 @@ def create_webhook(*, project, actor, name, url):
 def disable_webhook(*, project, actor, webhook_id):
     """Disabled for good; approved deliveries that have not started are dropped."""
     with transaction.atomic():
-        project = Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
+        # Organization first, the same order as queue_delivery and the worker (organization -> delivery -> endpoint).
+        Organization.objects.select_for_update().get(pk=project.organization_id)
+        project =Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
         require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
         webhook = SendToWebhook.objects.select_for_update().filter(pk=webhook_id, project=project).first()
         if webhook is None:
