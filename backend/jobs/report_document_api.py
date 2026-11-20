@@ -69,3 +69,18 @@ def project_report_document(request, organization_id, project_id, document_id):
     return _response({"project_id": project.pk, "method": DOCUMENTS_METHOD,
                       "document": {**_summary(document), "widgets": document.widgets,
                                    "branding": document.branding}})
+
+
+@require_GET
+def project_report_document_logo(request, organization_id, project_id, document_id):
+    """The logo a document froze at creation (C10.2b2), never the organization's current one."""
+    project, error = _access(request, organization_id, project_id)
+    if error:
+        return error
+    document = (ProjectReportDocument.objects.select_related("branding_logo")
+                .filter(pk=document_id, project=project, branding_logo__organization_id=project.organization_id)
+                .first())
+    if document is None:
+        return _error("Report logo not found.", HTTPStatus.NOT_FOUND)
+    from .report_branding_api import logo_file_response
+    return logo_file_response(document.branding_logo)

@@ -2601,6 +2601,9 @@ class ProjectReportDocument(models.Model):
     # C10.2b1: the organization's branding copied at creation (`report_branding.frozen_branding`), or None.
     # Outside `widgets`, so the widget digest and size above are unchanged.
     branding = models.JSONField(null=True, blank=True, default=None)
+    # C10.2b2: the logo frozen in `branding.logo`, kept by reference so it is never deleted while referenced.
+    branding_logo = models.ForeignKey("jobs.OrganizationReportLogo", on_delete=models.PROTECT, null=True,
+                                      blank=True, related_name="report_documents")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -2839,4 +2842,4 @@ class ProjectReportShare(models.Model):
 
 
 from .send_to_models import SendToDelivery, SendToWebhook  # noqa: E402,F401
-from .report_branding_models import OrganizationReportBranding  # noqa: E402,F401
+from .report_branding_models import OrganizationReportBranding, OrganizationReportLogo  # noqa: E402,F401

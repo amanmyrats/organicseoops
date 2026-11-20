@@ -5,7 +5,8 @@ creation. Templates are code-defined widget-kind lists; there is no free-form la
 call. A source may name an earlier `compare_source_id` of the same kind (C10.2a, `report_compare.py`); the widget
 then carries a frozen `comparison` block, and a widget without one has no such key. The organization's report
 branding is copied into `branding` at creation (C10.2b1, `report_branding.py`; None without branding), outside the
-widget digest. The logo and share links (C10.2b2–c), delivery (C10.3) and the UI (C10.4) come later."""
+widget digest; a logo is frozen as a reference and kept as `branding_logo` (C10.2b2, `report_logo.py`). Share
+links (C10.2c), delivery (C10.3) and the UI (C10.4) come later."""
 import json
 import re
 from hashlib import sha256
@@ -71,7 +72,8 @@ def validate_document(document):
     if any("comparison" in widget and (widget["kind"] not in COMPARERS or type(widget["comparison"]) is not dict
                                        or set(widget["comparison"]) != COMPARISON_KEYS) for widget in widgets):
         raise ValidationError("Report comparisons have an unexpected shape.")
-    validate_frozen_branding(document.branding)
+    validate_frozen_branding(document.branding, document.branding_logo,
+                             document.project.organization_id if document.project_id else None)
     data = _encode(widgets)
     if len(data) > MAX_BYTES or document.size_bytes != len(data) or document.content_sha256 != sha256(data).hexdigest():
         raise ValidationError("Report document size or digest does not match its widgets.")
@@ -123,8 +125,9 @@ def create_report_document(*, project, actor, request_key, template, title, sour
         data = _encode(widgets)
         if len(data) > MAX_BYTES:
             raise ValidationError("Report exceeds the bounded document size.")
-        document = ProjectReportDocument.objects.create(  # branding read under the organization lock above
+        branding, logo = frozen_branding(organization)  # read under the organization lock above
+        document = ProjectReportDocument.objects.create(
             project=project, created_by=actor, request_key=request_key, template=template, title=title,
             widgets=widgets, content_sha256=sha256(data).hexdigest(), size_bytes=len(data),
-            branding=frozen_branding(organization))
+            branding=branding, branding_logo=logo)
         return document, True

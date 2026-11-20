@@ -5,7 +5,7 @@ An organization's owners and admins choose a display name and two colours for it
 - `accent_color` is headings, rules and chart accents on the white page.
 Both must reach the WCAG 2.2 AA contrast ratio for normal text (4.5:1) against white (#ffffff), using the WCAG
 relative-luminance formula; that one check covers both uses. A document freezes the branding at creation
-(`frozen_branding`); the logo (`logo`, always null here) comes in C10.2b2.
+(`frozen_branding`); the optional logo (C10.2b2) is in `report_logo.py`.
 """
 import re
 import unicodedata
@@ -63,20 +63,35 @@ def clean_branding(display_name, primary_color, accent_color):
 
 
 def frozen_branding(organization):
-    """The organization's current branding as a document copies it, or None when it has none."""
-    row = OrganizationReportBranding.objects.filter(organization=organization).first()
+    """`(branding, logo)` as a document copies them: the frozen dict (None without branding) and the logo row
+    it keeps by reference (None without a logo)."""
+    from .report_logo import logo_reference
+    row = OrganizationReportBranding.objects.select_related("logo").filter(organization=organization).first()
     if row is None:
-        return None
-    return {"method": BRANDING_METHOD, "display_name": row.display_name, "primary_color": row.primary_color,
-            "accent_color": row.accent_color, "logo": None}
+        return None, None
+    return ({"method": BRANDING_METHOD, "display_name": row.display_name, "primary_color": row.primary_color,
+             "accent_color": row.accent_color, "logo": logo_reference(row.logo) if row.logo else None}, row.logo)
 
 
-def validate_frozen_branding(value):
-    """Model guard for a document's stored branding: None, or exactly the frozen shape with valid values."""
+def validate_frozen_branding(value, logo=None, organization_id=None):
+    """Model guard for a document's stored branding: None, or exactly the frozen shape with valid values.
+
+    `logo` is the document's referenced logo row: present exactly when `value["logo"]` is, of the document's
+    organization, and matching the frozen reference (a C10.2b1 document has `logo: null` and no row)."""
+    from .report_logo import LOGO_KEYS, logo_reference
     if value is None:
+        if logo is not None:
+            raise ValidationError("A report logo needs its frozen branding.")
         return
-    if type(value) is not dict or set(value) != FROZEN_KEYS or value["method"] != BRANDING_METHOD or value["logo"] is not None:
+    if type(value) is not dict or set(value) != FROZEN_KEYS or value["method"] != BRANDING_METHOD:
         raise ValidationError("Report branding has an unexpected shape.")
+    frozen_logo = value["logo"]
+    if frozen_logo is None:
+        if logo is not None:
+            raise ValidationError("A report logo needs its frozen reference.")
+    elif (type(frozen_logo) is not dict or set(frozen_logo) != LOGO_KEYS or logo is None
+          or logo.organization_id != organization_id or frozen_logo != logo_reference(logo)):
+        raise ValidationError("Report branding logo does not match its stored logo.")
     cleaned = clean_branding(value["display_name"], value["primary_color"], value["accent_color"])
     if cleaned != (value["display_name"], value["primary_color"], value["accent_color"]):
         raise ValidationError("Report branding colours must be stored in lowercase.")
@@ -109,4 +124,6 @@ def clear_report_branding(*, organization, actor):
         organization = Organization.objects.select_for_update().get(pk=organization.pk)
         require_organization_action(organization=organization, user=actor, action=Action.MANAGE_REPORT_BRANDING)
         deleted, _rows = OrganizationReportBranding.objects.filter(organization=organization).delete()
+        from .report_logo import prune_after_branding_removed
+        prune_after_branding_removed(organization)
         return bool(deleted)

@@ -1,4 +1,5 @@
 """Owner-only, capped rows of currently retained customer models; no platform secrets."""
+from base64 import b64encode
 from hashlib import sha256
 from io import BytesIO
 from itertools import islice
@@ -97,8 +98,9 @@ SCHEMAS = {
     "jobs.TechnicalDiagnosticsSnapshot": "ce4003e5decb8104",
     "jobs.SiteHealthSnapshot": "46fca5b7ffc9d7f4",
     "jobs.SiteHealthSuppression": "d5abdeff399562d9",
-    "jobs.ProjectReportDocument": "6688d919fe723502",  # C10.2b1: + frozen branding (name and colours only)
-    "jobs.OrganizationReportBranding": "c74f017b348eb590",
+    "jobs.ProjectReportDocument": "7b78ae97aa31027c",  # C10.2b: + frozen branding and its logo reference id
+    "jobs.OrganizationReportBranding": "610a671df96ac3df",  # C10.2b2: + current logo id
+    "jobs.OrganizationReportLogo": "62425f91337d4f83",  # C10.2b2: bytes exported as base64 (`_row`)
     "jobs.SiteHealthSegment": "92edf36509e65895",
     "jobs.SiteHealthCustomIssue": "a91f77612f14319c",
     "jobs.RankTrackingCampaign": "020692a5b118ba9a",
@@ -122,7 +124,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "98382f3789c18363"
+FIELD_TYPES = "51415ccb50d8c860"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",
@@ -157,6 +159,9 @@ def _reviewed_fields(model_label):
 def _row(record, fields):
     row = {field.attname: _safe(getattr(record, field.attname)) for field in fields
            if field.attname not in PRIVATE_FIELDS}
+    if record._meta.label == "jobs.OrganizationReportLogo":  # C10.2b2: the only binary field, never redacted
+        row["content"] = b64encode(bytes(record.content)).decode("ascii")
+        row["content_encoding"] = "base64"
     if record._meta.label in {"jobs.JobRun", "jobs.JobStep"}:
         job = record if record._meta.label == "jobs.JobRun" else record.job
         if job.handler == "analyze_repository":
