@@ -54,6 +54,7 @@ from .report_share_api import project_report_share_revoke, project_report_shares
 from .report_live_share_api import (live_report, live_report_logo, project_report_live_share_revoke,
                                     project_report_live_shares)
 from .report_delivery_api import project_report_deliveries, project_report_delivery_preview
+from .report_summary_api import project_report_summaries, project_report_summary_review
 from .send_to_api import (project_send_to, project_send_to_deliveries, project_send_to_preview,
                           project_send_to_webhook_disable, project_send_to_webhooks)
 from .research_api import project_research, project_research_job
@@ -405,6 +406,10 @@ urlpatterns = [
          project_report_deliveries, name="project-report-deliveries"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/report-deliveries/preview/",
          project_report_delivery_preview, name="project-report-delivery-preview"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/report-summaries/",
+         project_report_summaries, name="project-report-summaries"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/report-summaries/<int:summary_id>/review/",
+         project_report_summary_review, name="project-report-summary-review"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/",
          project_send_to, name="project-send-to"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/webhooks/",
