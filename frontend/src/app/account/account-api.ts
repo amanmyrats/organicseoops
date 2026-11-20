@@ -1300,6 +1300,21 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-live-shares/${shareId}/revoke/`, 'POST', {});
   }
 
+  /** C10.4e1: the project's report email log (`report-email-delivery-v1`); any member reads, addresses for owners/admins only. */
+  projectReportDeliveries(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-deliveries/`);
+  }
+
+  /** C10.4e1: the exact subject and body for `{document_id, recipient, language}` and its `message_sha256`; owners/admins only. */
+  previewProjectReportDelivery(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-deliveries/preview/`, 'POST', command);
+  }
+
+  /** C10.4e1: approve the previewed message (`message_sha256`, `acknowledge_external_delivery`, optional `resend_of`); 202, the same delivery on a repeat. */
+  approveProjectReportDelivery(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-deliveries/`, 'POST', command);
+  }
+
   projectSummaryPreference(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/summary-preference/`);
   }

@@ -7,6 +7,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
 import { reviewedText } from '../translation-review';
 import { ReportBranding } from './report-branding';
 import { ReportDocumentCreate, ReportTemplate } from './report-document-create';
+import { ReportEmailDeliveries } from './report-email-deliveries';
 import { ReportLiveShares } from './report-live-shares';
 import { readReportDocument,readReportDocumentSummary, ReportDocument, ReportDocumentSummary, ReportDocumentView } from './report-document-view';
 
@@ -21,7 +22,7 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
  */
 @Component({
   selector: 'app-report-builder',
-  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding, ReportLiveShares],
+  imports: [RouterLink, ReportDocumentView, ReportDocumentCreate, ReportBranding, ReportLiveShares, ReportEmailDeliveries],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel rb" aria-labelledby="rb-title">
       <h1 id="rb-title">{{ t("Report builder") }}</h1>
@@ -35,6 +36,7 @@ const DOCUMENTS_METHOD = 'project-report-documents-v1';
         <app-report-document-create [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [templates]="templates()" (created)="onCreated($event)" />
         <app-report-live-shares [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()" />
+        <app-report-email-deliveries [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [documents]="documents()" />
         <section class="rb-list" aria-labelledby="rb-list-title">
           <h2 id="rb-list-title">{{ t("Report documents") }}</h2>
           @if (!documents().length) {

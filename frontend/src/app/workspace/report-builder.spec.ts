@@ -27,6 +27,8 @@ function api(overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
     organizationReportBranding: vi.fn(async (): Promise<Result> => ({ status: 200, body: { organization_id: 7, method: 'organization-report-branding-v1',
       branding: null, can_edit: false, rules: { display_name_max_length: 80, min_contrast_ratio: '4.5', logo_max_bytes: 262144, logo_max_side_px: 2048 } } })),
     projectReportLiveShares: vi.fn(async (): Promise<Result> => ({ status: 403, body: {} })),
+    projectReportDeliveries: vi.fn(async (): Promise<Result> => ({ status: 200, body: { method: 'report-email-delivery-v1', enabled: false,
+      can_send: false, deliveries: [], has_more: false, disclosure: 'An approved report email leaves your organization.' } })),
     projectSiteHealth: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, snapshots: [
       { snapshot_id: 8, crawl_completed_at: '2026-11-08T10:00:00Z', score: 82 }] } })),
     projectSources: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, sources: [] } })),
@@ -81,6 +83,10 @@ describe('ReportBuilder', () => {
     expect(root.querySelector('app-report-branding h2')?.textContent).toBe('Report branding');
     expect(mock.projectReportLiveShares).toHaveBeenCalledExactlyOnceWith(7, 9);
     expect(root.querySelector('app-report-live-shares')?.textContent).toContain('managed by owners and admins');
+    expect(mock.projectReportDeliveries).toHaveBeenCalledExactlyOnceWith(7, 9);
+    expect(root.querySelector('app-report-email-deliveries h2')?.textContent).toBe('Report emails');
+    expect(root.querySelector('app-report-email-deliveries')?.textContent).toContain('off on this platform until it is configured');
+    expect(root.querySelector('app-report-email-deliveries form')).toBeNull();
     const pick = async (id: string, value: string) => {
       const element = root.querySelector(`#${id}`) as HTMLSelectElement;
       element.value = value; element.dispatchEvent(new Event('change'));
