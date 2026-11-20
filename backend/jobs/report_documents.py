@@ -2,7 +2,9 @@
 
 A document stores the widget payloads from `report_widgets.build_widget` unchanged, so it never changes after
 creation. Templates are code-defined widget-kind lists; there is no free-form layout, no AI text and no provider
-call. Compare-to period, branding and share links (C10.2), delivery (C10.3) and the UI (C10.4) come later."""
+call. A source may name an earlier `compare_source_id` of the same kind (C10.2a, `report_compare.py`); the widget
+then carries a frozen `comparison` block, and a widget without one has no such key. Branding and share links
+(C10.2b–c), delivery (C10.3) and the UI (C10.4) come later."""
 import json
 import re
 from hashlib import sha256
@@ -14,6 +16,8 @@ from tenancy.models import Organization, Project
 from tenancy.services import Action, require_project_action
 
 from .models import ProjectReportDocument
+from .report_compare import (COMPARED_KEYS, COMPARERS, COMPARISON_KEYS, build_comparison, check_compare_request,
+                             compare_id_of)
 from .report_widgets import WIDGET_KEYS, WIDGETS, build_widget, source_id_of
 
 DOCUMENTS_METHOD = "project-report-documents-v1"
@@ -58,19 +62,29 @@ def validate_document(document):
     """Model-level guard: template, title, stored widget shapes, size and digest all agree."""
     _clean_title(document.title)
     widgets = document.widgets
-    if type(widgets) is not list or any(type(widget) is not dict or set(widget) != WIDGET_KEYS for widget in widgets):
+    if type(widgets) is not list or any(type(widget) is not dict or set(widget) not in (WIDGET_KEYS, COMPARED_KEYS)
+                                        for widget in widgets):
         raise ValidationError("Report widgets have an unexpected shape.")
     _check_kinds(document.template, [widget["kind"] for widget in widgets])
+    if any("comparison" in widget and (widget["kind"] not in COMPARERS or type(widget["comparison"]) is not dict
+                                       or set(widget["comparison"]) != COMPARISON_KEYS) for widget in widgets):
+        raise ValidationError("Report comparisons have an unexpected shape.")
     data = _encode(widgets)
     if len(data) > MAX_BYTES or document.size_bytes != len(data) or document.content_sha256 != sha256(data).hexdigest():
         raise ValidationError("Report document size or digest does not match its widgets.")
 
 
+SOURCE_FIELDS = ({"kind", "source_id"}, {"kind", "source_id", "compare_source_id"})
+
+
 def _sources(sources):
     if (type(sources) is not list or not 1 <= len(sources) <= MAX_WIDGETS
-        or any(type(item) is not dict or set(item) != {"kind", "source_id"} for item in sources)):
+        or any(type(item) is not dict or set(item) not in SOURCE_FIELDS for item in sources)):
         raise ValidationError("Choose 1 to 12 report widget sources.")
-    return [(item["kind"], item["source_id"]) for item in sources]
+    wanted = [(item["kind"], item["source_id"], item.get("compare_source_id")) for item in sources]
+    for kind, source_id, compare_source_id in wanted:
+        check_compare_request(kind, source_id, compare_source_id)
+    return wanted
 
 
 def create_report_document(*, project, actor, request_key, template, title, sources):
@@ -79,7 +93,7 @@ def create_report_document(*, project, actor, request_key, template, title, sour
         raise ValidationError("Choose a valid report request key.")
     title = _clean_title(title)
     wanted = _sources(sources)
-    _check_kinds(template, [kind for kind, _source in wanted])
+    _check_kinds(template, [kind for kind, _source, _compare in wanted])
     with transaction.atomic():
         organization = Organization.objects.select_for_update().get(pk=project.organization_id)
         project = Project.objects.select_for_update().get(pk=project.pk, organization=organization)
@@ -87,15 +101,22 @@ def create_report_document(*, project, actor, request_key, template, title, sour
         existing = ProjectReportDocument.objects.filter(project=project, request_key=request_key).first()
         if existing:
             if (existing.created_by_id != actor.pk or existing.template != template or existing.title != title
-                or [(widget["kind"], source_id_of(widget)) for widget in existing.widgets] != wanted):
+                or [(widget["kind"], source_id_of(widget), compare_id_of(widget))
+                    for widget in existing.widgets] != wanted):
                 raise ValidationError("Report request key belongs to a different document.")
             return existing, False
         widgets = []
-        for kind, source_id in wanted:
+        for kind, source_id, compare_source_id in wanted:
             try:
-                widgets.append(build_widget(project, kind, source_id))
+                widget = build_widget(project, kind, source_id)
             except ValidationError:
                 raise PermissionDenied from None  # unknown or other-project source: never say which
+            if compare_source_id is not None:  # PermissionDenied: unknown/foreign; ValidationError: not comparable
+                comparison = build_comparison(project, kind, source_id, compare_source_id)
+                if comparison["previous_as_of"] and widget["as_of"] and comparison["previous_as_of"] > widget["as_of"]:
+                    raise ValidationError("The compare-to source must not be dated after the widget's source.")
+                widget = {**widget, "comparison": comparison}
+            widgets.append(widget)
         data = _encode(widgets)
         if len(data) > MAX_BYTES:
             raise ValidationError("Report exceeds the bounded document size.")
