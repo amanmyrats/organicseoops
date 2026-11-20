@@ -266,7 +266,9 @@ def _has_noindex(directives):
     )
 
 
-def _link_graph(crawl_run, pages, coverage):
+def _link_edges(pages):
+    """(lookup, edges, inbound, unknown_targets): each page's distinct observed internal link targets (a link to a
+    page's final URL maps to that page's requested URL). `inbound` counts distinct source pages, a self-link included."""
     lookup = {page.requested_url: (page.requested_url, "requested") for page in pages}
     for page in pages:
         if page.final_url:
@@ -286,6 +288,11 @@ def _link_graph(crawl_run, pages, coverage):
             if matched is not None and target not in edges[page.requested_url]:
                 edges[page.requested_url].add(target)
                 inbound[target] += 1
+    return lookup, edges, inbound, unknown_targets
+
+
+def _link_graph(crawl_run, pages, coverage):
+    lookup, edges, inbound, unknown_targets = _link_edges(pages)
     entry_mappings = []
     entries = set()
     for seed in crawl_run.job.input_snapshot.get("seeds", []):

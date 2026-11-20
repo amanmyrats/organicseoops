@@ -48,6 +48,7 @@ from .crux_digest_history_api import project_crux_alert_deliveries
 from .support_job_reference_api import project_support_job_reference
 from .failure_source_api import project_crawl_failures
 from .crawl_pages_compare import project_crawl_pages_compare
+from .crawl_statistics import project_crawl_statistics
 from .change_calendar import project_change_calendar
 from .crux_history_source_api import project_crux_history_source, project_material_crux_source
 from .report_share_api import project_report_share_revoke, project_report_shares, shared_report_download
@@ -311,6 +312,8 @@ urlpatterns = [
          project_crawl_failures, name="project-crawl-failures"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/crawl-pages/compare/",
          project_crawl_pages_compare, name="project-crawl-pages-compare"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/crawl-statistics/",
+         project_crawl_statistics, name="project-crawl-statistics"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/change-calendar/",
          project_change_calendar, name="project-change-calendar"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/summary-deliveries/",
