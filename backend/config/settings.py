@@ -521,6 +521,7 @@ ACCOUNT_RATE_LIMITS = {
     "support_staff_update": "30/m/user,60/m/ip",
     "summary_preference_write": "30/m/user,60/m/ip",
     "report_share_create": "10/h/user,20/h/ip",
+    "report_email_preview": "30/h/user,60/h/ip",
     "report_share_revoke": "60/m/user,120/m/ip",
     "report_share_read": "30/m/ip",
     "organization_report_bundle": "5/h/user,20/h/ip",

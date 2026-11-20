@@ -1,10 +1,11 @@
 from datetime import timedelta
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
@@ -16,6 +17,7 @@ from .models import ProjectReportDocument, ProjectReportEmailDelivery
 from .report_delivery import (close_organization_report_emails, execute_delivery, preview, queue_delivery,
                               recover_email_deliveries, render_message)
 from .report_documents import create_report_document
+from .usage import UsageLimitError
 
 ENABLED = {"REPORT_EMAIL_DELIVERY_ENABLED": True, "EMAIL_DELIVERY_ENABLED": True,
            "DEFAULT_FROM_EMAIL": "reports@example.invalid"}
@@ -258,3 +260,138 @@ class ReportEmailDeliveryTests(TransactionTestCase):
         self.assertFalse(ProjectReportDocument.objects.filter(pk=self.document.pk).exists())
         self.assertTrue(ProjectReportEmailDelivery.objects.filter(pk=theirs.pk).exists())
         self.assertTrue(ProjectReportDocument.objects.filter(pk=theirs_document.pk).exists())
+
+
+@override_settings(STORAGES=TEST_STORAGES, **ENABLED,
+                   CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class ReportEmailDeliveryApiTests(TransactionTestCase):
+    # The approve budget (`report_share_create`) is 10/h/user and 20/h/ip, shared by every client of a test.
+    setUp_documents = document_fixtures.ReportDocumentTests.setUp  # also clears the rate-limit cache
+    user = document_fixtures.ReportDocumentTests.user
+    health_snapshot = document_fixtures.ReportDocumentTests.health_snapshot
+    client_for = document_fixtures.ReportDocumentTests.client_for
+    member = ReportEmailDeliveryTests.member
+
+    def setUp(self):
+        self.setUp_documents()
+        dispatch = patch("jobs.report_delivery.dispatch")
+        self.dispatch = dispatch.start()
+        self.addCleanup(dispatch.stop)
+        self.document, _ = create_report_document(project=self.project, actor=self.owner, request_key="email-api-0001",
+            template="site_health_overview", title="Monthly health",
+            sources=[{"kind": "site_health", "source_id": self.snapshot.pk}])
+        self.deliveries = f"/api/organizations/{self.organization.pk}/projects/{self.project.pk}/report-deliveries/"
+
+    def post(self, client, body, path=None):
+        return client.post(path or self.deliveries, data=json.dumps(body), content_type="application/json",
+                           HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+
+    def shown(self, client, recipient="Reader@Example.invalid", language="en", document_id=None):
+        return self.post(client, {"document_id": document_id or self.document.pk, "recipient": recipient,
+                                  "language": language}, self.deliveries + "preview/")
+
+    def approval(self, client, recipient="Reader@Example.invalid", **changes):
+        shown = self.shown(client, recipient)
+        self.assertEqual(shown.status_code, 200)
+        return {"document_id": self.document.pk, "recipient": recipient, "language": "en",
+                "message_sha256": shown.json()["message_sha256"], "acknowledge_external_delivery": True, **changes}
+
+    def test_members_read_the_log_owners_and_admins_preview_and_approve_and_tenants_stay_apart(self):
+        viewer = self.client_for(self.member("api-viewer@example.com", MembershipRole.VIEWER))
+        admin = self.client_for(self.member("api-admin@example.com", MembershipRole.ADMIN))
+        owner = self.client_for(self.owner)
+        stranger_user = self.user("api-stranger@example.com")
+        stranger = self.client_for(stranger_user)
+        foreign_project = create_project(organization=create_organization(user=stranger_user, name="API stranger org"),
+            user=stranger_user, name="API stranger project", canonical_origin="https://api-stranger.example.com")
+        foreign, _ = create_report_document(project=foreign_project, actor=stranger_user, request_key="email-api-0002",
+            template="site_health_overview", title="Theirs", sources=[{"kind": "site_health", "source_id":
+                self.health_snapshot(foreign_project, "https://api-stranger.example.com", stranger_user).pk}])
+        shown = preview(project=foreign_project, actor=stranger_user, document_id=foreign.pk,
+                        recipient="reader@example.invalid", language="en")
+        theirs = queue_delivery(project=foreign_project, actor=stranger_user, document_id=foreign.pk,
+            recipient="reader@example.invalid", language="en", message_sha256=shown["message_sha256"],
+            acknowledge_external_delivery=True)
+        self.dispatch.reset_mock()
+        # Anonymous 401; a non-member gets 404 on every route; a viewer reads the log but cannot preview or send.
+        self.assertEqual(Client().get(self.deliveries).status_code, 401)
+        for path in (self.deliveries + "preview/", self.deliveries):
+            self.assertEqual(Client().post(path, data="{}", content_type="application/json").status_code, 401)
+        self.assertEqual(stranger.get(self.deliveries).status_code, 404)
+        self.assertEqual(self.shown(stranger).status_code, 404)
+        self.assertEqual(self.post(stranger, {}).status_code, 404)
+        self.assertEqual(viewer.get(self.deliveries).json()["deliveries"], [])
+        self.assertEqual(self.shown(viewer).status_code, 403)
+        self.assertEqual(self.post(viewer, {}).status_code, 403)
+        # Another project's document is not found, never named; the preview is the exact message with its digest.
+        self.assertEqual(self.shown(owner, document_id=foreign.pk).status_code, 404)
+        approval = self.approval(admin)
+        self.assertEqual(self.post(owner, {**approval, "document_id": foreign.pk}).status_code, 404)
+        preview_body = self.shown(admin).json()
+        self.assertIn("\nEvidence: stored crawl facts checked by fixed rules; not proof of rankings\n",
+                      preview_body["body"])
+        self.assertEqual((preview_body["recipient"], preview_body["enabled"]), ("reader@example.invalid", True))
+        with patch("jobs.report_delivery.require_billable_access", side_effect=UsageLimitError("no")):
+            self.assertEqual(self.shown(owner).status_code, 404)  # billing loss reads like a foreign document
+        # Wrong-typed values are refused as 409, never a 500.
+        for bad in ({"language": "de"}, {"language": ["en"]}, {"document_id": "1"}, {"recipient": 5}):
+            preview_bad = self.post(owner, {"document_id": self.document.pk, "recipient": "reader@example.invalid",
+                                            "language": "en", **bad}, self.deliveries + "preview/")
+            self.assertEqual(preview_bad.status_code, 409, bad)
+        for bad in ({"message_sha256": "0" * 64}, {"acknowledge_external_delivery": False}, {"extra": 1},
+                    {"resend_of": theirs.pk}, {"resend_of": "1"}):
+            self.assertEqual(self.post(owner, {**approval, **bad}).status_code, 409, bad)
+        with override_settings(REPORT_EMAIL_DELIVERY_ENABLED=False):
+            disabled = self.post(owner, approval)
+            self.assertEqual((disabled.status_code, disabled.json()["errors"][0]["message"]),
+                             (409, "Report email delivery is not enabled on this platform."))
+            self.assertFalse(viewer.get(self.deliveries).json()["enabled"])
+        self.assertEqual(ProjectReportEmailDelivery.objects.filter(project=self.project).count(), 0)
+        # The admin approves; a double click returns the same delivery; no response ever carries the body.
+        accepted = self.post(admin, approval)
+        self.assertEqual(accepted.status_code, 202)
+        delivery = accepted.json()["delivery"]
+        self.assertEqual((delivery["state"], delivery["attempt"], delivery["recipient"], delivery["approved_by"],
+                          delivery["can_resend"]), ("queued", 1, "reader@example.invalid", "you", False))
+        self.assertEqual(self.post(admin, approval).json()["delivery"]["id"], delivery["id"])
+        self.assertEqual(self.dispatch.call_count, 1)
+        seen = viewer.get(self.deliveries)
+        owner_view = owner.get(self.deliveries).json()
+        self.assertEqual([row["id"] for row in seen.json()["deliveries"]], [delivery["id"]])  # theirs is not listed
+        viewer_row = seen.json()["deliveries"][0]
+        self.assertEqual((seen.json()["can_send"], viewer_row["recipient"], viewer_row["message_sha256"]),
+                         (False, None, None))
+        self.assertNotIn("reader@example", seen.content.decode())
+        self.assertEqual((owner_view["can_send"], owner_view["deliveries"][0]["recipient"],
+                          owner_view["deliveries"][0]["approved_by"]), (True, "reader@example.invalid", "another_member"))
+        for response in (accepted, seen):
+            self.assertNotIn("Figures:", response.content.decode())
+            self.assertNotIn("body", response.json().get("delivery", {}))
+        self.assertNotIn("body", owner_view["deliveries"][0])
+        with patch("jobs.report_delivery_api.ratelimit.consume", return_value=False):
+            self.assertEqual(self.shown(owner).status_code, 429)
+            self.assertEqual(self.post(owner, approval).status_code, 429)
+
+    def test_a_failed_or_unknown_delivery_is_re_sent_once_by_a_person_as_the_next_attempt(self):
+        owner = self.client_for(self.owner)
+        approval = self.approval(owner)
+        first = self.post(owner, approval).json()["delivery"]
+        ProjectReportEmailDelivery.objects.filter(pk=first["id"]).update(
+            state="unknown", sent_at=timezone.now(), error_category="delivery_uncertain")
+        listed = owner.get(self.deliveries).json()["deliveries"]
+        self.assertEqual([(row["id"], row["state"], row["can_resend"]) for row in listed],
+                         [(first["id"], "unknown", True)])
+        again = self.post(owner, {**approval, "resend_of": first["id"]})
+        self.assertEqual(again.status_code, 202)
+        second = again.json()["delivery"]
+        self.assertEqual((second["attempt"], second["retry_of"], second["state"]), (2, first["id"], "queued"))
+        self.assertEqual(self.post(owner, {**approval, "resend_of": first["id"]}).json()["delivery"]["id"],
+                         second["id"])
+        listed = owner.get(self.deliveries).json()["deliveries"]
+        self.assertEqual([(row["id"], row["can_resend"]) for row in listed],
+                         [(second["id"], False), (first["id"], False)])
+        ProjectReportEmailDelivery.objects.filter(pk=second["id"]).update(state="sent", sent_at=timezone.now())
+        refused = self.post(owner, {**approval, "resend_of": second["id"]})
+        self.assertEqual((refused.status_code, refused.json()["errors"][0]["message"]),
+                         (409, "Only a failed or unknown delivery of this message can be re-sent."))
+        self.assertEqual(self.dispatch.call_count, 2)
