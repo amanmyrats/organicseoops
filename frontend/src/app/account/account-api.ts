@@ -1437,6 +1437,12 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/crawl-pages/compare/?${query}`);
   }
 
+  /** C12.2: statistics of one completed crawl (`crawl-statistics-v1`); without a crawl id the server uses the latest eligible one. */
+  projectCrawlStatistics(organizationId: number, projectId: number, crawlRunId?: number) {
+    const query = crawlRunId === undefined ? '' : `?${new URLSearchParams({ crawl: String(crawlRunId) })}`;
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/crawl-statistics/${query}`);
+  }
+
   /** C04.3: the project's change calendar for one UTC month (`YYYY-MM`); without a month the server uses the current one. */
   projectChangeCalendar(organizationId: number, projectId: number, month?: string) {
     const query = month === undefined ? '' : `?${new URLSearchParams({ month })}`;

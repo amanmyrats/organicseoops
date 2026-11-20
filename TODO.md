@@ -220,7 +220,7 @@ Medium:
   - scheduled email/PDF to external recipients;
   - an AI summary whose every sentence cites its widget, approved by a person before sending.
 - [ ] CI-11 "Send to…" from Findings and Actions: webhook, GitHub Issues (existing App), Jira or Trello. Also assignment to a team member.
-- [ ] CI-12 Crawl statistics:
+- [x] CI-12 Crawl statistics:
   - a PageRank-style internal-link importance score;
   - a crawl-depth histogram;
   - pages with only one internal link, and orphan candidates (relative to this crawl);

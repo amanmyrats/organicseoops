@@ -81,6 +81,7 @@ export const projectSections: readonly WorkspaceSection[] = [
   ] },
   { id: 'technical', label: 'Technical checks', icon: 'shield', items: [
     { segment: 'site-health', label: 'Site health' },
+    { segment: 'crawl-statistics', label: 'Crawl statistics' },
     { segment: 'indexation', label: 'Crawl and indexation' },
     { segment: 'page-speed', label: 'Page speed' },
     { segment: 'passive-headers', label: 'Headers' },
@@ -170,7 +171,7 @@ export const workspaceTurkish: Readonly<Record<string, string>> = {
   'Search engines': 'Arama motorları', 'Market research': 'Pazar araştırması', 'Search results': 'Arama sonuçları', 'Rank tracking': 'Sıralama takibi',
   'Competitor gaps': 'Rakip boşlukları', 'Keywords': 'Anahtar kelimeler', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',
   'Performance and sync': 'Performans ve eşitleme', 'Query and page pairs': 'Sorgu ve sayfa eşleri', 'Findings': 'Bulgular',
-  'Crawl and indexation': 'Tarama ve dizine ekleme', 'Site health': 'Site sağlığı', 'Page speed': 'Sayfa hızı', 'First response': 'İlk yanıt',
+  'Crawl and indexation': 'Tarama ve dizine ekleme', 'Crawl statistics': 'Tarama istatistikleri', 'Site health': 'Site sağlığı', 'Page speed': 'Sayfa hızı', 'First response': 'İlk yanıt',
   'HTTP to HTTPS': 'HTTP’den HTTPS’e', 'Answer samples': 'Yanıt örnekleri', 'Pages': 'Sayfalar', 'Metadata': 'Meta veriler',
   'Sub-pages': 'Alt sayfalar', 'Backlinks': 'Geri bağlantılar', 'Traffic estimates': 'Trafik tahminleri',
   'Bing': 'Bing', 'Yandex': 'Yandex', 'YouTube': 'YouTube', 'Content': 'İçerik', 'Topics': 'Konular', 'Research': 'Araştırma',
