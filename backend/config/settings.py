@@ -803,6 +803,7 @@ CELERY_TASK_ROUTES = {
     "jobs.propose_visibility_answer_sentiment": {"queue": "ai"},
     "jobs.propose_brand_profile": {"queue": "ai"},
     "jobs.check_competitor_candidates": {"queue": "ai"},
+    "jobs.draft_report_summary": {"queue": "ai"},
     "jobs.import_bot_logs": {"queue": "default"},
     "jobs.sync_yandex": {"queue": "default"},
     "jobs.sync_bing": {"queue": "default"},
