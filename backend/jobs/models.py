@@ -2598,6 +2598,9 @@ class ProjectReportDocument(models.Model):
     widgets = models.JSONField(default=list)
     content_sha256 = models.CharField(max_length=64, validators=[RegexValidator(r"^[0-9a-f]{64}$")])
     size_bytes = models.PositiveIntegerField()
+    # C10.2b1: the organization's branding copied at creation (`report_branding.frozen_branding`), or None.
+    # Outside `widgets`, so the widget digest and size above are unchanged.
+    branding = models.JSONField(null=True, blank=True, default=None)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -2836,3 +2839,4 @@ class ProjectReportShare(models.Model):
 
 
 from .send_to_models import SendToDelivery, SendToWebhook  # noqa: E402,F401
+from .report_branding_models import OrganizationReportBranding  # noqa: E402,F401

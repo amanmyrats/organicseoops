@@ -18,7 +18,7 @@ def _summary(row):
     return {"id": row.pk, "template": row.template, "title": row.title, "widget_count": len(row.widgets),
             "widget_kinds": [widget["kind"] for widget in row.widgets], "size_bytes": row.size_bytes,
             "content_sha256": row.content_sha256, "created_at": row.created_at.isoformat(),
-            "state": "frozen_document"}
+            "branded": row.branding is not None, "state": "frozen_document"}
 
 
 def _body(request):
@@ -67,4 +67,5 @@ def project_report_document(request, organization_id, project_id, document_id):
     if document is None:
         return _error("Report document not found.", HTTPStatus.NOT_FOUND)
     return _response({"project_id": project.pk, "method": DOCUMENTS_METHOD,
-                      "document": {**_summary(document), "widgets": document.widgets}})
+                      "document": {**_summary(document), "widgets": document.widgets,
+                                   "branding": document.branding}})

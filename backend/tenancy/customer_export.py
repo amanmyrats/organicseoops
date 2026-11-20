@@ -97,7 +97,8 @@ SCHEMAS = {
     "jobs.TechnicalDiagnosticsSnapshot": "ce4003e5decb8104",
     "jobs.SiteHealthSnapshot": "46fca5b7ffc9d7f4",
     "jobs.SiteHealthSuppression": "d5abdeff399562d9",
-    "jobs.ProjectReportDocument": "f619103aa65e51bb",
+    "jobs.ProjectReportDocument": "6688d919fe723502",  # C10.2b1: + frozen branding (name and colours only)
+    "jobs.OrganizationReportBranding": "c74f017b348eb590",
     "jobs.SiteHealthSegment": "92edf36509e65895",
     "jobs.SiteHealthCustomIssue": "a91f77612f14319c",
     "jobs.RankTrackingCampaign": "020692a5b118ba9a",
@@ -121,7 +122,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "08942330e1093ac6"
+FIELD_TYPES = "98382f3789c18363"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",

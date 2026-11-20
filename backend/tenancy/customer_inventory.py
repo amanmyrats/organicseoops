@@ -37,6 +37,7 @@ CUSTOMER = {
     "jobs.SiteHealthSnapshot": "project__organization_id",
     "jobs.SiteHealthSuppression": "project__organization_id",
     "jobs.ProjectReportDocument": "project__organization_id",
+    "jobs.OrganizationReportBranding": "organization_id",
     "jobs.SiteHealthSegment": "project__organization_id",
     "jobs.SiteHealthCustomIssue": "project__organization_id",
     "jobs.RankTrackingCampaign": "project__organization_id",

@@ -39,6 +39,7 @@ from .local_feedback_api import project_local_feedback
 from .local_visibility_api import project_local_visibility
 from .report_api import project_report_download, project_reports
 from .report_document_api import project_report_document, project_report_documents
+from .report_branding_api import organization_report_branding
 from .summary_preference_api import project_summary_preferences, project_crux_alert_preferences
 from .alert_preference_api import project_alert_preferences
 from .summary_history_api import project_summary_deliveries
@@ -405,6 +406,8 @@ urlpatterns = [
          project_reports, name="project-reports"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/reports/<int:report_id>/download/",
          project_report_download, name="project-report-download"),
+    path("organizations/<int:organization_id>/report-branding/",
+         organization_report_branding, name="organization-report-branding"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/report-documents/",
          project_report_documents, name="project-report-documents"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/report-documents/<int:document_id>/",

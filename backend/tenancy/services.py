@@ -56,6 +56,7 @@ class Action(StrEnum):
     MANAGE_PROVIDER_CREDENTIAL = "manage_provider_credential"
     ORGANIZATION_EXPORT = "organization_export"
     ORGANIZATION_SETTINGS = "organization_settings"
+    MANAGE_REPORT_BRANDING = "manage_report_branding"
 
 
 _ACTION_ROLES = {
@@ -72,6 +73,7 @@ _ACTION_ROLES = {
     Action.MANAGE_PROVIDER_CREDENTIAL: frozenset({MembershipRole.OWNER, MembershipRole.ADMIN}),
     Action.ORGANIZATION_EXPORT: frozenset({MembershipRole.OWNER}),
     Action.ORGANIZATION_SETTINGS: frozenset({MembershipRole.OWNER}),
+    Action.MANAGE_REPORT_BRANDING: frozenset({MembershipRole.OWNER, MembershipRole.ADMIN}),
 }
 _PROJECT_ACTIONS = frozenset({
     Action.VIEW_PROJECT,

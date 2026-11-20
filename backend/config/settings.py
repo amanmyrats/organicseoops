@@ -493,6 +493,7 @@ ACCOUNT_RATE_LIMITS = {
     "local_visibility_review": "30/h/user,60/h/ip",
     "visibility_manual_review": "30/h/user,60/h/ip",
     "report_export": "5/h/user,20/h/ip",
+    "report_branding_write": "30/h/user,60/h/ip",
     "send_to": "30/h/user,60/h/ip",
     "summary_preference_read": "60/m/user,120/m/ip",
     "alert_preference_read": "60/m/user,120/m/ip",

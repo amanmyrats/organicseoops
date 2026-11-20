@@ -3,8 +3,9 @@
 A document stores the widget payloads from `report_widgets.build_widget` unchanged, so it never changes after
 creation. Templates are code-defined widget-kind lists; there is no free-form layout, no AI text and no provider
 call. A source may name an earlier `compare_source_id` of the same kind (C10.2a, `report_compare.py`); the widget
-then carries a frozen `comparison` block, and a widget without one has no such key. Branding and share links
-(C10.2b–c), delivery (C10.3) and the UI (C10.4) come later."""
+then carries a frozen `comparison` block, and a widget without one has no such key. The organization's report
+branding is copied into `branding` at creation (C10.2b1, `report_branding.py`; None without branding), outside the
+widget digest. The logo and share links (C10.2b2–c), delivery (C10.3) and the UI (C10.4) come later."""
 import json
 import re
 from hashlib import sha256
@@ -16,6 +17,7 @@ from tenancy.models import Organization, Project
 from tenancy.services import Action, require_project_action
 
 from .models import ProjectReportDocument
+from .report_branding import frozen_branding, validate_frozen_branding
 from .report_compare import (COMPARED_KEYS, COMPARERS, COMPARISON_KEYS, build_comparison, check_compare_request,
                              compare_id_of)
 from .report_widgets import WIDGET_KEYS, WIDGETS, build_widget, source_id_of
@@ -69,6 +71,7 @@ def validate_document(document):
     if any("comparison" in widget and (widget["kind"] not in COMPARERS or type(widget["comparison"]) is not dict
                                        or set(widget["comparison"]) != COMPARISON_KEYS) for widget in widgets):
         raise ValidationError("Report comparisons have an unexpected shape.")
+    validate_frozen_branding(document.branding)
     data = _encode(widgets)
     if len(data) > MAX_BYTES or document.size_bytes != len(data) or document.content_sha256 != sha256(data).hexdigest():
         raise ValidationError("Report document size or digest does not match its widgets.")
@@ -120,7 +123,8 @@ def create_report_document(*, project, actor, request_key, template, title, sour
         data = _encode(widgets)
         if len(data) > MAX_BYTES:
             raise ValidationError("Report exceeds the bounded document size.")
-        document = ProjectReportDocument.objects.create(
+        document = ProjectReportDocument.objects.create(  # branding read under the organization lock above
             project=project, created_by=actor, request_key=request_key, template=template, title=title,
-            widgets=widgets, content_sha256=sha256(data).hexdigest(), size_bytes=len(data))
+            widgets=widgets, content_sha256=sha256(data).hexdigest(), size_bytes=len(data),
+            branding=frozen_branding(organization))
         return document, True
