@@ -1,0 +1,122 @@
+import { TestBed } from '@angular/core/testing';
+import { Title } from '@angular/platform-browser';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { vi } from 'vitest';
+import { AccountApi } from '../account/account-api';
+import { ReportBuilder } from './report-builder';
+
+type Result = { status: number; body: Record<string, unknown> };
+
+const summary = (id: number, overrides: Record<string, unknown> = {}) => ({ id, template: 'site_health_overview', title: `Report ${id}`,
+  widget_count: 1, widget_kinds: ['site_health'], size_bytes: 800, content_sha256: 'a'.repeat(64), created_at: '2026-11-03T08:00:00Z',
+  branded: false, state: 'frozen_document', ...overrides });
+const detail = (id: number, overrides: Record<string, unknown> = {}) => ({ ...summary(id), branding: null, widgets: [{
+  kind: 'site_health', method: 'm', as_of: '2026-11-02', evidence_label: 'crawl_stored_facts_deterministic_check_not_ranking_proof',
+  source: { site_health_snapshot_id: 1 }, data: { score: 80 }, limitations: [] }], ...overrides });
+
+function api(overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
+  return {
+    productLanguage: vi.fn(async () => ({ status: 200, body: { language: 'en', current_ui_language: 'en', current_email_language: 'en' } })),
+    projectOnboarding: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project: { id: 9, organization_id: 7, role: 'viewer' } } })),
+    projectReportDocuments: vi.fn(async (): Promise<Result> => ({ status: 200, body: { project_id: 9, method: 'project-report-documents-v1',
+      templates: [{ key: 'site_health_overview', widget_kinds: ['site_health'], max_widgets: 12 }, { key: 'custom', widget_kinds: null, max_widgets: 12 }],
+      documents: [summary(12), summary(11, { title: '<b>Older</b>', branded: true })], has_more: false } })),
+    projectReportDocument: vi.fn(async (_o: number, _p: number, id: number): Promise<Result> => ({ status: 200,
+      body: { project_id: 9, method: 'project-report-documents-v1', document: detail(id) } })),
+    ...overrides,
+  };
+}
+
+async function render(mock: ReturnType<typeof api>, language: 'en' | 'tr' = 'en') {
+  if (language === 'tr') {
+    mock.productLanguage = vi.fn(async () => ({ status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } }));
+  }
+  TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: mock },
+    provideRouter([{ path: 'app/report-builder/:organizationId/:projectId', component: ReportBuilder }])] });
+  const harness = await RouterTestingHarness.create('/app/report-builder/7/9');
+  await harness.fixture.whenStable(); harness.detectChanges();
+  await harness.fixture.whenStable(); harness.detectChanges();
+  return { harness, root: harness.routeNativeElement as HTMLElement };
+}
+
+describe('ReportBuilder', () => {
+  it('lists the newest documents with frozen-source wording, opens one by id and shows it read-only', async () => {
+    const mock = api();
+    const { harness, root } = await render(mock);
+    expect(mock.projectReportDocuments).toHaveBeenCalledExactlyOnceWith(7, 9);
+    expect(TestBed.inject(Title).getTitle()).toBe('Report builder — OrganicSEOOps');
+    expect(root.textContent).toContain('never recomputes live data');
+    const rows = Array.from(root.querySelectorAll('.rb-docs li'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('Report 12');
+    expect(rows[0].textContent).toContain('2026-11-03');
+    expect(rows[0].textContent).toContain('Site health overview');
+    expect(rows[0].textContent).toContain('not branded');
+    // Stored titles are text, never markup.
+    expect(rows[1].querySelector('strong')?.textContent).toBe('<b>Older</b>');
+    expect(root.querySelector('.rb-docs b')).toBeNull();
+    expect(root.querySelector('app-report-document-view')).toBeNull();
+    (rows[0].querySelector('button') as HTMLButtonElement).click();
+    await harness.fixture.whenStable(); harness.detectChanges();
+    expect(mock.projectReportDocument).toHaveBeenCalledExactlyOnceWith(7, 9, 12);
+    expect(root.querySelector('app-report-document-view h2')?.textContent).toBe('Report 12');
+    expect(root.querySelector('.rb-docs li.is-open')?.textContent).toContain('Report 12');
+    expect(root.querySelector('.rb-docs li.is-open button')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('shows an empty state without claiming there is nothing to report, and the 50-row bound', async () => {
+    const empty = api({ projectReportDocuments: vi.fn(async () => ({ status: 200, body: { project_id: 9, method: 'project-report-documents-v1',
+      templates: [], documents: [], has_more: false } })) });
+    const first = await render(empty);
+    expect(first.root.textContent).toContain('No report documents yet');
+    expect(first.root.textContent).toContain('does not mean there is nothing to report');
+    TestBed.resetTestingModule();
+    const more = api({ projectReportDocuments: vi.fn(async () => ({ status: 200, body: { project_id: 9, method: 'project-report-documents-v1',
+      templates: [], documents: [summary(3)], has_more: true } })) });
+    expect((await render(more)).root.textContent).toContain('Only the newest 50 documents are listed.');
+  });
+
+  it.each([
+    ['another project in the answer', { project_id: 10, method: 'project-report-documents-v1', templates: [], documents: [], has_more: false }],
+    ['another method version', { project_id: 9, method: 'other', templates: [], documents: [], has_more: false }],
+    ['a malformed row', { project_id: 9, method: 'project-report-documents-v1', templates: [], documents: [{ id: 'x' }], has_more: false }],
+    ['a missing bound flag', { project_id: 9, method: 'project-report-documents-v1', templates: [], documents: [] }],
+  ])('shows an error state and no documents for %s', async (_name, body) => {
+    const { root } = await render(api({ projectReportDocuments: vi.fn(async () => ({ status: 200, body })) }));
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('Report documents are unavailable right now.');
+    expect(root.querySelector('.rb-docs')).toBeNull();
+  });
+
+  it('refuses a project the role check does not confirm and a document answer that is not the one chosen', async () => {
+    const wrongProject = api({ projectOnboarding: vi.fn(async () => ({ status: 200, body: { project: { id: 99, organization_id: 7, role: 'owner' } } })) });
+    const first = await render(wrongProject);
+    expect(first.root.querySelector('[role="alert"]')).not.toBeNull();
+    expect(wrongProject.projectReportDocuments).not.toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    const swapped = api({ projectReportDocument: vi.fn(async () => ({ status: 200,
+      body: { project_id: 9, method: 'project-report-documents-v1', document: detail(11) } })) });
+    const second = await render(swapped);
+    (second.root.querySelector('.rb-docs button') as HTMLButtonElement).click();
+    await second.harness.fixture.whenStable(); second.harness.detectChanges();
+    expect(second.root.querySelector('app-report-document-view')).toBeNull();
+    expect(second.root.textContent).toContain('This document is unavailable right now.');
+    TestBed.resetTestingModule();
+    const gone = api({ projectReportDocument: vi.fn(async () => ({ status: 404, body: {} })) });
+    const third = await render(gone);
+    (third.root.querySelector('.rb-docs button') as HTMLButtonElement).click();
+    await third.harness.fixture.whenStable(); third.harness.detectChanges();
+    expect(third.root.querySelector('app-report-document-view')).toBeNull();
+    expect(third.root.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('shows Turkish text and a Turkish date when the saved language is Turkish', async () => {
+    const { root } = await render(api(), 'tr');
+    expect(root.querySelector('section')?.getAttribute('lang')).toBe('tr');
+    expect(root.querySelector('h1')?.textContent).toBe('Rapor oluşturucu');
+    expect(root.querySelector('.rb-docs li')?.textContent).toContain('03.11.2026');
+    expect(root.querySelector('.rb-docs li')?.textContent).toContain('Site sağlığı özeti');
+    expect(root.querySelector('.rb-docs li')?.textContent).toContain('markasız');
+    expect(TestBed.inject(Title).getTitle()).toBe('Rapor oluşturucu — OrganicSEOOps');
+  });
+});

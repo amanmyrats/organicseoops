@@ -25,6 +25,7 @@ export const projectSections: readonly WorkspaceSection[] = [
     { segment: 'findings', label: 'Findings' },
     { segment: 'intent', label: 'Intent mapping' },
     { segment: 'reports', label: 'Reports and shares' },
+    { segment: 'report-builder', label: 'Report builder' },
   ] },
   { id: 'search', label: 'Search engines', icon: 'search', items: [
     { segment: 'search-console', label: 'Google Search Console', children: [
@@ -165,7 +166,7 @@ export const iconPaths: Readonly<Record<WorkspaceIcon, string>> = {
 
 export const workspaceTurkish: Readonly<Record<string, string>> = {
   'Overview': 'Genel bakış', 'Dashboard': 'Pano', 'Change calendar': 'Değişiklik takvimi', 'Setup and sources': 'Kurulum ve kaynaklar', 'First audit': 'İlk denetim',
-  'Job progress': 'İş ilerlemesi', 'Actions': 'Eylemler', 'Intent mapping': 'Niyet eşlemesi', 'Reports and shares': 'Raporlar ve paylaşımlar',
+  'Job progress': 'İş ilerlemesi', 'Actions': 'Eylemler', 'Intent mapping': 'Niyet eşlemesi', 'Reports and shares': 'Raporlar ve paylaşımlar', 'Report builder': 'Rapor oluşturucu',
   'Search engines': 'Arama motorları', 'Market research': 'Pazar araştırması', 'Search results': 'Arama sonuçları', 'Rank tracking': 'Sıralama takibi',
   'Competitor gaps': 'Rakip boşlukları', 'Keywords': 'Anahtar kelimeler', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',
   'Performance and sync': 'Performans ve eşitleme', 'Query and page pairs': 'Sorgu ve sayfa eşleri', 'Findings': 'Bulgular',

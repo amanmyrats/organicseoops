@@ -76,6 +76,7 @@ export const workspaceRoutes: Routes = [
   { path: 'local/:organizationId/:projectId', title: 'Manual local business review — OrganicSEOOps', loadComponent: () => import('./local-assessment').then((m) => m.LocalAssessment) },
   { path: 'dashboard/:organizationId/:projectId', title: 'Evidence and action dashboard — OrganicSEOOps', loadComponent: () => import('./project-dashboard').then((m) => m.ProjectDashboard) },
   { path: 'reports/:organizationId/:projectId', title: 'Private project reports and shares — OrganicSEOOps', loadComponent: () => import('./project-reports').then((m) => m.ProjectReports) },
+  { path: 'report-builder/:organizationId/:projectId', title: 'Report builder — OrganicSEOOps', loadComponent: () => import('./report-builder').then((m) => m.ReportBuilder) },
   { path: 'export/:organizationId', title: 'Organization customer-data export inventory — OrganicSEOOps', loadComponent: () => import('./organization-export').then((m) => m.OrganizationExport) },
   { path: 'closure-status/:organizationId', title: 'Organization retention and closure status — OrganicSEOOps', loadComponent: () => import('./organization-closure-status').then((m) => m.OrganizationClosureStatus) },
 ];

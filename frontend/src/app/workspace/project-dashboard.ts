@@ -114,6 +114,7 @@ export function readHealth(body: Record<string, unknown>, project: number): Heal
             <a [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Review first-audit progress and bounded next actions") }}</a>
             <a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Review assigned actions and outcomes") }}</a>
             <a [routerLink]="['/app/reports', organizationId, projectId]">{{ t("Export project evidence and manage report shares") }}</a>
+            <a [routerLink]="['/app/report-builder', organizationId, projectId]">{{ t("Open frozen report documents") }}</a>
             @if (!environment.production) { <a [routerLink]="['/app/jobs', organizationId, projectId]">{{ t("Diagnostic job progress (development)") }}</a> }
           </div>
           <p class="dash-more">{{ t("Every other area — search engines, market research, content, local, authority, AI visibility, technical checks, competitors and repository — is in the workspace menu.") }}</p>
@@ -496,6 +497,7 @@ const dashboardTurkish: Readonly<Record<string, string>> = {
   "Review first-audit progress and bounded next actions": "İlk denetim ilerlemesini ve sınırlı sonraki adımları incele",
   "Review assigned actions and outcomes": "Atanmış eylemleri ve sonuçları incele",
   "Export project evidence and manage report shares": "Proje kanıtlarını dışa aktar ve rapor paylaşımlarını yönet",
+  "Open frozen report documents": "Dondurulmuş rapor belgelerini aç",
   "Diagnostic job progress (development)": "Tanısal iş ilerlemesi (geliştirme)",
   "Sources and freshness": "Kaynaklar ve güncellik",
   "Filter sources by availability": "Kaynakları kullanılabilirliğe göre filtrele",

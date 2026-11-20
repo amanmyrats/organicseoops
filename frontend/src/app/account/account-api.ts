@@ -1246,6 +1246,14 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/reports/`);
   }
 
+  projectReportDocuments(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-documents/`);
+  }
+
+  projectReportDocument(organizationId: number, projectId: number, documentId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-documents/${documentId}/`);
+  }
+
   projectSummaryPreference(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/summary-preference/`);
   }
