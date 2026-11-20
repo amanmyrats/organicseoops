@@ -1,0 +1,159 @@
+"""C11.1a: the exact message a person approves when sending a Finding or an Action to a task tool.
+
+Pure functions, no network and no database writes. A later task owns the destinations (webhook, GitHub Issues), the
+delivery log and the endpoints; this module only builds, bounds, signs and de-duplicates the message so every
+destination sends byte-identical, project-scoped, secret-free content.
+
+Text from crawled pages, imports and provider output is untrusted: it is stripped of control characters, bounded and
+carried as data, never as markup or instructions.
+"""
+from hashlib import sha256
+import hmac
+import ipaddress
+import json
+import re
+from urllib.parse import urlsplit
+
+from django.core.exceptions import PermissionDenied, ValidationError
+
+SCHEMA = "organicseoops.send-to.v1"
+SOURCE_TYPES = ("finding", "action")
+MAX_TITLE = 200
+MAX_BODY = 4000
+MAX_URLS = 20
+MAX_URL_LENGTH = 512
+MAX_MESSAGE_BYTES = 16384
+MAX_WEBHOOK_URL = 512
+# Hosts that can only name an internal service. The sender still resolves the name and refuses non-public addresses.
+_INTERNAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".home", ".corp", ".test", ".invalid")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f  ‪-‮⁦-⁩]")
+_HOST_LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
+
+
+def clean_text(value, limit):
+    """Untrusted text as one bounded plain string: control and bidi characters removed, whitespace kept single."""
+    if type(value) is not str:
+        return ""
+    text = _CONTROL.sub("", value).replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n"))
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _urls(values):
+    found = []
+    for value in values if type(values) is list else []:
+        if type(value) is str and len(value) <= MAX_URL_LENGTH and urlsplit(value).scheme in {"http", "https"}:
+            found.append(clean_text(value, MAX_URL_LENGTH))
+        if len(found) == MAX_URLS:
+            break
+    return found
+
+
+def _same_project(project, item):
+    if getattr(item, "project_id", None) != project.pk:
+        raise PermissionDenied("Only this project's findings and actions can be sent.")
+
+
+def finding_message(project, finding, opportunity=None):
+    """`opportunity` is the finding's latest human review in this project, when there is one."""
+    _same_project(project, finding)
+    if opportunity is not None:
+        _same_project(project, opportunity)
+        if opportunity.finding_id != finding.pk:
+            raise PermissionDenied("The review belongs to another finding.")
+    subject = clean_text(finding.subject, 300)
+    facts = {"detector": clean_text(finding.detector, 80), "method_version": clean_text(finding.method_version, 64),
+             "confidence": clean_text(finding.confidence, 40), "subject": subject,
+             "detected_at": finding.detected_at.isoformat() if finding.detected_at else None}
+    if opportunity is not None:
+        facts["review"] = {"priority": opportunity.priority, "estimated_effort": opportunity.estimated_effort,
+                           "business_relevance": opportunity.business_relevance,
+                           "reason": clean_text(opportunity.review_reason, 240), "revision": opportunity.revision}
+    lines = [f"Detector: {facts['detector']} ({facts['method_version']})", f"Subject: {subject}",
+             f"Confidence: {facts['confidence']}. This is an automated candidate, not proven business value."]
+    if opportunity is not None:
+        review = facts["review"]
+        lines.append(f"Reviewed priority: {review['priority']}; effort {review['estimated_effort']}; "
+                     f"relevance {review['business_relevance']}. Reason: {review['reason']}")
+    return _message("finding", finding.pk, None, project, f"SEO finding: {facts['detector']} on {subject}", lines, facts)
+
+
+def action_message(project, review):
+    """`review` is the action's current revision."""
+    _same_project(project, review)
+    urls = _urls(review.affected_urls)
+    facts = {"action_id": str(review.action_id), "revision": review.revision, "state": review.state,
+             "action_kind": review.action_kind, "affected_urls": urls,
+             "acceptance_criteria": clean_text(review.acceptance_criteria, 500), "reason": clean_text(review.reason, 500)}
+    lines = [f"Action: {facts['action_kind']} ({facts['state']})", f"Why: {facts['reason']}",
+             f"Done when: {facts['acceptance_criteria']}"]
+    if urls:
+        lines.append("Affected URLs:\n" + "\n".join(f"- {url}" for url in urls))
+    lines.append("Approved for manual work only; the website is not changed automatically.")
+    return _message("action", review.pk, str(review.action_id), project,
+                    f"SEO action: {facts['action_kind']} {urls[0] if urls else ''}".strip(), lines, facts)
+
+
+def _message(source_type, source_pk, source_key, project, title, lines, facts):
+    message = {"schema": SCHEMA,
+               "source": {"type": source_type, "id": source_key or str(source_pk), "project_id": project.pk},
+               "title": clean_text(title, MAX_TITLE), "body": clean_text("\n".join(lines), MAX_BODY), "facts": facts}
+    if len(canonical_body(message)) > MAX_MESSAGE_BYTES:
+        raise ValidationError("The message is over the size limit.")
+    return message
+
+
+def canonical_body(message):
+    """The exact bytes that are approved, signed and sent."""
+    return json.dumps(message, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+
+
+def sign(secret, timestamp, body):
+    """`X-OrganicSEOOps-Signature` value: HMAC-SHA256 over `<unix seconds>.<body>`, so a replay needs a fresh timestamp."""
+    if type(secret) is not str or len(secret) < 16 or type(timestamp) is not int or type(body) is not bytes:
+        raise ValidationError("A signature needs a secret of at least 16 characters, an integer time and the body bytes.")
+    return "sha256=" + hmac.new(secret.encode(), str(timestamp).encode() + b"." + body, sha256).hexdigest()
+
+
+def verify(secret, timestamp, body, signature):
+    return hmac.compare_digest(sign(secret, timestamp, body), signature or "")
+
+
+def delivery_key(project, message, destination):
+    """One approved send per project, source revision content and destination: a retry or a double click is the same key."""
+    if message["source"]["project_id"] != project.pk:
+        raise PermissionDenied("The message belongs to another project.")
+    identity = {"project": project.pk, "destination": destination, "body": sha256(canonical_body(message)).hexdigest()}
+    return sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def normalize_webhook_url(value):
+    """HTTPS to one named public host on the default port: no credentials, query, fragment, IP literal or internal name.
+
+    The sender repeats the public-address check when it resolves the name; this check only keeps bad targets from
+    being stored.
+    """
+    if type(value) is not str or not 12 <= len(value) <= MAX_WEBHOOK_URL or value != value.strip() or not value.isascii() \
+            or any(ord(char) < 33 for char in value):
+        raise ValidationError("Use an https:// address of at most 512 plain characters.")
+    parts = urlsplit(value)
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValidationError("Use the default HTTPS port.") from None
+    host = (parts.hostname or "").lower().rstrip(".")
+    if (parts.scheme != "https" or not host or port not in {None, 443} or parts.query or parts.fragment or parts.username
+            or parts.password or "%" in parts.path or "\\" in value):
+        raise ValidationError("Use https://host/path with the default port, no credentials, query or fragment.")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValidationError("Use a host name, not an IP address.")
+    labels = host.split(".")
+    if (len(host) > 253 or len(labels) < 2 or not all(_HOST_LABEL.fullmatch(label) for label in labels)
+            or host.endswith(_INTERNAL_SUFFIXES) or labels[-1].isdigit()):
+        raise ValidationError("Use a public host name.")
+    return "https://" + host + (parts.path or "/")
