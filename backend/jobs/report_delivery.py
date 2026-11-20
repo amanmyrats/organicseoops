@@ -5,7 +5,8 @@ goes outside the organization, and approves its sha256 for one address; the plat
 once. Network calls never run inside a database transaction: the row moves to ``sending`` and commits before the mail
 leaves, so a crash afterwards is ``unknown``, never a retry. Recovery only closes stale rows; it never sends.
 
-The text is rendered deterministically from the frozen document (no AI text, no link, no token, no attachment).
+The text is rendered deterministically from the frozen document (no link, no token, no attachment). The only AI text
+is a summary a person approved in that language (C10.3c, `report_summary.py`), re-checked against the document here.
 Only numbers, booleans, dates and short code-style tokens of widget ``data`` are shown, lists only as counts, so
 crawled or provider strings (Search Console queries, backlink hosts) never reach the subject or body. Each widget's and
 comparison's evidence label is shown in the message language from ``EVIDENCE_LABELS`` (an unmapped code-shaped label
@@ -81,11 +82,16 @@ TEXT = {
            "created": "Prepared on {date} (UTC)", "as_of": "As of", "unknown": "unknown", "evidence": "Evidence",
            "data": "Figures", "compare": "Compared with {date}", "limits": "Limitations", "yes": "yes", "no": "no",
            "items": "items", "none": "none",
+           "summary": "Summary (drafted by AI from the figures below, then reviewed and approved by a member of {name}):",
+           "section": "section {number}: {label}",
            "footer": "Approved for sending by a member of {name}. This message has no link, login or attachment."},
     "tr": {"intro": "{name} bu raporu sizinle paylaştı. Rakamlar, gösterilen tarihler itibarıyla sabitlenmiştir.",
            "created": "Hazırlanma tarihi: {date} (UTC)", "as_of": "Tarih", "unknown": "bilinmiyor",
            "evidence": "Kanıt", "data": "Rakamlar", "compare": "{date} ile karşılaştırma", "limits": "Sınırlamalar",
            "yes": "evet", "no": "hayır", "items": "kayıt", "none": "yok",
+           "summary": ("Özet (aşağıdaki rakamlardan yapay zekâ ile taslak olarak hazırlandı, ardından {name} üyesi "
+                       "tarafından incelenip onaylandı):"),
+           "section": "bölüm {number}: {label}",
            "footer": "{name} üyesi tarafından gönderilmek üzere onaylandı. Bu iletide bağlantı, giriş veya ek yoktur."},
 }
 
@@ -137,8 +143,42 @@ def _data_lines(data, text, prefix="", depth=0, out=None):
     return out[:MAX_DATA_LINES]
 
 
-def render_message(document, language):
-    """(subject, body) for one stored document; deterministic and bounded."""
+def kind_label(widget, language):
+    kind = widget["kind"]
+    return KIND_LABELS.get(kind, (kind, kind))[LANGUAGES.index(language)] if TOKEN.fullmatch(kind) else "-"
+
+
+def section_lines(widget, language):
+    """One widget's email section. It is also all a report summary may draw on (C10.3c, `report_summary.py`)."""
+    text = TEXT[language]
+    as_of = widget["as_of"] if type(widget.get("as_of")) is str and DATE.fullmatch(widget["as_of"]) else text["unknown"]
+    evidence = _evidence_line(widget.get("evidence_label"), language)
+    lines = [f"== {kind_label(widget, language)} ==", f"{text['as_of']}: {as_of}"]
+    if evidence:
+        lines.append(evidence)
+    figures = _data_lines(widget.get("data"), text)
+    if figures:
+        lines += [f"{text['data']}:"] + [f"  {line}" for line in figures]
+    comparison = widget.get("comparison")
+    if type(comparison) is dict:
+        previous = comparison.get("previous_as_of")
+        if type(previous) is str and DATE.fullmatch(previous):
+            lines.append(text["compare"].format(date=previous) + ":")
+            compared = _evidence_line(comparison.get("evidence_label"), language)
+            if compared:
+                lines.append(f"  {compared}")
+            lines += [f"  {line}" for line in _data_lines(comparison.get("data"), text)]
+    limits = [line for line in (_safe_line(item, 300) for item in (widget.get("limitations") or [])[:MAX_LIMITATIONS])
+              if line]
+    if limits:
+        lines += [f"{text['limits']}:"] + [f"  - {line}" for line in limits]
+    return lines
+
+
+def render_message(document, language, summary=None):
+    """(subject, body) for one stored document and, when given, its approved summary; deterministic and bounded."""
+    from .report_summary import summary_joins
+
     if language not in LANGUAGES:
         raise ValidationError("Choose English or Turkish for the message.")
     text = TEXT[language]
@@ -146,30 +186,12 @@ def render_message(document, language):
     name = _safe_line(branding.get("display_name"), 80) or "OrganicSEOOps"
     title = _safe_line(document.title, 120) or "Report"
     lines = [title, "", text["intro"].format(name=name), text["created"].format(date=document.created_at.astimezone(utc.utc).date().isoformat())]
+    if summary is not None and summary_joins(document, language, summary):
+        lines += ["", text["summary"].format(name=name)] + [
+            f"  - {sentence['text']} ({text['section'].format(number=sentence['widget'], label=kind_label(document.widgets[sentence['widget'] - 1], language))})"
+            for sentence in summary.sentences]
     for widget in document.widgets:
-        kind = widget["kind"]
-        label = KIND_LABELS.get(kind, (kind, kind))[LANGUAGES.index(language)] if TOKEN.fullmatch(kind) else "-"
-        as_of = widget["as_of"] if type(widget.get("as_of")) is str and DATE.fullmatch(widget["as_of"]) else text["unknown"]
-        evidence = _evidence_line(widget.get("evidence_label"), language)
-        lines += ["", f"== {label} ==", f"{text['as_of']}: {as_of}"]
-        if evidence:
-            lines.append(evidence)
-        figures = _data_lines(widget.get("data"), text)
-        if figures:
-            lines += [f"{text['data']}:"] + [f"  {line}" for line in figures]
-        comparison = widget.get("comparison")
-        if type(comparison) is dict:
-            previous = comparison.get("previous_as_of")
-            if type(previous) is str and DATE.fullmatch(previous):
-                lines.append(text["compare"].format(date=previous) + ":")
-                compared = _evidence_line(comparison.get("evidence_label"), language)
-                if compared:
-                    lines.append(f"  {compared}")
-                lines +=[f"  {line}" for line in _data_lines(comparison.get("data"), text)]
-        limits = [line for line in (_safe_line(item, 300) for item in (widget.get("limitations") or [])[:MAX_LIMITATIONS])
-                  if line]
-        if limits:
-            lines += [f"{text['limits']}:"] + [f"  - {line}" for line in limits]
+        lines += [""] + section_lines(widget, language)
     lines += ["", text["footer"].format(name=name)]
     body = "\n".join(lines) + "\n"
     if len(body.encode()) > MAX_BODY_BYTES:
@@ -200,7 +222,14 @@ def _authority(organization, project, actor):
         raise PermissionDenied from None
 
 
+def approved_summary(document, language):
+    from .report_summary_models import ProjectReportSummary
+    return ProjectReportSummary.objects.filter(document=document, language=language, state="approved").first()
+
+
 def preview(*, project, actor, document_id, recipient, language):
+    from .report_summary import summary_joins
+
     if type(document_id) is not int or document_id < 1:
         raise ValidationError("Choose a report document of this project.")
     recipient = _recipient(recipient)
@@ -209,9 +238,11 @@ def preview(*, project, actor, document_id, recipient, language):
     document = ProjectReportDocument.objects.filter(pk=document_id, project=project).first()
     if document is None:
         raise PermissionDenied
-    subject, body = render_message(document, language)
+    summary = approved_summary(document, language)
+    subject, body = render_message(document, language, summary)
     return {"recipient": recipient, "language": language, "subject": subject, "body": body,
             "message_sha256": message_digest(recipient, language, subject, body), "body_bytes": len(body.encode()),
+            "summary_id": summary.pk if summary is not None and summary_joins(document, language, summary) else None,
             "enabled": _enabled(),
             "disclosure": ("This message leaves your organization. The recipient can forward it and a sent email "
                            "cannot be recalled.")}
@@ -236,7 +267,7 @@ def queue_delivery(*, project, actor, document_id, recipient, language, message_
             raise PermissionDenied
         if is_email_suppressed(recipient):
             raise ValidationError("This address cannot receive email.")
-        subject, body = render_message(document, language)
+        subject, body = render_message(document, language, approved_summary(document, language))
         if message_digest(recipient, language, subject, body) != message_sha256:
             raise ValidationError("The message changed since the preview; preview it again.")
         attempt, destination = 1, f"report-email:{document.pk}:{recipient}"
