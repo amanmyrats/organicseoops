@@ -57,6 +57,7 @@ export const workspaceRoutes: Routes = [
   { path: 'gaps/:organizationId/:projectId', title: 'Competitor gaps — OrganicSEOOps', loadComponent: () => import('./project-gaps').then((m) => m.ProjectGaps) },
   { path: 'change-calendar/:organizationId/:projectId', title: 'Change calendar — OrganicSEOOps', loadComponent: () => import('./project-change-calendar').then((m) => m.ProjectChangeCalendar) },
   { path: 'site-health/:organizationId/:projectId', title: 'Site health — OrganicSEOOps', loadComponent: () => import('./project-site-health').then((m) => m.ProjectSiteHealth) },
+  { path: 'keyword-clusters/:organizationId/:projectId', title: 'Keyword clusters — OrganicSEOOps', loadComponent: () => import('./project-keyword-clusters').then((m) => m.ProjectKeywordClusters) },
   { path: 'crawl-statistics/:organizationId/:projectId', title: 'Crawl statistics — OrganicSEOOps', loadComponent: () => import('./project-crawl-statistics').then((m) => m.ProjectCrawlStatistics) },
   { path: 'indexation/:organizationId/:projectId', title: 'Crawl and indexation — OrganicSEOOps', data: { panel: 'indexation' }, loadComponent: () => import('./project-onboarding').then((m) => m.ProjectOnboarding) },
   { path: 'page-speed/:organizationId/:projectId', title: 'Page speed — OrganicSEOOps', data: { panel: 'page-speed' }, loadComponent: () => import('./project-onboarding').then((m) => m.ProjectOnboarding) },

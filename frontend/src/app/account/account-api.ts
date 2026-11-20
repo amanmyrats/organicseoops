@@ -1443,6 +1443,16 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/crawl-statistics/${query}`);
   }
 
+  /** C13.3a: the project's keyword clusters (`keyword-clusters-v1`); every filter is optional (server defaults: 3 shared URLs, all devices, C13.1 order). */
+  projectKeywordClusters(organizationId: number, projectId: number, filters: { minShared?: number; device?: string; preset?: string } = {}) {
+    const query = new URLSearchParams();
+    if (filters.minShared !== undefined) query.set('min_shared', String(filters.minShared));
+    if (filters.device) query.set('device', filters.device);
+    if (filters.preset) query.set('preset', filters.preset);
+    const suffix = query.toString() ? `?${query}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/keyword-clusters/${suffix}`);
+  }
+
   /** C04.3: the project's change calendar for one UTC month (`YYYY-MM`); without a month the server uses the current one. */
   projectChangeCalendar(organizationId: number, projectId: number, month?: string) {
     const query = month === undefined ? '' : `?${new URLSearchParams({ month })}`;

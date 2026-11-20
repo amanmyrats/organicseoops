@@ -38,6 +38,7 @@ export const projectSections: readonly WorkspaceSection[] = [
   ] },
   { id: 'research', label: 'Market research', icon: 'trend', items: [
     { segment: 'keywords', label: 'Keywords' },
+    { segment: 'keyword-clusters', label: 'Keyword clusters' },
     { segment: 'serp', label: 'Search results' },
     { segment: 'rank-tracking', label: 'Rank tracking' },
     { segment: 'gaps', label: 'Competitor gaps' },
@@ -169,7 +170,7 @@ export const workspaceTurkish: Readonly<Record<string, string>> = {
   'Overview': 'Genel bakış', 'Dashboard': 'Pano', 'Change calendar': 'Değişiklik takvimi', 'Setup and sources': 'Kurulum ve kaynaklar', 'First audit': 'İlk denetim',
   'Job progress': 'İş ilerlemesi', 'Actions': 'Eylemler', 'Intent mapping': 'Niyet eşlemesi', 'Reports and shares': 'Raporlar ve paylaşımlar', 'Report builder': 'Rapor oluşturucu',
   'Search engines': 'Arama motorları', 'Market research': 'Pazar araştırması', 'Search results': 'Arama sonuçları', 'Rank tracking': 'Sıralama takibi',
-  'Competitor gaps': 'Rakip boşlukları', 'Keywords': 'Anahtar kelimeler', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',
+  'Competitor gaps': 'Rakip boşlukları', 'Keywords': 'Anahtar kelimeler', 'Keyword clusters': 'Anahtar kelime kümeleri', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',
   'Performance and sync': 'Performans ve eşitleme', 'Query and page pairs': 'Sorgu ve sayfa eşleri', 'Findings': 'Bulgular',
   'Crawl and indexation': 'Tarama ve dizine ekleme', 'Crawl statistics': 'Tarama istatistikleri', 'Site health': 'Site sağlığı', 'Page speed': 'Sayfa hızı', 'First response': 'İlk yanıt',
   'HTTP to HTTPS': 'HTTP’den HTTPS’e', 'Answer samples': 'Yanıt örnekleri', 'Pages': 'Sayfalar', 'Metadata': 'Meta veriler',
