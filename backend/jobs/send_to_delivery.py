@@ -4,6 +4,10 @@ Nothing here runs on a schedule or a state change. A manager previews the messag
 endpoint, and the platform sends those stored bytes once. Network calls never run inside a database transaction: the
 row moves to ``sending`` and commits before the request leaves, so a crash afterwards is ``unknown``, never a retry.
 Recovery only closes stale rows (``sending`` -> ``unknown``, ``queued`` -> ``failed``); it never sends.
+
+C11.1c2: the other destination is a GitHub issue, opened through an issues-purpose repository grant as that grant's
+own GitHub user, so only the person who connected it can approve a send. What is approved and hashed is the rendered
+issue (``send_to.issue_message``); the stored title/body are sent exactly once.
 """
 from datetime import timedelta
 from hashlib import sha256
@@ -16,17 +20,22 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
+from integrations.repository_models import RepositoryGrant
+from integrations.repository_oauth import grant_current, unseal as unseal_grant
+from integrations.repository_transport import RepositoryError, github_request, issue_receipt
 from tenancy.models import Organization, Project
 from tenancy.services import Action, require_project_action
 
 from .models import ActionReview, Finding, Opportunity
-from .send_to import action_message, canonical_body, delivery_key, finding_message
+from .send_to import action_message, canonical_body, delivery_key, finding_message, issue_message
 from .send_to_models import SendToDelivery, SendToWebhook
 from .send_to_transport import SendToError, post_webhook
 
 MAX_ACTIVE_WEBHOOKS = 10
 QUEUED_TTL = timedelta(minutes=5)  # an approval that could not start in time is dropped, never sent late
 STALE_SENDING = timedelta(minutes=2)
+# After the request left, only these clearly mean "no issue was created"; anything else is unknown, never retried.
+ISSUE_REFUSALS = frozenset({"authorization_unavailable", "quota_limited"})
 
 
 class Superseded(Exception):
@@ -109,6 +118,22 @@ def close_organization_deliveries(organization):
     """Closure (no network): every endpoint is disabled and unstarted approvals are dropped."""
     for webhook in SendToWebhook.objects.select_for_update().filter(project__organization=organization, state="active"):
         _disable(webhook, actor=None, reason="organization_closed")
+    now = timezone.now()
+    SendToDelivery.objects.filter(project__organization=organization, state="queued", github_grant__isnull=False).update(
+        state="failed", error_category="organization_closed", completed_at=now, updated_at=now)
+
+
+def _issues_grant(project, grant_id, *, lock=False):
+    """This project's issues-purpose repository grant; any other id (another project, a code grant) is not found."""
+    if type(grant_id) is not int or grant_id < 1:
+        raise ValidationError("Choose a repository connected for issues.")
+    rows = RepositoryGrant.objects.select_related("application", "consent", "actor")
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    grant = rows.filter(pk=grant_id, project=project, application__key="issues").first()
+    if grant is None:
+        raise PermissionDenied
+    return grant
 
 
 def source_message(project, source_type, source_id):
@@ -130,40 +155,61 @@ def source_message(project, source_type, source_id):
     return action_message(project, action)
 
 
-def preview(*, project, actor, source_type, source_id):
+def preview(*, project, actor, source_type, source_id, github_grant_id=None):
+    """The exact message; with `github_grant_id`, the exact rendered issue that would be opened."""
     require_project_action(project=project, user=actor, action=Action.VIEW_PROJECT)
     message = source_message(project, source_type, source_id)
-    return {"message": message, "message_sha256": message_digest(message),
-            "body_bytes": len(canonical_body(message))}
+    if github_grant_id is not None:
+        _issues_grant(project, github_grant_id)
+        message = issue_message(message)
+    shown = {"message": message, "message_sha256": message_digest(message), "body_bytes": len(canonical_body(message))}
+    if github_grant_id is not None:
+        shown["issue"] = {"title": message["title"], "body": message["body"]}
+    return shown
 
 
-def queue_delivery(*, project, actor, source_type, source_id, webhook_id, message_sha256, resend_of=None):
+def queue_delivery(*, project, actor, source_type, source_id, message_sha256, webhook_id=None, github_grant_id=None,
+                   resend_of=None):
     """One approved send. The same approval again (a double click, a retried request) returns the same delivery."""
-    if (type(webhook_id) is not int or type(message_sha256) is not str or len(message_sha256) != 64
+    github = github_grant_id is not None
+    if (github == (webhook_id is not None) or type(github_grant_id if github else webhook_id) is not int
+            or type(message_sha256) is not str or len(message_sha256) != 64
             or resend_of is not None and type(resend_of) is not int):
-        raise ValidationError("Choose an endpoint and approve the previewed message.")
+        raise ValidationError("Choose one destination and approve the previewed message.")
     with transaction.atomic():
         Organization.objects.select_for_update().get(pk=project.organization_id)
         project = Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
         require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
-        webhook = SendToWebhook.objects.select_for_update().filter(pk=webhook_id, project=project).first()
-        if webhook is None:
-            raise PermissionDenied
-        if webhook.state != "active":
-            raise ValidationError("This endpoint is disabled.")
-        message = source_message(project, source_type, source_id)
+        if github:
+            grant = _issues_grant(project, github_grant_id, lock=True)
+            if grant.actor_id != actor.pk:
+                raise ValidationError("Only the person who connected this repository can open issues with it, "
+                                      "because GitHub shows them as the author.")
+            if not grant_current(grant, purpose="issues"):
+                raise ValidationError("Reconnect this repository for issues before sending.")
+            message = issue_message(source_message(project, source_type, source_id))
+            prefix, target = f"github:{grant.pk}", {"github_grant": grant, "github_grant_revision": grant.revision}
+        else:
+            webhook = SendToWebhook.objects.select_for_update().filter(pk=webhook_id, project=project).first()
+            if webhook is None:
+                raise PermissionDenied
+            if webhook.state != "active":
+                raise ValidationError("This endpoint is disabled.")
+            message = source_message(project, source_type, source_id)
+            prefix, target = f"webhook:{webhook.pk}", {"webhook": webhook, "webhook_revision": webhook.revision}
         if message_digest(message) != message_sha256:
             raise ValidationError("The message changed since the preview; preview it again.")
-        attempt, destination = 1, f"webhook:{webhook.pk}"
+        attempt, destination = 1, prefix
         if resend_of is not None:
+            same_destination = {"github_grant": target["github_grant"]} if github else {"webhook": target["webhook"]}
             prior = SendToDelivery.objects.select_for_update().filter(
-                pk=resend_of, project=project, webhook=webhook, message_sha256=message_sha256).first()
+                pk=resend_of, project=project, message_sha256=message_sha256, **same_destination).first()
             if prior is None or prior.state not in SendToDelivery.RESENDABLE:
                 raise ValidationError("Only a failed or unknown delivery of this message can be re-sent.")
             again = SendToDelivery.objects.filter(retry_of=prior.pk).first()
             if again is not None:
                 return again
-            attempt, destination = prior.attempt + 1, f"webhook:{webhook.pk}:attempt:{prior.attempt + 1}"
+            attempt, destination = prior.attempt + 1, f"{prefix}:attempt:{prior.attempt + 1}"
         key = delivery_key(project, message, destination)
         existing = SendToDelivery.objects.filter(delivery_key=key).first()
         if existing is not None:
@@ -171,7 +217,7 @@ def queue_delivery(*, project, actor, source_type, source_id, webhook_id, messag
         try:
             with transaction.atomic():
                 delivery = SendToDelivery.objects.create(
-                    project=project, webhook=webhook, webhook_revision=webhook.revision, destination=destination,
+                    project=project, destination=destination, **target,
                     attempt=attempt, retry_of=resend_of, delivery_key=key, source_type=source_type,
                     source_id=source_id, message=message, message_sha256=message_sha256, actor=actor)
         except IntegrityError:
@@ -192,33 +238,118 @@ def _recheck(delivery_id):
     """Locked current authority: actor still a manager, endpoint unchanged, stored bytes intact, approval fresh."""
     delivery = SendToDelivery.objects.get(pk=delivery_id)
     Organization.objects.select_for_update().get(pk=delivery.project.organization_id)
-    current = SendToDelivery.objects.select_for_update().select_related("project", "webhook").get(pk=delivery_id)
+    # The endpoint is locked on its own below: a nullable join can't be locked with FOR UPDATE (C11.1c2).
+    current = SendToDelivery.objects.select_for_update().select_related("project").get(pk=delivery_id)
     if current.state != "queued":
         raise Superseded
     require_project_action(project=current.project, user=current.actor, action=Action.MANAGE_PROJECT)
     webhook = SendToWebhook.objects.select_for_update().get(pk=current.webhook_id, project_id=current.project_id)
     if webhook.state != "active" or webhook.revision != current.webhook_revision:
         raise PermissionDenied
+    _approval_intact(current)
+    return current, webhook
+
+
+def _approval_intact(current):
     if message_digest(current.message) != current.message_sha256:
         raise ValidationError("Stored message changed.")
     if current.created_at < timezone.now() - QUEUED_TTL:
         raise ValidationError("The approval expired before it could be sent.")
-    return current, webhook
 
 
-def _finish(delivery_id, *, state, status_class="", error=""):
+def _recheck_issue(delivery_id):
+    """Locked current authority for a GitHub row: the grant's own actor, still a manager, on the unchanged grant."""
+    delivery = SendToDelivery.objects.get(pk=delivery_id)
+    Organization.objects.select_for_update().get(pk=delivery.project.organization_id)
+    current = SendToDelivery.objects.select_for_update().select_related("project").get(pk=delivery_id)
+    if current.state != "queued":
+        raise Superseded
+    require_project_action(project=current.project, user=current.actor, action=Action.MANAGE_PROJECT)
+    grant = RepositoryGrant.objects.select_for_update(of=("self",)).select_related("application", "consent", "actor").get(
+        pk=current.github_grant_id, project_id=current.project_id)
+    if (grant.revision != current.github_grant_revision or grant.actor_id != current.actor_id
+            or not grant_current(grant, purpose="issues")):
+        raise PermissionDenied
+    _approval_intact(current)
+    return current, grant
+
+
+def _finish(delivery_id, *, state, status_class="", error="", issue=None):
     with transaction.atomic():
         current = SendToDelivery.objects.select_for_update().get(pk=delivery_id)
         if state not in SendToDelivery.TRANSITIONS[current.state]:
             return current
         current.state, current.status_class, current.error_category = state, status_class, error[:48]
+        if issue is not None:
+            current.issue_number, current.issue_url = issue["number"], issue["url"]
         current.completed_at = timezone.now()
         current.save()
         return current
 
 
-@sensitive_variables("secret")
 def execute_delivery(delivery_id):
+    destination = SendToDelivery.objects.filter(pk=delivery_id).values_list("github_grant_id", flat=True).first()
+    if destination is not None:
+        return _execute_issue(delivery_id)
+    return _execute_webhook(delivery_id)
+
+
+@sensitive_variables("token")
+def _execute_issue(delivery_id):
+    try:
+        with transaction.atomic():
+            delivery, grant = _recheck_issue(delivery_id)
+            token = unseal_grant(f"grant:{grant.consent_id}", grant.encrypted_tokens)["access_token"]
+    except (Superseded, ObjectDoesNotExist):
+        return False
+    except ValidationError as error:
+        expired = "expired" in " ".join(error.messages)
+        _finish(delivery_id, state="failed", error="approval_expired" if expired else "message_changed")
+        return False
+    except PermissionDenied:
+        _finish(delivery_id, state="failed", error="authority_or_destination_changed")
+        return False
+    except (RepositoryError, KeyError, TypeError):
+        _finish(delivery_id, state="failed", error="credential_unavailable")
+        return False
+    sent = {"value": False}
+
+    def checkpoint():
+        with transaction.atomic():
+            _recheck_issue(delivery_id)
+
+    def before_send():
+        with transaction.atomic():
+            current, _grant = _recheck_issue(delivery_id)
+            current.state, current.sent_at = "sending", timezone.now()
+            current.save(update_fields=["state", "sent_at", "updated_at"])
+        sent["value"] = True
+
+    payload = {"title": delivery.message["title"], "body": delivery.message["body"]}
+    try:
+        created = github_request(f"/repos/{grant.repository}/issues", token=token, checkpoint=checkpoint,
+                                 before_send=before_send, write={"operation": "create_issue", "payload": payload})
+        receipt = issue_receipt(created, repository=grant.repository, repository_id=grant.repository_id)
+    except Superseded:
+        if sent["value"]:
+            _finish(delivery_id, state="unknown", error="request_outcome_unknown")
+        return False
+    except RepositoryError as failure:
+        refused = not sent["value"] or failure.category in ISSUE_REFUSALS
+        _finish(delivery_id, state="failed" if refused else "unknown", error=failure.category)
+        return False
+    except (PermissionDenied, ValidationError, ObjectDoesNotExist):
+        if sent["value"]:
+            _finish(delivery_id, state="unknown", error="request_outcome_unknown")
+        else:
+            _finish(delivery_id, state="failed", error="authority_or_destination_changed")
+        return False
+    _finish(delivery_id, state="sent", status_class="2xx", issue=receipt)
+    return True
+
+
+@sensitive_variables("secret")
+def _execute_webhook(delivery_id):
     try:
         with transaction.atomic():
             delivery, webhook = _recheck(delivery_id)
@@ -287,12 +418,65 @@ def webhook_payload(row):
             "disabled_at": row.disabled_at.isoformat() if row.disabled_at else None}
 
 
-def delivery_payload(row):
-    return {"id": row.pk, "webhook_id": row.webhook_id, "webhook_name": row.webhook.name, "host": row.webhook.host,
+class SendAuthority:
+    """What one person may send to right now, per destination, from the database only (no network call).
+
+    A webhook needs a manager and an active endpoint. A GitHub issue is written as the grant's own GitHub user, so
+    only that person, while a manager, on a current issues grant (unexpired token, unchanged App) can send with it.
+    Each grant is checked once per request.
+    """
+
+    def __init__(self, project, user):
+        self.user = user
+        try:
+            require_project_action(project=project, user=user, action=Action.MANAGE_PROJECT)
+            self.can_manage = True
+        except PermissionDenied:
+            self.can_manage = False
+        self._current = {}
+
+    def grant_current(self, grant):
+        if grant.pk not in self._current:
+            self._current[grant.pk] = grant_current(grant, purpose="issues")
+        return self._current[grant.pk]
+
+    def can_send_with(self, grant):
+        return self.can_manage and grant.actor_id == self.user.pk and self.grant_current(grant)
+
+    def can_send(self, delivery):
+        if delivery.github_grant_id is not None:
+            return self.can_send_with(delivery.github_grant)
+        return self.can_manage and delivery.webhook.state == "active"
+
+
+ISSUE_GRANT_LIMIT = 20
+
+
+def issue_grants(project, authority):
+    """This project's active issues grants, newest first and bounded; an expired token shows as not current."""
+    rows = list(RepositoryGrant.objects.filter(project=project, application__key="issues", state="active")
+                .select_related("application", "consent", "actor").order_by("-pk")[:ISSUE_GRANT_LIMIT + 1])
+    return [{"id": row.pk, "repository": row.repository, "repository_id": row.repository_id,
+             "expires_at": row.expires_at.isoformat(), "source_current": authority.grant_current(row),
+             "connected_by_you": row.actor_id == authority.user.pk, "can_send": authority.can_send_with(row)}
+            for row in rows[:ISSUE_GRANT_LIMIT]], len(rows) > ISSUE_GRANT_LIMIT
+
+
+def delivery_payload(row, authority):
+    """`can_resend` is for the person asking (`authority`): a re-send is a new send by them."""
+    if row.github_grant_id is not None:
+        destination = {"destination_type": "github_issue", "webhook_id": None, "webhook_name": None,
+                       "host": "github.com", "github_grant_id": row.github_grant_id,
+                       "repository": row.github_grant.repository}
+    else:
+        destination = {"destination_type": "webhook", "webhook_id": row.webhook_id, "webhook_name": row.webhook.name,
+                       "host": row.webhook.host, "github_grant_id": None, "repository": None}
+    return {"id": row.pk, **destination,
             "source_type": row.source_type, "source_id": row.source_id, "title": row.message.get("title", ""),
             "message_sha256": row.message_sha256, "attempt": row.attempt, "retry_of": row.retry_of,
             "state": row.state, "status_class": row.status_class, "error_category": row.error_category,
+            "issue_number": row.issue_number, "issue_url": row.issue_url or None,
             "created_at": row.created_at.isoformat(), "sent_at": row.sent_at.isoformat() if row.sent_at else None,
             "completed_at": row.completed_at.isoformat() if row.completed_at else None,
-            "can_resend": row.state in SendToDelivery.RESENDABLE and row.webhook.state == "active"
+            "can_resend": row.state in SendToDelivery.RESENDABLE and authority.can_send(row)
                           and not SendToDelivery.objects.filter(retry_of=row.pk).exists()}

@@ -4,6 +4,7 @@ A webhook holds one HTTPS address and one encrypted signing secret. The address 
 Discord style), so it stays on the endpoint row only and never on deliveries, logs or the delivery log payload.
 A delivery is one person's approval of one exact message for one endpoint: its bytes are stored at approval and sent
 at most once. An uncertain outcome is never retried by the platform; a person can re-send it as a new attempt.
+C11.1c2: a delivery's destination is either a webhook or an issues-purpose GitHub repository grant, never both.
 """
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -76,8 +77,15 @@ class SendToDelivery(models.Model):
     RESENDABLE = ("failed", "unknown")
 
     project = models.ForeignKey("tenancy.Project", on_delete=models.PROTECT, related_name="send_to_deliveries")
-    webhook = models.ForeignKey(SendToWebhook, on_delete=models.PROTECT, related_name="deliveries")
-    webhook_revision = models.PositiveIntegerField()
+    # Exactly one destination per row: a webhook endpoint or (C11.1c2) an issues-purpose GitHub repository grant.
+    webhook = models.ForeignKey(SendToWebhook, null=True, blank=True, on_delete=models.PROTECT, related_name="deliveries")
+    webhook_revision = models.PositiveIntegerField(null=True, blank=True)
+    github_grant = models.ForeignKey("integrations.RepositoryGrant", null=True, blank=True, on_delete=models.PROTECT,
+                                     related_name="send_to_deliveries")
+    github_grant_revision = models.PositiveIntegerField(null=True, blank=True)
+    # The created issue, recorded only from a receipt bound to the granted repository.
+    issue_number = models.PositiveBigIntegerField(null=True, blank=True)
+    issue_url = models.CharField(max_length=300, blank=True)
     destination = models.CharField(max_length=64)
     attempt = models.PositiveSmallIntegerField(default=1)
     # The re-sent delivery's id in this project; a plain id so organization deletion has no self-protected rows.
@@ -106,23 +114,39 @@ class SendToDelivery(models.Model):
                                    name="jobs_send_to_delivery_sent_is_2xx"),
             models.CheckConstraint(condition=Q(attempt=1, retry_of__isnull=True) | Q(attempt__gt=1, retry_of__isnull=False),
                                    name="jobs_send_to_delivery_attempt_chain"),
+            models.CheckConstraint(
+                condition=Q(webhook__isnull=False, webhook_revision__isnull=False, github_grant__isnull=True,
+                            github_grant_revision__isnull=True)
+                | Q(webhook__isnull=True, webhook_revision__isnull=True, github_grant__isnull=False,
+                    github_grant_revision__isnull=False),
+                name="jobs_send_to_delivery_one_destination"),
+            models.CheckConstraint(
+                condition=Q(issue_number__isnull=True, issue_url="")
+                | Q(github_grant__isnull=False, state="sent", issue_number__isnull=False, issue_url__startswith="https://github.com/"),
+                name="jobs_send_to_delivery_issue_receipt"),
         ]
         ordering = ["-pk"]
 
     def clean(self):
-        if self.webhook.project_id != self.project_id or self.message.get("source", {}).get("project_id") != self.project_id:
-            raise ValidationError("A delivery, its endpoint and its message belong to one project.")
+        destination = self.webhook if self.webhook_id else self.github_grant if self.github_grant_id else None
+        if (destination is None or destination.project_id != self.project_id
+                or self.message.get("source", {}).get("project_id") != self.project_id):
+            raise ValidationError("A delivery, its destination and its message belong to one project.")
+        if self.github_grant_id and self.github_grant.application.key != "issues":
+            raise ValidationError("Issues are only opened through a repository connected for issues.")
         if self.retry_of is not None and self._state.adding and not type(self).objects.filter(
                 pk=self.retry_of, project_id=self.project_id, webhook_id=self.webhook_id,
-                message_sha256=self.message_sha256, state__in=self.RESENDABLE, attempt=self.attempt - 1).exists():
-            raise ValidationError("A re-send repeats a failed or unknown message to the same endpoint.")
+                github_grant_id=self.github_grant_id, message_sha256=self.message_sha256, state__in=self.RESENDABLE,
+                attempt=self.attempt - 1).exists():
+            raise ValidationError("A re-send repeats a failed or unknown message to the same destination.")
 
     def save(self, *args, **kwargs):
         if not self._state.adding:
             previous = type(self).objects.get(pk=self.pk)
             if (self.state != previous.state and self.state not in self.TRANSITIONS[previous.state]
                     or any(getattr(self, field) != getattr(previous, field) for field in (
-                        "project_id", "webhook_id", "webhook_revision", "destination", "attempt", "retry_of",
+                        "project_id", "webhook_id", "webhook_revision", "github_grant_id", "github_grant_revision",
+                        "destination", "attempt", "retry_of",
                         "delivery_key", "source_type", "source_id", "message", "message_sha256", "actor_id", "created_at"))):
                 raise ValidationError("Delivery identity is immutable and its outcome only moves forward.")
         elif self.state != self.State.QUEUED:

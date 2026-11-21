@@ -3,6 +3,10 @@
 Viewers read the endpoints (host only) and the delivery log and may preview a message. Managers add or disable
 endpoints and approve one exact previewed message for one endpoint. The signing secret is returned once, in the
 create response; the endpoint address never leaves the endpoint row.
+
+C11.1c2b: the other destination is a repository connected for issues (`github_grant_id`). Only the person who
+connected it can send with it (GitHub shows them as the author); the overview says per grant whether it is current
+and whether the person asking can send, from the database only.
 """
 from http import HTTPStatus
 import json
@@ -11,14 +15,17 @@ from allauth.core import ratelimit
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.views.decorators.http import require_http_methods, require_POST
 
+from integrations.repository_models import RepositoryApplication
 from tenancy.services import Action, require_project_action
 
 from .findings_api import _error, _project, _response
-from .send_to_delivery import (create_webhook, delivery_payload, disable_webhook, preview, queue_delivery,
-                               webhook_payload)
+from .send_to_delivery import (SendAuthority, create_webhook, delivery_payload, disable_webhook, issue_grants,
+                               preview, queue_delivery, webhook_payload)
 from .send_to_models import SendToDelivery, SendToWebhook
 
 LOG_LIMIT = 50
+DESTINATIONS = ("webhook_id", "github_grant_id")
+DELIVERY_JOINS = ("webhook", "github_grant__application", "github_grant__consent", "github_grant__actor")
 
 
 def _access(request, organization_id, project_id, *, manage=False):
@@ -55,12 +62,14 @@ def _invalid(error, status=HTTPStatus.BAD_REQUEST):
     return _error(error.messages[0] if error.messages else "Invalid request.", status)
 
 
-def _can_manage(project, user):
-    try:
-        require_project_action(project=project, user=user, action=Action.MANAGE_PROJECT)
-    except PermissionDenied:
-        return False
-    return True
+def _destination(body, *, required):
+    """At most one destination id, a positive integer; `required` means exactly one."""
+    chosen = [key for key in DESTINATIONS if key in body]
+    if (len(chosen) > 1 or required and not chosen
+            or any(type(body[key]) is not int or body[key] < 1 for key in chosen)):
+        raise ValidationError("Choose exactly one destination: an endpoint or a repository connected for issues."
+                              if required else "Choose at most one destination.")
+    return {key: body[key] for key in chosen}
 
 
 @require_http_methods(["GET"])
@@ -68,12 +77,16 @@ def project_send_to(request, organization_id, project_id):
     project, error = _access(request, organization_id, project_id)
     if error:
         return error
+    authority = SendAuthority(project, request.user)
     webhooks = SendToWebhook.objects.filter(project=project).order_by("-pk")
-    deliveries = list(SendToDelivery.objects.filter(project=project).select_related("webhook")
+    grants, more_grants = issue_grants(project, authority)
+    deliveries = list(SendToDelivery.objects.filter(project=project).select_related(*DELIVERY_JOINS)
                       .order_by("-pk")[:LOG_LIMIT + 1])
     return _response({"webhooks": [webhook_payload(row) for row in webhooks],
-                      "deliveries": [delivery_payload(row) for row in deliveries[:LOG_LIMIT]],
-                      "has_more": len(deliveries) > LOG_LIMIT, "can_manage": _can_manage(project, request.user)})
+                      "issues_configured": RepositoryApplication.objects.filter(key="issues").exists(),
+                      "issue_grants": grants, "issue_grants_has_more": more_grants,
+                      "deliveries": [delivery_payload(row, authority) for row in deliveries[:LOG_LIMIT]],
+                      "has_more": len(deliveries) > LOG_LIMIT, "can_manage": authority.can_manage})
 
 
 @require_POST
@@ -113,11 +126,19 @@ def project_send_to_preview(request, organization_id, project_id):
     if error:
         return error
     try:
-        body = _body(request, {"source_type", "source_id"})
+        body = _body(request, {"source_type", "source_id"}, set(DESTINATIONS))
+        destination = _destination(body, required=False)
+    except ValidationError as invalid:
+        return _invalid(invalid)
+    try:
+        # A webhook receives the plain message, so its id is only checked; an issue preview is the rendered issue.
+        if "webhook_id" in destination and not SendToWebhook.objects.filter(
+                pk=destination["webhook_id"], project=project).exists():
+            raise PermissionDenied
         shown = preview(project=project, actor=request.user, source_type=body["source_type"],
-                        source_id=body["source_id"])
+                        source_id=body["source_id"], github_grant_id=destination.get("github_grant_id"))
     except (PermissionDenied, ObjectDoesNotExist):
-        return _error("Finding or action not found.", HTTPStatus.NOT_FOUND)
+        return _error("Destination, finding or action not found.", HTTPStatus.NOT_FOUND)
     except ValidationError as invalid:
         return _invalid(invalid)
     return _response(shown)
@@ -129,16 +150,19 @@ def project_send_to_deliveries(request, organization_id, project_id):
     if error:
         return error
     try:
-        body = _body(request, {"source_type", "source_id", "webhook_id", "message_sha256"}, {"resend_of"})
+        body = _body(request, {"source_type", "source_id", "message_sha256"}, {*DESTINATIONS, "resend_of"})
+        destination = _destination(body, required=True)
     except ValidationError as invalid:
         return _invalid(invalid)
     try:
         delivery = queue_delivery(project=project, actor=request.user, source_type=body["source_type"],
-            source_id=body["source_id"], webhook_id=body["webhook_id"], message_sha256=body["message_sha256"],
-            resend_of=body.get("resend_of"))
+            source_id=body["source_id"], message_sha256=body["message_sha256"], resend_of=body.get("resend_of"),
+            **destination)
     except (PermissionDenied, ObjectDoesNotExist):
-        return _error("Endpoint, finding or action not found.", HTTPStatus.NOT_FOUND)
-    except ValidationError as invalid:  # stale preview, disabled endpoint or a non-resendable delivery
+        return _error("Destination, finding or action not found.", HTTPStatus.NOT_FOUND)
+    except ValidationError as invalid:
+        # Stale preview, disabled endpoint, a non-resendable delivery, someone else's or an expired issues grant.
         return _invalid(invalid, HTTPStatus.CONFLICT)
-    delivery = SendToDelivery.objects.select_related("webhook").get(pk=delivery.pk)
-    return _response({"delivery": delivery_payload(delivery)}, HTTPStatus.ACCEPTED)
+    delivery = SendToDelivery.objects.select_related(*DELIVERY_JOINS).get(pk=delivery.pk)
+    return _response({"delivery": delivery_payload(delivery, SendAuthority(project, request.user))},
+                     HTTPStatus.ACCEPTED)

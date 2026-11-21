@@ -108,7 +108,7 @@ SCHEMAS = {
     "jobs.TrackedKeyword": "68a606a02432dd53",
     "jobs.RankObservation": "06ecac6050e439a5",
     # C11.1b: no endpoint address or secret; delivery_key is a digest, message is the approved text.
-    "jobs.SendToDelivery": "2e84340afa3ac553",
+    "jobs.SendToDelivery": "33f8e7f27af47c02",
     # C10.3a: recipient and the approved text are the customer's own data; delivery_key is a digest.
     "jobs.ProjectReportEmailDelivery": "bd5675310c40ff13",
     # C10.3c1: the checked summary sentences, their digest and who reviewed them are the customer's own data.
@@ -135,7 +135,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "77d4b00d08c5536b"
+FIELD_TYPES = "856a23fb210349b2"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",

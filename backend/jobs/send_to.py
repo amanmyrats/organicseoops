@@ -105,6 +105,36 @@ def _message(source_type, source_pk, source_key, project, title, lines, facts):
     return message
 
 
+ISSUE_SCHEMA = "organicseoops.send-to.github-issue.v1"
+ISSUE_TITLE_LIMIT = 256
+_BACKTICKS = re.compile(r"`+")
+
+
+def issue_title(text):
+    """One line; `@` and `#` become visible full-width signs so crawled text can't mention people or link issues."""
+    title = " ".join(clean_text(text, ISSUE_TITLE_LIMIT).split()).replace("@", "＠").replace("#", "＃")
+    return title[:ISSUE_TITLE_LIMIT].rstrip()
+
+
+def issue_message(message):
+    """The exact GitHub issue a person approves for one message (C11.1c2): its hash is what is approved and sent.
+
+    A platform-written line, then the message body as plain text inside a code fence one backtick longer than any
+    backtick run in it, so the text can't close the fence, mention people (`@name`) or cross-link (`#123`).
+    """
+    from integrations.repository_transport import issue_payload_valid
+    source, body = message["source"], message["body"]
+    fence = "`" * max(3, max((len(run) for run in _BACKTICKS.findall(body)), default=0) + 1)
+    kind = "finding" if source["type"] == "finding" else "action"
+    header = (f"Sent from OrganicSEOOps by a project manager (SEO {kind} {clean_text(source['id'], 64)}). "
+              "The approved message is quoted below as plain text and may contain text from crawled pages.")
+    rendered = {"schema": ISSUE_SCHEMA, "source": dict(source), "title": issue_title(message["title"]),
+                "body": f"{header}\n\n{fence}text\n{body}\n{fence}\n"}
+    if not issue_payload_valid({"title": rendered["title"], "body": rendered["body"]}):
+        raise ValidationError("This message can't be shown as a GitHub issue.")
+    return rendered
+
+
 def canonical_body(message):
     """The exact bytes that are approved, signed and sent."""
     return json.dumps(message, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()

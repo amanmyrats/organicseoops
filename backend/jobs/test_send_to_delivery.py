@@ -17,7 +17,8 @@ from tenancy.services import create_organization, create_project
 from .models import ActionReview, Finding, JobRun, JobStatus, Opportunity, SendToDelivery, SendToWebhook
 from .crawling import FetchDenied
 from .send_to import canonical_body, verify
-from .send_to_delivery import (close_organization_deliveries, create_webhook, delivery_payload, disable_webhook,
+from .send_to_delivery import (SendAuthority, close_organization_deliveries, create_webhook, delivery_payload,
+                               disable_webhook,
                                execute_delivery, preview, queue_delivery, recover_deliveries, webhook_payload)
 from .send_to_transport import SendToError, outcome, post_webhook
 
@@ -154,7 +155,7 @@ class SendToDeliveryTests(TransactionTestCase):
         first = self.approve()
         again = self.approve()
         self.assertEqual((first.pk, SendToDelivery.objects.count(), self.dispatch.call_count), (again.pk, 1, 1))
-        self.assertNotIn("tokenpart", str(delivery_payload(first)))
+        self.assertNotIn("tokenpart", str(delivery_payload(first, SendAuthority(self.project, self.owner))))
         with self.assertRaises(ValidationError):
             self.approve(message_sha256="0" * 64)
         stranger = make_user("send-stranger@example.com")
@@ -193,7 +194,7 @@ class SendToDeliveryTests(TransactionTestCase):
             self.assertFalse(execute_delivery(delivery.pk))
         delivery.refresh_from_db()
         self.assertEqual((delivery.state, len(calls)), ("unknown", 1))
-        self.assertTrue(delivery_payload(delivery)["can_resend"])
+        self.assertTrue(delivery_payload(delivery, SendAuthority(self.project, self.owner))["can_resend"])
         self.assertEqual(self.approve().pk, delivery.pk)  # the same approval does not send again
         resent = self.approve(resend_of=delivery.pk)
         self.assertEqual((resent.attempt, resent.retry_of, resent.state), (2, delivery.pk, "queued"))
