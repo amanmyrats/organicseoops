@@ -24,6 +24,15 @@ SLOTS_DIR="$MAIN_DIR/.agent/slots"
 CLAIMS_DIR="$MAIN_DIR/.agent/claims"
 PARKED_FILE="$MAIN_DIR/.agent/parked"
 mkdir -p "$SLOTS_DIR" "$CLAIMS_DIR"
+# Conflict handling (2026-11-21):
+#  - SLOT_BASE_WINS: files every run may touch but no task depends on (status pages). When a rebase
+#    conflicts only in these, the base branch's version wins and the integration goes on.
+#  - Any other conflict (or a migration-number clash) no longer throws the finished work away: the
+#    slot is reset to the base branch, the work comes back as uncommitted changes with conflict
+#    markers, the slot keeps its claim, and its next run resolves the markers instead of redoing
+#    the task (prompt from slot_conflict_prompt). A backup stays on runner/conflict-<task>-<stamp>.
+SLOT_BASE_WINS="${SLOT_BASE_WINS:-docs/IMPLEMENTATION_STATE.md}"
+SLOT_CONFLICT_NOTE=".agent/conflict-note"   # inside the slot worktree
 
 slot_dir() { echo "$SLOTS_DIR/slot$1"; }
 slot_branch() { echo "runner/slot$1"; }
@@ -59,13 +68,97 @@ slot_busy_groups() {
   echo "$out"
 }
 slot_set_claim() { echo "$2" > "$CLAIMS_DIR/slot$1"; }
-slot_release() { rm -f "$CLAIMS_DIR/slot$1"; }
+slot_release() { rm -f "$CLAIMS_DIR/slot$1" "$(slot_dir "$1")/$SLOT_CONFLICT_NOTE"; }
+
+_slot_base_wins() { [[ " $SLOT_BASE_WINS " == *" $1 "* ]]; }
+_slot_unmerged() { git -C "$1" diff --name-only --diff-filter=U | sort -u; }
+
+# Finishes a stopped rebase in $1 when every conflicted file is in SLOT_BASE_WINS (in a rebase,
+# "ours" is the base branch). Prints nothing on success; otherwise aborts the rebase and prints why.
+slot_rebase_autoresolve() {
+  local wt="$1" f bad n=0 rm rd
+  rm="$(git -C "$wt" rev-parse --path-format=absolute --git-path rebase-merge)"
+  rd="$(git -C "$wt" rev-parse --path-format=absolute --git-path rebase-apply)"
+  while [ -d "$rm" ] || [ -d "$rd" ]; do
+    n=$((n + 1)); [ "$n" -gt 200 ] && break
+    bad=""
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if _slot_base_wins "$f" && git -C "$wt" checkout --ours -- "$f" 2>/dev/null; then
+        git -C "$wt" add -- "$f"
+      else
+        bad+=" $f"
+      fi
+    done < <(_slot_unmerged "$wt")
+    if [ -n "$bad" ]; then
+      git -C "$wt" rebase --abort >/dev/null 2>&1; echo "conflicts with $BASE_BRANCH in$bad"; return
+    fi
+    GIT_EDITOR=true git -C "$wt" rebase --continue >/dev/null 2>&1 && continue
+    # Nothing left of this commit once the base version won (it only touched those files): drop it.
+    [ -z "$(_slot_unmerged "$wt")" ] && GIT_EDITOR=true git -C "$wt" rebase --skip >/dev/null 2>&1 && continue
+    git -C "$wt" rebase --abort >/dev/null 2>&1; echo "conflicts with $BASE_BRANCH (rebase could not continue)"; return
+  done
+  if [ -d "$rm" ] || [ -d "$rd" ]; then
+    git -C "$wt" rebase --abort >/dev/null 2>&1; echo "conflicts with $BASE_BRANCH (rebase did not finish)"
+  fi
+}
+
+# The finished work of slot $1 did not integrate ($2 = why). Keep a backup branch, reset the slot to
+# the base branch and bring the work back as uncommitted changes (conflict markers where it
+# clashes), so the slot's next run only has to resolve them. Keeps the claim.
+slot_conflict_reapply() {
+  local k="$1" why="$2" wt id stamp keep files f
+  wt="$(slot_dir "$k")"; id="$(slot_claim_of "$k")"; stamp="$(date +%Y%m%d-%H%M%S)"
+  keep="runner/conflict-${id:-slot$k}-$stamp"
+  git -C "$wt" branch -f "$keep" HEAD >/dev/null 2>&1
+  git -C "$wt" reset -q --hard "$BASE_BRANCH"
+  git -C "$wt" merge --squash --no-commit "$keep" >/dev/null 2>&1
+  for f in $(_slot_unmerged "$wt"); do
+    _slot_base_wins "$f" && git -C "$wt" checkout --ours -- "$f" 2>/dev/null && git -C "$wt" add -- "$f"
+  done
+  files="$(_slot_unmerged "$wt" | tr '\n' ' ')"
+  # Plain modified/untracked files (no half-merged index) are easier for the next session.
+  git -C "$wt" reset -q
+  rm -f "$(git -C "$wt" rev-parse --path-format=absolute --git-path SQUASH_MSG)"
+  if [ -z "$id" ] || slot_clean "$wt"; then
+    slot_release "$k"
+    log "integrate: slot $k ${id:-?} $why; could not re-apply the work, so it stays on branch $keep and the task is back in the queue"
+    return
+  fi
+  mkdir -p "$wt/.agent"
+  printf 'id=%s\nwhy=%s\nbranch=%s\nfiles=%s\n' "$id" "$why" "$keep" "$files" > "$wt/$SLOT_CONFLICT_NOTE"
+  local where="no conflict markers"; [ -n "${files// /}" ] && where="conflict markers in ${files% }"
+  log "integrate: slot $k $id $why; work re-applied on top of $BASE_BRANCH ($where), backup $keep; the next run in this slot resolves it"
+}
+
+# Prompt text for a run that has to resolve a re-applied conflict (empty when there is none).
+slot_conflict_prompt() {
+  local note="$REPO_DIR/$SLOT_CONFLICT_NOTE" id why files
+  [ -f "$note" ] || return 0
+  id="$(sed -n 's/^id=//p' "$note")"; why="$(sed -n 's/^why=//p' "$note")"; files="$(sed -n 's/^files=//p' "$note")"
+  printf ' Merge repair: task %s was already finished by an earlier run, but it could not be merged into %s (%s) because other runners changed the same files in the meantime. Its work is back in this tree as uncommitted changes on top of the latest %s. Do not redo the task. ' "$id" "$BASE_BRANCH" "$why" "$BASE_BRANCH"
+  if [ -n "$files" ]; then
+    printf 'These files contain git conflict markers (<<<<<<< HEAD is the current %s, >>>>>>> runner/conflict-... is the earlier run'"'"'s work): %s. Resolve every marker so both sides'"'"' changes survive (registries, settings, routes, translations and test lists usually need both entries), and leave no marker lines. ' "$BASE_BRANCH" "$files"
+  else
+    printf 'Fix the clash described above (for a duplicate migration number, renumber this task'"'"'s migration and its dependencies to follow the latest one in that app). '
+  fi
+  printf 'Then run the task'"'"'s Check, keep its checkbox ticked, add one Log line saying the merge was repaired, and end with RESULT: %s done - merge repaired (or incomplete if the Check fails).' "$id"
+}
+
+# Prints the first changed or new file in $1 that still holds a conflict marker line.
+slot_markers_left() {
+  local wt="$1" f
+  while IFS= read -r f; do
+    [ -f "$wt/$f" ] && grep -qE '^(<{7}|>{7})( |$)' "$wt/$f" 2>/dev/null && { echo "$f"; return 0; }
+  done < <(git -C "$wt" diff HEAD --name-only 2>/dev/null; git -C "$wt" ls-files --others --exclude-standard 2>/dev/null)
+  return 1
+}
 
 # Rebase slot $1's branch onto the base branch and fast-forward the main checkout to it.
-# Returns 0 = integrated (or nothing to do), 1 = still pending (retry later), 2 = conflict (work
-# kept on a runner/conflict-* branch, slot reset, claim released).
+# Returns 0 = integrated (or nothing to do), 1 = still pending (retry later), 2 = conflict (the work
+# is re-applied in the slot for its next run to resolve, see slot_conflict_reapply).
 slot_integrate() {
-  local k="$1" wt br id stamp keep fd
+  local k="$1" wt br fd
   wt="$(slot_dir "$k")"; br="$(slot_branch "$k")"
   slot_ahead "$k" || return 0
   exec {fd}>"$MAIN_DIR/.agent/integrate.lock"
@@ -75,18 +168,12 @@ slot_integrate() {
   fi
   local why=""
   if ! git -C "$wt" rebase -q "$BASE_BRANCH" >/dev/null 2>&1; then
-    git -C "$wt" rebase --abort >/dev/null 2>&1
-    why="conflicts with $BASE_BRANCH"
-  else
-    why="$(slot_migration_clash "$wt")"
+    why="$(slot_rebase_autoresolve "$wt")"
+    [ -z "$why" ] && log "integrate: slot $k conflict only in ${SLOT_BASE_WINS// /, }; kept the $BASE_BRANCH version"
   fi
+  [ -z "$why" ] && why="$(slot_migration_clash "$wt")"
   if [ -n "$why" ]; then
-    id="$(slot_claim_of "$k")"; stamp="$(date +%Y%m%d-%H%M%S)"
-    keep="runner/conflict-${id:-slot$k}-$stamp"
-    git -C "$wt" branch -f "$keep" HEAD >/dev/null 2>&1
-    git -C "$wt" reset -q --hard "$BASE_BRANCH"
-    slot_release "$k"
-    log "integrate: slot $k ${id:-?} $why; work kept on branch $keep, task back in the queue"
+    slot_conflict_reapply "$k" "$why"
     exec {fd}>&-; return 2
   fi
   if git -C "$MAIN_DIR" merge --ff-only -q "$br" >/dev/null 2>&1; then

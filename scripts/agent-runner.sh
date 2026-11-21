@@ -48,6 +48,7 @@ WAITING="$STATE_DIR/waiting"                  # plan hash at the last "nothing a
 USAGE_LIMIT_5H="${USAGE_LIMIT_5H:-${USAGE_LIMIT:-0.95}}"  # skip when the 5-hour window is at/above this
 USAGE_LIMIT_7D="${USAGE_LIMIT_7D:-${USAGE_LIMIT:-0.90}}"  # skip when the weekly window is at/above this (USAGE_LIMIT sets both)
 USAGE_MAX_AGE_MIN="${USAGE_MAX_AGE_MIN:-15}"  # refresh usage with a tiny probe when older
+SLOT_SOLO_5H="${SLOT_SOLO_5H:-0.80}"          # parallel slots: above this 5-hour usage only slot 1 starts runs (2026-11-21)
 IDLE_MIN="${IDLE_MIN:-10}"                    # someone else edited the repo within this many minutes -> skip
 RUN_TIMEOUT_MIN="${RUN_TIMEOUT_MIN:-60}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -175,7 +176,7 @@ if [ "$usage_age_min" -ge "$USAGE_MAX_AGE_MIN" ]; then
     --model haiku --tools "" > "$probe" 2>/dev/null
   save_usage "$probe"
 fi
-verdict="$(python3 -I - "$USAGE_FILE" "$USAGE_LIMIT_5H" "$USAGE_LIMIT_7D" <<'PY'
+verdict="$(python3 -I - "$USAGE_FILE" "$USAGE_LIMIT_5H" "$USAGE_LIMIT_7D" "$SLOT" "$SLOT_SOLO_5H" <<'PY'
 import json, sys, time
 path = sys.argv[1]
 limits = {'five_hour': float(sys.argv[2]), 'seven_day': float(sys.argv[3])}
@@ -198,6 +199,13 @@ for name in ('five_hour', 'seven_day'):
         print(f'skip: {name} usage {used:.0%} >= {limit:.0%}'); sys.exit()
     if w.get('status') == 'rejected' and used > 0:
         print(f'skip: {name} limit reached'); sys.exit()
+# Parallel slots used up the 5-hour window together and runs died halfway: above SLOT_SOLO_5H
+# only slot 1 starts a run.
+slot, solo = sys.argv[4], float(sys.argv[5])
+w = (data.get('windows') or {}).get('five_hour') or {}
+u = 0.0 if (w.get('resetsAt') or 0) <= now else float(w.get('utilization') or 0)
+if slot and slot != '1' and u >= solo:
+    print(f'skip: five_hour usage {u:.0%} >= {solo:.0%}, only slot 1 starts runs above that'); sys.exit()
 print('ok: ' + ' '.join(parts))
 PY
 )"
@@ -244,7 +252,9 @@ stamp="$(date +%Y%m%d-%H%M%S)"
 PROMPT="${RUN_PROMPT:-You are the unattended runner for OrganicSEOOps. Read AGENTS.md and docs/RUNNER_PLAN.md, then follow the \"Runner rules\" in docs/RUNNER_PLAN.md exactly: do only the first available task, run its check, update its checkbox and the Log in docs/RUNNER_PLAN.md, then stop. Never commit or push. Choose the recommended option for routine choices without asking. End your reply with one line: RESULT: <task id> <done|incomplete|blocked> - <short reason>.}"
 PROMPT+="$(trial_prompt_note)"
 if [ -n "$SLOT" ]; then
-  PROMPT+=" Parallel mode: several runners work on this project at the same time, each in its own git worktree (this one is slot $SLOT, with its own Docker stack: ./backend-dev.sh picks it from the folder). The dispatcher assigned you task $TASK_ID. Do only $TASK_ID, even if Runner rule 3 would pick a different task: other runners are doing those. Never run scripts/agent-cron.sh pause in parallel mode. If $TASK_ID can't be finished, follow the rules for an incomplete or blocked task and say so in your final RESULT line. If the slot's stack is down or its database is behind, run ./backend-dev.sh up and ./backend-dev.sh migrate; that is not a broken tree. Other slots run checks at the same time, so a test can time out under load: rerun a failing check once before treating the tree as broken."
+  PROMPT+=" Parallel mode: several runners work on this project at the same time, each in its own git worktree (this one is slot $SLOT, with its own Docker stack: ./backend-dev.sh picks it from the folder). The dispatcher assigned you task $TASK_ID. Do only $TASK_ID, even if Runner rule 3 would pick a different task: other runners are doing those. Never run scripts/agent-cron.sh pause in parallel mode. If $TASK_ID can't be finished, follow the rules for an incomplete or blocked task and say so in your final RESULT line. If the slot's stack is down or its database is behind, run ./backend-dev.sh up and ./backend-dev.sh migrate; that is not a broken tree. Other slots run checks at the same time, so a test can time out under load: rerun a failing check once before treating the tree as broken. Do not edit docs/IMPLEMENTATION_STATE.md in parallel mode: every slot would rewrite its Next tasks section at once and the merge would fail; the Log line in docs/RUNNER_PLAN.md is the record of this run."
+  PROMPT+="$(slot_conflict_prompt)"   # merge repair of a re-applied conflict (runner-slots.sh)
+  [ -f "$REPO_DIR/$SLOT_CONFLICT_NOTE" ] && REVIEW_EXTRA+=" This run repaired a merge: the task's work came from an earlier run and was re-applied on top of the latest base with conflict markers. Check that both sides' changes survived and no marker is left, and judge the task as a whole."
 fi
 
 CLAUDE_ARGS=(
@@ -301,7 +311,15 @@ commit_run() {
   fi
 }
 after_run() {
-  local result="$1" n
+  local result="$1" n left
+  # Merge repair: never commit a tree that still has conflict markers.
+  if [ -n "$SLOT" ] && [ -f "$REPO_DIR/$SLOT_CONFLICT_NOTE" ] && [[ "$result" =~ ^RESULT:\ C[0-9][0-9A-Za-z.]*\ done ]]; then
+    left="$(slot_markers_left "$REPO_DIR")"
+    if [ -n "$left" ]; then
+      log "merge repair: conflict markers still in $left; not committing"
+      result="RESULT: $TASK_ID incomplete - conflict markers left in $left"
+    fi
+  fi
   if [ -z "$SLOT" ] && [[ "$result" == "RESULT: none"* ]]; then
     sha256sum "$PLAN" | cut -d' ' -f1 > "$WAITING"; rm -f "$STREAK"; return
   fi
