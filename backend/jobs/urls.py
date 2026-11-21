@@ -79,6 +79,7 @@ from .youtube_api import project_youtube_search
 from .visibility_prompt_api import project_visibility_prompts
 from .visibility_collection_api import project_visibility_samples
 from .visibility_schedule_api import project_visibility_schedule_estimate, project_visibility_schedules
+from .usage_forecast_api import project_usage_estimate, project_usage_forecast
 from .visibility_manual_api import project_manual_visibility
 from .visibility_entities_api import project_visibility_entities
 from .visibility_sentiment_api import project_visibility_sentiment, project_visibility_sentiment_proposals
@@ -538,6 +539,10 @@ urlpatterns = [
          project_rank_tracking_cost_preview, name="project-rank-tracking-cost-preview"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/metrics/",
          project_rank_tracking_metrics, name="project-rank-tracking-metrics"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/usage/estimate/",
+         project_usage_estimate, name="project-usage-estimate"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/usage/forecast/",
+         project_usage_forecast, name="project-usage-forecast"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/volatility/",
          project_rank_tracking_volatility, name="project-rank-tracking-volatility"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/alerts/",

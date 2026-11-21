@@ -546,6 +546,7 @@ ACCOUNT_RATE_LIMITS = {
     "organization_closure_revoke": "50/h/user,100/h/ip",
     "ai_text_request": "10/h/user,30/h/ip",
     "visibility_schedule_estimate": "60/h/user,120/h/ip",
+    "usage_estimate": "120/h/user,240/h/ip",
 }
 ALLAUTH_TRUSTED_PROXY_COUNT = 1
 
