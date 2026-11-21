@@ -6,7 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
-type ActionRow = { action_id: string; revision: number; state: string; action_kind: string;
+type ActionRow = { action_id: string; action_review_id: number; revision: number; state: string; action_kind: string;
   source_type: string; source_id: number; source_current: boolean; affected_urls: string[];
   assignee_id: number | null; acceptance_criteria: string; reason: string; change_summary: string;
   verification_note: string; outcome_note: string; implemented_at: string | null; verified_at: string | null;
@@ -39,7 +39,8 @@ async function declarationDigest(value: Record<string, unknown>) {
 function isAction(value: unknown): value is ActionRow {
   if (!value || typeof value !== 'object') return false;
   const row = value as Record<string, unknown>;
-  return typeof row['action_id'] === 'string' && Number.isSafeInteger(row['revision'])
+  return typeof row['action_id'] === 'string' && Number.isSafeInteger(row['action_review_id']) && Number(row['action_review_id']) > 0
+    && Number.isSafeInteger(row['revision'])
     && typeof row['state'] === 'string' && typeof row['action_kind'] === 'string'
     && typeof row['source_type'] === 'string' && ['intent', 'opportunity'].includes(row['source_type']) && Number.isSafeInteger(row['source_id'])
     && typeof row['source_current'] === 'boolean' && Array.isArray(row['affected_urls'])
@@ -87,6 +88,9 @@ const nextStates: Record<string, string[]> = {
               @if (row.verified_at) { <p>{{ t("Technical verification reviewed") }} {{ row.verified_at }}: <span lang="">{{ row.verification_note }}</span>.</p> }
               @if (row.outcome_reviewed_at) { <p>{{ t("Outcome reviewed") }} {{ row.outcome_reviewed_at }}: <span lang="">{{ row.outcome_note }}</span>. {{ t("Before/after is not causal proof.") }}</p> }
               <button type="button" (click)="history(row.action_id)" [disabled]="busy()">{{ t("Inspect immutable action revisions") }}</button>
+              <p class="send-to-link"><a [routerLink]="['/app/send-to', organizationId, projectId]"
+                [queryParams]="{ source_type: 'action', source_id: row.action_review_id }">{{ t("Send to…") }}</a>
+                <span class="send-to-hint">{{ t("Preview this action revision and choose a webhook or GitHub issue destination") }}</span></p>
               @if (!demo() && row.state === 'accepted' && row.source_type === 'opportunity' && row.source_current) {
                 <button type="button" (click)="inspectAuditSource(row)" [disabled]="busy()">{{ t("Inspect this accepted action's bounded audit source") }}</button>
                 @if (canApprove()) {
@@ -720,6 +724,8 @@ const actionTurkish: Readonly<Record<string, string>> = {
   "Outcome reviewed": "Sonuç incelemesi",
   "Before/after is not causal proof.": "Önce/sonra karşılaştırması nedensellik kanıtı değildir.",
   "Inspect immutable action revisions": "Değişmez eylem revizyonlarını incele",
+  "Send to…": "Gönder…",
+  "Preview this action revision and choose a webhook or GitHub issue destination": "Bu eylem revizyonunu önizleyin ve bir webhook ya da GitHub issue hedefi seçin",
   "Inspect this accepted action's bounded audit source": "Bu kabul edilmiş eylemin sınırlı denetim kaynağını incele",
   "Review this exact action for a usefulness acknowledgment": "Yararlılık beyanı için tam olarak bu eylemi incele",
   "Next human state": "Sonraki insan eylemi durumu",

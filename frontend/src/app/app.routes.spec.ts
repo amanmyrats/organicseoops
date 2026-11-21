@@ -206,7 +206,7 @@ class AccountApiStub {
     precision: 'whole_milliseconds_rounded_down', tracking_started_at: '2026-09-30T10:00:00.123900Z',
     acknowledged_at: '2026-09-30T10:00:00.456100Z', source_digest: 'd'.repeat(64), elapsed_milliseconds: 332 } };
   usefulnessTimingHandler?: () => Promise<ApiResult>;
-  auditActionRow: Record<string, unknown> = { action_id: 'a64070a5-91a1-4198-9556-651ab00c11bc', revision: 2,
+  auditActionRow: Record<string, unknown> = { action_id: 'a64070a5-91a1-4198-9556-651ab00c11bc', action_review_id: 302, revision: 2,
     state: 'accepted', action_kind: 'refresh', source_type: 'opportunity', source_id: 45, source_current: true,
     affected_urls: ['https://onboarding.example/'], assignee_id: 7, acceptance_criteria: 'Human review criteria.',
     reason: 'Human accepts review.', change_summary: '', verification_note: '', outcome_note: '',
@@ -1361,6 +1361,7 @@ class AccountApiStub {
   saveAction(_organizationId: number, projectId: number, data: Record<string, unknown>, actionId?: string) {
     this.savedActions.push({ ...data, projectId, actionId });
     const row = { action_id: actionId || 'a64070a5-91a1-4198-9556-651ab00c11bc',
+      action_review_id: 400 + (actionId ? Number(data['expected_revision']) + 1 : 1),
       revision: actionId ? Number(data['expected_revision']) + 1 : 1, state: data['state'],
       action_kind: data['action_kind'], source_type: data['source_type'], source_id: data['source_id'],
       source_current: true, affected_urls: ['https://example.invalid/page'],
@@ -2618,7 +2619,7 @@ describe('public/account/app route boundaries', () => {
     (onboarding['project'] as Record<string, unknown>)['role'] = 'member';
     api.onboardingResult = { status: 200, body: onboarding };
     api.teamResult = { status: 403, body: {} };
-    api.actionRows = [{ action_id: 'a64070a5-91a1-4198-9556-651ab00c11bc', revision: 2,
+    api.actionRows = [{ action_id: 'a64070a5-91a1-4198-9556-651ab00c11bc', action_review_id: 302, revision: 2,
       state: 'accepted', action_kind: 'refresh', source_type: 'intent', source_id: 91, source_current: true,
       affected_urls: ['https://example.invalid/page'], assignee_id: 7,
       acceptance_criteria: 'Record the manual change.', reason: 'Owner approved this action.',
@@ -2634,6 +2635,9 @@ describe('public/account/app route boundaries', () => {
     expect(element.querySelector('li form')?.textContent).not.toContain('verified');
     expect(element.querySelector('li form option')?.getAttribute('lang')).toBe('en');
     expect(element.querySelector('li form label')?.textContent).toBe(language === 'tr' ? 'Sonraki insan eylemi durumu' : 'Next human state');
+    const sendTo = element.querySelector<HTMLAnchorElement>('li .send-to-link a');
+    expect(sendTo?.getAttribute('href')).toBe('/app/send-to/7/9?source_type=action&source_id=302');
+    expect(sendTo?.textContent).toBe(language === 'tr' ? 'Gönder…' : 'Send to…');
     const form = element.querySelector('li form') as HTMLFormElement;
     form.querySelector<HTMLInputElement>('input[name="reason"]')!.value = 'Assigned member starts manual work.';
     form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
@@ -2647,7 +2651,7 @@ describe('public/account/app route boundaries', () => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     api.savedProductLanguage = language;
     const id = 'a64070a5-91a1-4198-9556-651ab00c11bc';
-    api.actionRows = [{ action_id: id, revision: 4, state: 'implemented', action_kind: 'refresh',
+    api.actionRows = [{ action_id: id, action_review_id: 304, revision: 4, state: 'implemented', action_kind: 'refresh',
       source_type: 'intent', source_id: 91, source_current: true,
       affected_urls: ['https://onboarding.example/landing'], assignee_id: 7,
       acceptance_criteria: 'Log the manual change.', reason: 'Owner approved it.',
@@ -8351,6 +8355,9 @@ describe('public/account/app route boundaries', () => {
     const page = harness.routeNativeElement!;
     const findings = harness.routeDebugElement!.componentInstance;
     expect(page.textContent).toContain(language === 'tr' ? 'Henüz insan incelemeci tarafından önceliklendirilmedi' : 'Not yet prioritized by a human reviewer');
+    const sendTo = page.querySelector<HTMLAnchorElement>('#finding-priority-112')!.closest('li')!.querySelector<HTMLAnchorElement>('.send-to-link a');
+    expect(sendTo?.getAttribute('href')).toBe('/app/send-to/7/9?source_type=finding&source_id=112');
+    expect(sendTo?.textContent).toBe(language === 'tr' ? 'Gönder…' : 'Send to…');
     const review = page.querySelector<HTMLFormElement>('#finding-priority-112')!.closest('form')!;
     review.querySelector<HTMLSelectElement>('select[name="priority"]')!.value = 'medium';
     review.querySelector<HTMLInputElement>('input[name="reason"]')!.value = 'Review actual intent first';

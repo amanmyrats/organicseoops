@@ -39,7 +39,7 @@ def _serialize(project, actor, review):
         source_current = True
     except (PermissionDenied, ValidationError):
         source_current = False
-    return {"action_id": str(review.action_id), "revision": review.revision,
+    return {"action_id": str(review.action_id), "action_review_id": review.pk, "revision": review.revision,
             "source_type": source_type, "source_id": source_id, "source_current": source_current,
             "state": review.state, "action_kind": review.action_kind,
             "affected_urls": review.affected_urls, "assignee_id": review.assignee_id,

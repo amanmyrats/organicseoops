@@ -656,6 +656,11 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repositories/${write ? 'write-consent' : 'consent'}/`, 'POST', data);
   }
 
+  /** C11.1c1: consent for the separate Issues App (Issues:write/Metadata:read, no commit and no code access). */
+  repositoryIssuesConsent(organizationId: number, projectId: number, data: { repository: string; repository_id: number; acknowledge_issue_creation_access: boolean }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repositories/issues-consent/`, 'POST', data);
+  }
+
   repositoryDisconnect(organizationId: number, projectId: number, grantId: number, revision: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/repositories/grants/${grantId}/revoke/`, 'POST', { revision });
   }
@@ -1316,6 +1321,30 @@ export class AccountApi {
 
   projectFindings(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/findings/`);
+  }
+
+  /** C11.1d: send-to overview (endpoints by host, issues repositories, delivery log, `can_manage`). */
+  projectSendTo(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/`);
+  }
+
+  /** C11.1d: add one webhook endpoint (`{name, url}`, managers); the signing secret is only in this 201 answer. */
+  createProjectSendToWebhook(organizationId: number, projectId: number, command: { name: string; url: string }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/webhooks/`, 'POST', command);
+  }
+
+  disableProjectSendToWebhook(organizationId: number, projectId: number, webhookId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/webhooks/${webhookId}/disable/`, 'POST', {});
+  }
+
+  /** C11.1d: the exact message (or rendered issue with `github_grant_id`) for one finding or action. */
+  previewProjectSendTo(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/preview/`, 'POST', command);
+  }
+
+  /** C11.1d: approve one previewed message (its `message_sha256`) for exactly one destination; 202. */
+  sendProjectSendTo(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/deliveries/`, 'POST', command);
   }
 
   projectReports(organizationId: number, projectId: number) {

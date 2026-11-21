@@ -656,6 +656,9 @@ const connectionTypes = [
                         {{ t("effort") }} <span lang="en">{{ review.estimated_effort }}</span>, {{ t("business relevance") }} <span lang="en">{{ review.business_relevance }}</span>;
                         {{ t("reason:") }} <span lang="">{{ review.review_reason }}</span>{{ t(". No recommendation or change has been approved.") }}</p>
                     } @else { <p>{{ t("Not yet prioritized by a human reviewer.") }}</p> }
+                    <p class="send-to-link"><a [routerLink]="['/app/send-to', organizationId, projectId]"
+                      [queryParams]="{ source_type: 'finding', source_id: finding.id }">{{ t("Send to…") }}</a>
+                      <span class="send-to-hint">{{ t("Preview this finding and choose a webhook or GitHub issue destination") }}</span></p>
                     @if (canManage() && findingReviewable(finding)) {
                       <form (submit)="submitFindingReview($event, finding)">
                         <label [for]="'finding-priority-' + finding.id">{{ t("Priority for") }} <span lang="">{{ finding.subject }}</span></label>
@@ -3987,6 +3990,8 @@ const onboardingTurkish: Readonly<Record<string, string>> = {
   "detected": "tespit tarihi",
   ". This is observed candidate evidence, not proven business value.": ". Bu, gözlenen aday kanıtıdır; kanıtlanmış iş değeri değildir.",
   "Source evidence, observed values and limits": "Kaynak kanıtları, gözlenen değerler ve sınırlar",
+  "Send to…": "Gönder…",
+  "Preview this finding and choose a webhook or GitHub issue destination": "Bu bulguyu önizleyin ve bir webhook ya da GitHub issue hedefi seçin",
   "Human review revision": "İnsan inceleme sürümü",
   "priority,": "öncelik,",
   "effort": "emek",

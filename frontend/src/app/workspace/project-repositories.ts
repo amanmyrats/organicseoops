@@ -8,12 +8,26 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
 
 type Connection = { id: number; project_id: number; repository: string; repository_id: number; commit_sha: string;
   state: string; revision: number; expires_at: string; source_current: boolean; created_at: string;
-  purpose: string; can_report_revoked: boolean; revocation_evidence: string; permissions: { contents: string; metadata: string; pull_requests?: string } };
-type UnknownExchange = { id: number; repository: string; repository_id: number; commit_sha: string; purpose: string; can_report_revoked: boolean };
+  purpose: Purpose; can_report_revoked: boolean; revocation_evidence: string; permissions: Record<string, string> };
+type UnknownExchange = { id: number; repository: string; repository_id: number; commit_sha: string; purpose: Purpose; can_report_revoked: boolean };
 type Page = { project_id: number; method: string; can_manage: boolean; application_configured: boolean;
-  analysis_available: boolean; publication_configured: boolean; connections: Connection[]; next_before: number | null;
+  analysis_available: boolean; publication_configured: boolean; issues_configured: boolean; connections: Connection[]; next_before: number | null;
   unknown_exchanges: UnknownExchange[]; has_more_unknown: boolean };
+type Purpose = 'primary' | 'write' | 'issues';
 const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+/** Exactly the GitHub App permissions the server grants per purpose (`repository_oauth.PURPOSES`); anything else is refused. */
+const PURPOSE_PERMISSIONS: Readonly<Record<Purpose, Readonly<Record<string, string>>>> = {
+  primary: { contents: 'read', metadata: 'read' },
+  write: { contents: 'write', metadata: 'read', pull_requests: 'write' },
+  issues: { issues: 'write', metadata: 'read' },
+};
+const isPurpose = (value: unknown): value is Purpose => typeof value === 'string' && Object.hasOwn(PURPOSE_PERMISSIONS, value);
+const exactPermissions = (purpose: Purpose, value: unknown) => {
+  const expected = PURPOSE_PERMISSIONS[purpose];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const actual = value as Record<string, unknown>;
+  return Object.keys(actual).length === Object.keys(expected).length && Object.entries(expected).every(([key, level]) => actual[key] === level);
+};
 
 @Component({
   selector: 'app-project-repositories', imports: [RouterLink],
@@ -29,29 +43,37 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
       @if (message()) { <p role="status" [attr.lang]="textLanguage(message())">{{ t(message()) }}</p> }
       @if (page(); as data) {
         @if (!data.analysis_available) { <p>{{ t("Repository observations are disabled pending operator isolation configuration.") }}</p> }
-        @if (data.can_manage && data.application_configured) {
+        <p>{{ t("A third, separate Issues connection holds only Issues:write/Metadata:read and no code access. Send to task tools uses it to open one GitHub issue per manager-approved, previewed message, written as the person who connected it.") }}
+          <a [routerLink]="['/app/send-to', organizationId, projectId]">{{ t("Open Send to task tools") }}</a></p>
+        @if (data.can_manage && (data.application_configured || data.issues_configured)) {
           <form #consentForm (submit)="connect($event)">
             <label for="repository-purpose">{{ t("Connection purpose") }}</label>
             <select id="repository-purpose" name="purpose" (change)="choosePurpose($event)">
-              <option value="primary">{{ t("Read-only observations") }}</option>
-              <option value="write" [disabled]="!data.publication_configured">{{ t("Separately authorized reviewed branch and draft PR") }}</option>
+              <option value="primary" [disabled]="!data.application_configured" [selected]="purpose() === 'primary'">{{ t("Read-only observations") }}</option>
+              <option value="write" [disabled]="!data.application_configured || !data.publication_configured" [selected]="purpose() === 'write'">{{ t("Separately authorized reviewed branch and draft PR") }}</option>
+              <option value="issues" [disabled]="!data.issues_configured" [selected]="purpose() === 'issues'">{{ t("Open approved GitHub issues (no code access)") }}</option>
             </select>
             <label for="repository-name">{{ t("GitHub owner/repository") }}</label><input lang="" id="repository-name" name="repository" maxlength="140" required autocomplete="off">
             <label for="repository-id">{{ t("GitHub numeric repository ID") }}</label><input id="repository-id" name="repository_id" type="number" min="1" step="1" required>
             <p>{{ t("Use the repository's GitHub ID, not an installation or project ID. The callback verifies both name and ID; a redirect/rename does not silently change the selection.") }}</p>
-            <label for="repository-commit">{{ t("Exact commit SHA (40 lowercase hexadecimal characters)") }}</label><input lang="" id="repository-commit" name="commit_sha" minlength="40" maxlength="40" pattern="[0-9a-f]{40}" required autocomplete="off">
+            @if (purpose() !== 'issues') {
+              <label for="repository-commit">{{ t("Exact commit SHA (40 lowercase hexadecimal characters)") }}</label><input lang="" id="repository-commit" name="commit_sha" minlength="40" maxlength="40" pattern="[0-9a-f]{40}" required autocomplete="off">
+            } @else { <p>{{ t("No commit is selected: the Issues App cannot read code. GitHub must show issues enabled and the repository not archived.") }}</p> }
             <label><input name="acknowledge" type="checkbox" required> {{ purpose() === 'write'
               ? t("I authorize the separate publication App to write contents and create a draft PR for explicitly reviewed proposals based on this exact repository revision. I will separately approve each publication and review repository automation effects.")
+              : purpose() === 'issues'
+              ? t("I authorize the separate Issues App to open GitHub issues in this repository as me, only when a project manager approves an exact previewed message. It cannot read or change code.")
               : t("I am authorized to share this exact repository revision and authorize read-only access for this project.") }}</label>
-            <p>{{ t("Continue to GitHub to choose an account. Install the operator's matching read-only or publication GitHub App on the selected repository first. User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.") }}</p>
-            <button type="submit" [disabled]="busy() || loading()">{{ t("Continue to GitHub for") }} {{ purpose() === 'write' ? t("separate publication") : t("read-only") }} {{ t("consent") }}</button>
+            <p>{{ t("Continue to GitHub to choose an account. Install the operator's matching read-only, publication or Issues GitHub App on the selected repository first. User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.") }}</p>
+            <button type="submit" [disabled]="busy() || loading()">{{ t("Continue to GitHub for") }} {{ purpose() === 'write' ? t("separate publication") : purpose() === 'issues' ? t("issue creation") : t("read-only") }} {{ t("consent") }}</button>
           </form>
-        } @else if (!data.application_configured) { <p>{{ t("The platform operator has not configured the GitHub App yet.") }}</p> }
+        } @else if (!data.application_configured && !data.issues_configured) { <p>{{ t("The platform operator has not configured the GitHub App yet.") }}</p> }
+        @if (data.can_manage && !data.issues_configured) { <p>{{ t("The platform operator has not configured the GitHub Issues App, so issue creation is off.") }}</p> }
         <h2>{{ t("Repository connection history") }}</h2>
         <p>{{ t("Source status reflects the last consent proof and current local authority. Provider access, permissions and the exact commit must be rechecked before future code collection.") }}</p>
         <ul class="record-list">@for (row of data.connections; track row.id) {
-          <li>{{ t("Connection") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> {{ t("· repository ID") }} {{ row.repository_id }} · {{ row.state }} · {{ row.purpose === 'write' ? t("publication write scope") : t("read-only scope") }}
-            <p>{{ t("Commit") }} {{ row.commit_sha }}{{ t(". Credential expiry") }} {{ row.expires_at }}. {{ row.source_current ? t("Local source authority current") : t("Source use unavailable") }}.</p>
+          <li>{{ t("Connection") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> {{ t("· repository ID") }} {{ row.repository_id }} · {{ row.state }} · {{ scopeLabel(row.purpose) }}
+            <p>{{ commitText(row) }}{{ t(". Credential expiry") }} {{ row.expires_at }}. {{ row.source_current ? t("Local source authority current") : t("Source use unavailable") }}.</p>
             @if (row.revocation_evidence) { <p>{{ t("Revocation evidence:") }} {{ row.revocation_evidence }}.</p> }
             @if (data.can_manage && row.state !== 'revoked') {
               <p>{{ t("Disconnect disables local use and requests deletion of this connection's access token only. Refresh-token revocation remains unconfirmed until GitHub reports revoked authorization or you report completed revocation in GitHub settings. A failed or expired-token response stays pending.") }}</p>
@@ -73,7 +95,7 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
         <h2>{{ t("Unknown consent exchanges") }}</h2>
         <p>{{ t("An interrupted exchange is not presumed failed or repeated. Resolve it in the authorizing GitHub account before recording completed revocation.") }}</p>
         <ul class="record-list">@for (row of data.unknown_exchanges; track row.id) {
-          <li>{{ t("Consent") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> · {{ row.commit_sha }} · {{ row.purpose === 'write' ? t("publication write scope") : t("read-only scope") }}
+          <li>{{ t("Consent") }} {{ row.id }} · <span lang="">{{ row.repository }}</span> · @if (row.commit_sha) { {{ row.commit_sha }} · }{{ scopeLabel(row.purpose) }}
             @if (data.can_manage && row.can_report_revoked) {
               <form (submit)="report($event, row.id, true)">
                 <label><input name="confirmed" type="checkbox" required> {{ t("I completed remote revocation of this app's authorization in the authorizing GitHub account.") }}</label>
@@ -100,7 +122,13 @@ export class ProjectRepositories implements OnInit {
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly loading = signal(false); readonly busy = signal(false);
   readonly error = signal(''); readonly message = signal('');
-  readonly purpose = signal('primary');
+  readonly purpose = signal<Purpose>('primary');
+  commitText(row: Connection) {
+    return row.purpose === 'issues' ? this.t('No commit bound (no code access)') : `${this.t('Commit')} ${row.commit_sha}`;
+  }
+  scopeLabel(purpose: Purpose) {
+    return this.t(purpose === 'write' ? 'publication write scope' : purpose === 'issues' ? 'issue creation scope (no code access)' : 'read-only scope');
+  }
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Explicit repository connections')} — OrganicSEOOps`));
   }
@@ -133,36 +161,44 @@ export class ProjectRepositories implements OnInit {
       const response = await this.api.repositoryConnections(this.organizationId, this.projectId, before);
       if (!this.current(generation)) return;
       const data = response.body as unknown as Page;
-      const source = (row: UnknownExchange) => row && validId(row.id) && typeof row.repository === 'string'
-        && validId(row.repository_id) && typeof row.commit_sha === 'string' && /^[0-9a-f]{40}$/.test(row.commit_sha) && ['primary', 'write'].includes(row.purpose);
+      // An issues connection binds no commit (its App has no code access); the other two bind one exact commit.
+      const source = (row: UnknownExchange) => !!row && validId(row.id) && typeof row.repository === 'string'
+        && validId(row.repository_id) && isPurpose(row.purpose) && typeof row.commit_sha === 'string'
+        && (row.purpose === 'issues' ? row.commit_sha === '' : /^[0-9a-f]{40}$/.test(row.commit_sha));
       if (response.status !== 200 || data.project_id !== this.projectId || data.method !== 'github-readonly-consent-v1'
         || typeof data.can_manage !== 'boolean' || typeof data.application_configured !== 'boolean' || typeof data.analysis_available !== 'boolean'
-        || typeof data.publication_configured !== 'boolean'
+        || typeof data.publication_configured !== 'boolean' || typeof data.issues_configured !== 'boolean'
         || !Array.isArray(data.connections) || data.connections.length > 20
         || !data.connections.every((row) => source(row) && row.project_id === this.projectId
           && ['active', 'revocation_pending', 'revoked'].includes(row.state) && Number.isSafeInteger(row.revision) && row.revision >= 0
           && typeof row.source_current === 'boolean' && typeof row.can_report_revoked === 'boolean' && typeof row.expires_at === 'string'
-          && typeof row.revocation_evidence === 'string' && row.permissions?.metadata === 'read'
-          && (row.purpose === 'write' ? row.permissions.contents === 'write' && row.permissions.pull_requests === 'write' : row.permissions.contents === 'read'))
+          && typeof row.revocation_evidence === 'string' && exactPermissions(row.purpose, row.permissions))
         || !Array.isArray(data.unknown_exchanges) || data.unknown_exchanges.length > 20
         || !data.unknown_exchanges.every((row) => source(row) && typeof row.can_report_revoked === 'boolean')
         || typeof data.has_more_unknown !== 'boolean' || data.next_before !== null && !validId(data.next_before)) throw new Error();
       this.page.set(data);
+      this.purpose.set(data.application_configured ? 'primary' : 'issues');
     } catch { if (this.current(generation)) this.error.set('Repository connections unavailable. Refresh current project access.'); }
     finally { if (this.current(generation)) this.loading.set(false); }
   }
   async connect(event: Event) {
     event.preventDefault();
-    if (this.busy() || document.hidden || !this.page()?.can_manage || !this.page()?.application_configured) return;
+    const page = this.page();
+    if (this.busy() || document.hidden || !page?.can_manage || !(page.application_configured || page.issues_configured)) return;
     const form = new FormData(event.target as HTMLFormElement);
     const generation = this.generation; this.busy.set(true); this.error.set('');
     try {
-      const write = form.get('purpose') === 'write';
-      if (write && !this.page()?.publication_configured) throw new Error();
-      const response = await this.api.repositoryConsent(this.organizationId, this.projectId, {
-        repository: String(form.get('repository') ?? ''), repository_id: Number(form.get('repository_id')),
-        commit_sha: String(form.get('commit_sha') ?? ''),
-        [write ? 'acknowledge_branch_pull_request_access' : 'acknowledge_read_only_access']: form.get('acknowledge') === 'on' }, write);
+      const purpose = form.get('purpose');
+      if (!isPurpose(purpose) || !(purpose === 'write' ? page.application_configured && page.publication_configured
+        : purpose === 'issues' ? page.issues_configured : page.application_configured)) throw new Error();
+      const repository = String(form.get('repository') ?? ''), repositoryId = Number(form.get('repository_id'));
+      const acknowledged = form.get('acknowledge') === 'on';
+      const response = purpose === 'issues'
+        ? await this.api.repositoryIssuesConsent(this.organizationId, this.projectId, {
+          repository, repository_id: repositoryId, acknowledge_issue_creation_access: acknowledged })
+        : await this.api.repositoryConsent(this.organizationId, this.projectId, {
+          repository, repository_id: repositoryId, commit_sha: String(form.get('commit_sha') ?? ''),
+          [purpose === 'write' ? 'acknowledge_branch_pull_request_access' : 'acknowledge_read_only_access']: acknowledged }, purpose === 'write');
       if (!this.current(generation)) return;
       if ([401, 403, 404].includes(response.status)) { this.clear(); this.error.set('Private connection data cleared. Refresh current project authority.'); return; }
       if (response.status !== 200 || response.body['project_id'] !== this.projectId || typeof response.body['authorization_url'] !== 'string') throw new Error();
@@ -174,7 +210,8 @@ export class ProjectRepositories implements OnInit {
     finally { if (this.current(generation)) this.busy.set(false); }
   }
   choosePurpose(event: Event) {
-    this.purpose.set((event.target as HTMLSelectElement).value);
+    const value = (event.target as HTMLSelectElement).value;
+    this.purpose.set(isPurpose(value) ? value : 'primary');
     const input = this.consentForm?.nativeElement.elements.namedItem('acknowledge');
     if (input instanceof HTMLInputElement) input.checked = false;
   }
@@ -234,7 +271,16 @@ const repositoriesTurkish: Readonly<Record<string, string>> = {
   "Exact commit SHA (40 lowercase hexadecimal characters)": "Kesin commit SHA değeri (40 küçük onaltılık karakter)",
   "I authorize the separate publication App to write contents and create a draft PR for explicitly reviewed proposals based on this exact repository revision. I will separately approve each publication and review repository automation effects.": "Ayrı yayımlama uygulamasına, bu kesin depo sürümüne dayanan ve açıkça incelenmiş öneriler için içerik yazma ve taslak PR oluşturma yetkisi veriyorum. Her yayımlamayı ayrıca onaylayacak ve depo otomasyonunun etkilerini inceleyeceğim.",
   "I am authorized to share this exact repository revision and authorize read-only access for this project.": "Bu kesin depo sürümünü paylaşmaya yetkiliyim ve bu proje için salt okunur erişime izin veriyorum.",
-  "Continue to GitHub to choose an account. Install the operator's matching read-only or publication GitHub App on the selected repository first. User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.": "Hesap seçmek için GitHub'a devam edin. Önce operatörün uygun salt okunur veya yayımlama GitHub App uygulamasını seçili depoya kurun. Kullanıcı kimlik bilgilerinin süresi sekiz saat içinde dolar ve otomatik yenilenmez. Sürenin dolması kullanımı durdurur, ancak uzaktaki yetkinin iptal edildiğini doğrulamaz.",
+  "A third, separate Issues connection holds only Issues:write/Metadata:read and no code access. Send to task tools uses it to open one GitHub issue per manager-approved, previewed message, written as the person who connected it.": "Üçüncü ve ayrı bir Issues bağlantısı yalnızca Issues:write/Metadata:read iznine sahiptir ve koda erişemez. Görev araçlarına gönderme özelliği, yöneticinin onayladığı ve önizlenen her mesaj için bu bağlantıyla tek bir GitHub issue açar; issue, bağlantıyı kuran kişi adına yazılır.",
+  "Open Send to task tools": "Görev araçlarına gönder ekranını aç",
+  "Open approved GitHub issues (no code access)": "Onaylanan GitHub issue'larını aç (kod erişimi yok)",
+  "No commit is selected: the Issues App cannot read code. GitHub must show issues enabled and the repository not archived.": "Commit seçilmez: Issues uygulaması kodu okuyamaz. GitHub'da issue'lar açık olmalı ve depo arşivlenmiş olmamalıdır.",
+  "I authorize the separate Issues App to open GitHub issues in this repository as me, only when a project manager approves an exact previewed message. It cannot read or change code.": "Ayrı Issues uygulamasına, yalnızca bir proje yöneticisi önizlenen kesin bir mesajı onayladığında bu depoda benim adıma GitHub issue açma yetkisi veriyorum. Uygulama kodu okuyamaz ve değiştiremez.",
+  "issue creation": "issue oluşturma",
+  "The platform operator has not configured the GitHub Issues App, so issue creation is off.": "Platform operatörü GitHub Issues uygulamasını yapılandırmadığı için issue oluşturma kapalı.",
+  "issue creation scope (no code access)": "issue oluşturma kapsamı (kod erişimi yok)",
+  "No commit bound (no code access)": "Bağlı commit yok (kod erişimi yok)",
+  "Continue to GitHub to choose an account. Install the operator's matching read-only, publication or Issues GitHub App on the selected repository first. User credentials expire within eight hours and are not refreshed automatically. Expiry stops use but does not confirm remote grant revocation.": "Hesap seçmek için GitHub'a devam edin. Önce operatörün uygun salt okunur, yayımlama veya Issues GitHub App uygulamasını seçili depoya kurun. Kullanıcı kimlik bilgilerinin süresi sekiz saat içinde dolar ve otomatik yenilenmez. Sürenin dolması kullanımı durdurur, ancak uzaktaki yetkinin iptal edildiğini doğrulamaz.",
   "Continue to GitHub for": "GitHub'a devam et:",
   "separate publication": "ayrı yayımlama",
   "read-only": "salt okunur",

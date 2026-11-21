@@ -208,3 +208,17 @@ class HumanActionTests(TransactionTestCase):
         self.assertEqual(viewer.get(path).status_code, 200)
         self.assertEqual(viewer.post(path, data=json.dumps(assigned), content_type="application/json").status_code, 403)
         self.assertEqual(ActionReview.objects.filter(project=self.project).count(), 3)
+
+    def test_action_list_names_the_current_revision_record_for_send_to(self):
+        proposed = self.event()
+        client = Client()
+        client.force_login(self.owner)
+        url = f"/api/organizations/{self.project.organization_id}/projects/{self.project.pk}/actions/"
+        self.assertEqual([row["action_review_id"] for row in client.get(url).json()["actions"]], [proposed.pk])
+        accepted = self.event(request_key="action-review-002", action_id=proposed.action_id,
+                              expected_revision=1, state="accepted")
+        self.assertNotEqual(accepted.pk, proposed.pk)
+        rows = client.get(url).json()["actions"]
+        self.assertEqual([(row["action_review_id"], row["revision"]) for row in rows], [(accepted.pk, 2)])
+        history = client.get(f"{url}{proposed.action_id}/").json()["history"]
+        self.assertEqual([row["action_review_id"] for row in history], [accepted.pk, proposed.pk])

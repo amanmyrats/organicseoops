@@ -575,6 +575,10 @@ body {
 .back-link > a::before { content: "←"; transition: transform var(--duration) var(--ease); }
 .back-link > a:hover { color: var(--color-link); }
 .back-link > a:hover::before { transform: translateX(-2px); }
+/* "Send to…" entry point on finding and action rows (C11.1d2). */
+.send-to-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); font-size: var(--text-sm); }
+.send-to-link > a { font-weight: var(--weight-semibold); }
+.send-to-hint { color: var(--color-text-muted); }
 
 /* ---------- Cards and panels ---------- */
 .card, .workspace-panel, .scope-summary, .scope-selectors, .project-context, .account-card {

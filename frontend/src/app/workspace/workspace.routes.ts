@@ -75,6 +75,7 @@ export const workspaceRoutes: Routes = [
   { path: 'jobs/:organizationId/:projectId', title: 'Diagnostic jobs — OrganicSEOOps', loadComponent: () => import('./job-dashboard').then((m) => m.JobDashboard) },
   { path: 'jobs/:organizationId/:projectId/:jobId', title: 'Diagnostic job progress — OrganicSEOOps', loadComponent: () => import('./job-dashboard').then((m) => m.JobDashboard) },
   { path: 'intent/:organizationId/:projectId', title: 'Source-aware intent mapping — OrganicSEOOps', loadComponent: () => import('./intent-mapping').then((m) => m.IntentMapping) },
+  { path: 'send-to/:organizationId/:projectId', title: 'Send to task tools — OrganicSEOOps', loadComponent: () => import('./project-send-to').then((m) => m.ProjectSendTo) },
   { path: 'actions/:organizationId/:projectId', title: 'Human SEO action history — OrganicSEOOps', loadComponent: () => import('./action-workflow').then((m) => m.ActionWorkflow) },
   { path: 'outcomes/:organizationId/:projectId/:actionId', title: 'Source-limited action outcomes — OrganicSEOOps', loadComponent: () => import('./action-outcomes').then((m) => m.ActionOutcomes) },
   { path: 'local/:organizationId/:projectId', title: 'Manual local business review — OrganicSEOOps', loadComponent: () => import('./local-assessment').then((m) => m.LocalAssessment) },
