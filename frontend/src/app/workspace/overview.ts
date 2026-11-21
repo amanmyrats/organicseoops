@@ -187,7 +187,8 @@ const overviewTurkish: Record<string, string> = {
   "Your organization access changed. The active context was refreshed.": "Kuruluş erişiminiz değişti. Etkin bağlam yenilendi.",
 };
 
-const allTurkish: Record<string, string> = { ...overviewTurkish, ...organizerTurkish };
+const allTurkish: Record<string, string> = { ...overviewTurkish, ...organizerTurkish,
+  "Keyword lists and portfolios": "Anahtar kelime listeleri ve portföyler" };
 
 @Component({
   selector: 'app-overview',
@@ -386,6 +387,7 @@ const allTurkish: Record<string, string> = { ...overviewTurkish, ...organizerTur
               }
             </ul>
           }
+          <p class="ov-hint ov-lists-link"><a [routerLink]="['/app/lists', activeOrganization()!.id]">{{ t("Keyword lists and portfolios") }}</a></p>
           @if (canManageProjects()) {
           <details class="ov-add" [open]="!projects().length">
           <summary class="button-link secondary-button">{{ t("Add project") }}</summary>

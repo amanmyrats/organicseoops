@@ -242,7 +242,7 @@ Medium:
   - a change log with alerts;
   - revert only after human approval;
   - a review inbox with AI-drafted replies sent only after approval.
-- [ ] CI-17 Cross-project organisation: folders, starred items, organization-shared keyword lists and portfolios, aggregating only projects the user can access.
+- [x] CI-17 Cross-project organisation: folders, starred items, organization-shared keyword lists and portfolios, aggregating only projects the user can access.
 
 Low:
 - [ ] CI-18 Geographic grid local-rank heatmap (DataForSEO Maps), opt-in with a budget cap:

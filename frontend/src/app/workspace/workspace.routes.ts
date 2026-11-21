@@ -48,6 +48,7 @@ export const workspaceRoutes: Routes = [
   { path: 'competitor-suggestions/:organizationId/:projectId', title: 'Competitor suggestions — OrganicSEOOps', loadComponent: () => import('./competitor-suggestions').then((m) => m.CompetitorSuggestions) },
   { path: 'visibility/:organizationId/:projectId', title: 'API-only visibility prompt methodology — OrganicSEOOps', loadComponent: () => import('./visibility-prompts').then((m) => m.VisibilityPrompts) },
   { path: 'youtube/:organizationId/:projectId', title: 'Separate YouTube public-video search — OrganicSEOOps', loadComponent: () => import('./project-youtube').then((m) => m.ProjectYouTube) },
+  { path: 'lists/:organizationId', title: 'Keyword lists and portfolios — OrganicSEOOps', loadComponent: () => import('./organization-lists').then((m) => m.OrganizationLists) },
   { path: '', pathMatch: 'full', title: 'Organization and project context — OrganicSEOOps', loadComponent: () => import('./overview').then((m) => m.Overview) },
   { path: 'onboarding/:organizationId/:projectId', title: 'Setup and sources — OrganicSEOOps', loadComponent: () => import('./project-onboarding').then((m) => m.ProjectOnboarding) },
   { path: 'search-console/:organizationId/:projectId', title: 'Google Search Console — OrganicSEOOps', data: { panel: 'search-console' }, loadComponent: () => import('./project-onboarding').then((m) => m.ProjectOnboarding) },

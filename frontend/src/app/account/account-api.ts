@@ -1074,6 +1074,43 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/project-organizer/projects/${projectId}/`, 'PUT', placement);
   }
 
+  /** C17.2d: organization-shared keyword lists (keyword text only) and portfolios (named project groups). */
+  keywordLists(organizationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/keyword-lists/`);
+  }
+
+  saveKeywordList(organizationId: number, listId: number | null, body: { name?: string; keywords?: string[] }) {
+    return listId === null
+      ? this.request(`${environment.apiBase}/organizations/${organizationId}/keyword-lists/`, 'POST', body)
+      : this.request(`${environment.apiBase}/organizations/${organizationId}/keyword-lists/${listId}/`, 'PATCH', body);
+  }
+
+  deleteKeywordList(organizationId: number, listId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/keyword-lists/${listId}/`, 'DELETE');
+  }
+
+  applyKeywordList(organizationId: number, projectId: number, body: { list_id: number; location_code: number; language_code: string; device: string }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/apply-keyword-list/`, 'POST', body);
+  }
+
+  portfolios(organizationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/portfolios/`);
+  }
+
+  savePortfolio(organizationId: number, portfolioId: number | null, body: { name?: string; project_ids?: number[] }) {
+    return portfolioId === null
+      ? this.request(`${environment.apiBase}/organizations/${organizationId}/portfolios/`, 'POST', body)
+      : this.request(`${environment.apiBase}/organizations/${organizationId}/portfolios/${portfolioId}/`, 'PATCH', body);
+  }
+
+  deletePortfolio(organizationId: number, portfolioId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/portfolios/${portfolioId}/`, 'DELETE');
+  }
+
+  portfolioSummary(organizationId: number, portfolioId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/portfolios/${portfolioId}/summary/`);
+  }
+
   createProject(
     organizationId: number,
     name: string,
