@@ -9,6 +9,7 @@ from .backlink_broken import project_backlink_broken, project_backlink_broken_fi
 from .backlink_anchors import project_backlink_anchors
 from .backlink_changes import project_backlink_changes
 from .traffic_estimate_api import project_traffic
+from .domain_snapshot_api import project_domain_snapshot
 
 from .competitor_date_candidate_api import project_competitor_date_candidates
 from .competitor_api import project_competitor_date_candidate_comparison, project_competitor_headings_structure
@@ -119,6 +120,8 @@ urlpatterns = [
          name="project-backlink-link-gap"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/", project_traffic, name="project-traffic-estimates"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/jobs/<int:job_id>/", project_traffic, name="project-traffic-estimate-job"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/domain-snapshot/", project_domain_snapshot,
+         name="project-domain-snapshot"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keywords/", project_keywords, name="project-keywords"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keywords/jobs/<int:job_id>/", project_keywords, name="project-keyword-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/serp/", project_serp, name="project-serp"),
