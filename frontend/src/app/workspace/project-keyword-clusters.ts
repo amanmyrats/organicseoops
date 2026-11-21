@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { briefQuery, trackQuery } from './keyword-handoff';
 import { ClusterChoice, KeywordClusterReviews } from './keyword-cluster-reviews';
 
 const METHOD = 'keyword-clusters-v1';
@@ -243,6 +244,12 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
                           }
                         </details>
                       }
+
+                      <div class="kc-handoffs" role="group" [attr.aria-label]="t('Next steps for this cluster')">
+                        <a class="button-secondary button-small" [routerLink]="['/app/briefs', organizationId, projectId]" [queryParams]="briefQuery(cluster)">{{ t("Start a content brief") }}</a>
+                        <a class="button-secondary button-small" [routerLink]="['/app/rank-tracking', organizationId, projectId]" [queryParams]="trackQuery(market, cluster)">{{ t("Track these keywords") }}</a>
+                      </div>
+                      <p class="field-help">{{ t("Both links only prefill a form on the next page; nothing is saved until you submit it there.") }}</p>
                     </article>
                   </li>
                 }
@@ -274,6 +281,8 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
                   <li><span lang="">{{ item.keyword }}</span> · {{ t("Location") }} {{ item.location_code }} · <span lang="en">{{ item.language_code }}</span> · {{ t(deviceLabel(item.device)) }}</li>
                 }
               </ul>
+              <p class="field-help">{{ t("They are already tracked. Rank tracking shows whether the schedule is on and when they are next sampled.") }}
+                <a [routerLink]="['/app/rank-tracking', organizationId, projectId]">{{ t("Open rank tracking") }}</a></p>
               @if (data.not_sampled_total > data.not_sampled.length) {
                 <p class="field-help">{{ t("Shown") }}: {{ data.not_sampled.length }} / {{ data.not_sampled_total }}</p>
               }
@@ -315,6 +324,7 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
     .kc-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
     .kc-roles, .kc-urls { display: grid; gap: var(--space-1); margin: 0; padding-inline-start: var(--space-5); overflow-wrap: anywhere; }
     .kc-hub { margin-inline-start: var(--space-2); }
+    .kc-handoffs { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
     table { width: 100%; }
     th[scope="row"] { min-width: 10rem; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
     td { font-variant-numeric: tabular-nums; }
@@ -407,6 +417,11 @@ export class ProjectKeywordClusters implements OnInit {
     }
   }
 
+  /** C13.3c: link parameters only; the brief and the tracked keyword are saved by the person on the next page. */
+  briefQuery(cluster: Cluster) { return briefQuery(cluster.hub.keyword, cluster.members.map((member) => member.keyword)); }
+  trackQuery(market: Market, cluster: Cluster) {
+    return trackQuery([cluster.hub.keyword, ...cluster.members.map((member) => member.keyword)], market);
+  }
   marketKey(market: Market) { return `${market.location_code}/${market.language_code}/${market.device}`; }
   deviceLabel(value: string) { return DEVICE_LABELS[value] ?? value; }
   presetLabel(value: string) { return PRESET_LABELS[value] ?? value; }
@@ -508,6 +523,9 @@ export const keywordClustersTurkish: Readonly<Record<string, string>> = {
   'Keywords in this cluster': 'Bu kümedeki anahtar kelimeler', 'Keyword': 'Anahtar kelime', 'Shared pages with the hub': 'Merkezle ortak sayfalar',
   'Difficulty': 'Zorluk', 'CPC (USD)': 'TBM (USD)', 'Your site in top 10': 'Siteniz ilk 10’da', 'Provider data from': 'Sağlayıcı verisi tarihi',
   'Hub': 'Merkez', 'Yes': 'Evet', 'No': 'Hayır',
+  'Next steps for this cluster': 'Bu küme için sonraki adımlar', 'Start a content brief': 'İçerik özeti başlat', 'Track these keywords': 'Bu anahtar kelimeleri takip et',
+  'Both links only prefill a form on the next page; nothing is saved until you submit it there.': 'İki bağlantı da yalnızca sonraki sayfadaki bir formu doldurur; orada siz göndermeden hiçbir şey kaydedilmez.',
+  'They are already tracked. Rank tracking shows whether the schedule is on and when they are next sampled.': 'Bunlar zaten takipte. Sıralama takibi, takvimin açık olup olmadığını ve bir sonraki örneklemenin ne zaman yapılacağını gösterir.',
   'Keywords with too few results to group': 'Gruplanamayacak kadar az sonucu olan anahtar kelimeler',
   'Their stored search result has fewer pages than the shared-pages setting, so they cannot match any other keyword.':
     'Saklanan arama sonuçlarında ortak sayfa ayarından daha az sayfa var; bu yüzden başka hiçbir anahtar kelimeyle eşleşemezler.',

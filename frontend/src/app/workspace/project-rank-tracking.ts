@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { TrackSuggestion, readTrackSuggestion } from './keyword-handoff';
 import { RankTrackingAlerts } from './rank-tracking-alerts';
 import { RankTrackingCampaign } from './rank-tracking-campaign';
 import { RankTrackingHistory } from './rank-tracking-history';
@@ -53,7 +54,7 @@ export type Settings = { campaign: Campaign | null; keywords: TrackedKeyword[]; 
           [keywords]="data.keywords" [markets]="data.markets" />
         <app-rank-tracking-keywords [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [canManage]="canManage()" [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits"
-          (changed)="reload()" />
+          [suggestion]="suggestion()" (changed)="reload()" />
         @if (canManage()) {
           <app-rank-tracking-import [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
             [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits" (changed)="reload()" />
@@ -73,6 +74,8 @@ export class ProjectRankTracking implements OnInit {
   readonly error = signal('');
   readonly settings = signal<Settings | null>(null);
   readonly role = signal('');
+  /** C13.3c: keywords from a keyword cluster; they only prefill the add form. */
+  readonly suggestion = signal<TrackSuggestion | null>(null);
   readonly canManage = computed(() => ['owner', 'admin'].includes(this.role()));
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
@@ -85,6 +88,7 @@ export class ProjectRankTracking implements OnInit {
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
       this.settings.set(null); this.role.set('');
+      this.suggestion.set(readTrackSuggestion(this.route.snapshot.queryParamMap));
       void this.load();
     });
   }

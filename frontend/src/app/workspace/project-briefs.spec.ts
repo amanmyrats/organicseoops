@@ -23,7 +23,8 @@ function context(role: unknown): ApiResult {
   return { status: 200, body: { project: { id: 9, organization_id: 7, name: 'Synthetic project', role } } };
 }
 
-async function screen(preference: ApiResult | Error = { status: 200, body: { language: 'en', current_ui_language: 'en', current_email_language: 'en' } }) {
+async function screen(preference: ApiResult | Error = { status: 200, body: { language: 'en', current_ui_language: 'en', current_email_language: 'en' } },
+                      query: Record<string, string | string[]> = {}) {
   const api = {
     productLanguage: vi.fn(async (): Promise<ApiResult> => { if (preference instanceof Error) throw preference; return preference; }),
     projectOnboarding: vi.fn(async (): Promise<ApiResult> => context('member')),
@@ -37,11 +38,69 @@ async function screen(preference: ApiResult | Error = { status: 200, body: { lan
     createProjectBrief: vi.fn(),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ organizationId: '7', projectId: '9' })) } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ organizationId: '7', projectId: '9' })),
+      snapshot: { queryParamMap: convertToParamMap(query) } } }] });
   const fixture = TestBed.createComponent(ProjectBriefs); fixture.detectChanges();
   await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false)); fixture.detectChanges();
   return { api, fixture, component: fixture.componentInstance };
 }
+
+describe('Brief hand-off from a keyword cluster', () => {
+  const field = (form: HTMLFormElement, name: string) => form.elements.namedItem(name) as HTMLTextAreaElement;
+  const tidy = (node: Element | null) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+  it('prefills the first title and the angle as editable text and saves nothing until the form is submitted', async () => {
+    const { api, fixture } = await screen(undefined, { hub: '  running   shoes ', keyword: ['best running shoes', 'RUNNING shoes', 'trail shoes', ' '] });
+    try {
+      const form = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+      expect(field(form, 'title_options').value).toBe('running shoes');
+      expect(field(form, 'angle').value).toBe('Cover the keyword group “running shoes” with its related searches: best running shoes, trail shoes.');
+      expect(field(form, 'outline').value).toBe('');
+      expect(tidy(form.querySelector('[role="status"]'))).toContain('Started from the keyword cluster running shoes');
+      expect(api.createProjectBrief).not.toHaveBeenCalled();
+    } finally { fixture.destroy(); }
+  });
+
+  it('clears the prefill after a saved brief and ignores an unusable hand-off', async () => {
+    const { api, fixture, component } = await screen(undefined, { hub: 'running shoes' });
+    try {
+      const form = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+      expect(field(form, 'angle').value).toBe('Cover the search “running shoes”.');
+      field(form, 'research_job_id').value = '72'; field(form, 'action_id').value = component.actions()[0].action_id;
+      field(form, 'outline').value = 'Heading';
+      api.createProjectBrief.mockResolvedValue({ status: 201, body: { project_id: 9, brief } });
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(api.createProjectBrief).toHaveBeenCalledOnce());
+      expect(api.createProjectBrief.mock.calls[0][2]).toMatchObject({ title_options: ['running shoes'], angle: 'Cover the search “running shoes”.' });
+      await vi.waitFor(() => expect(component.suggestion()).toBeNull());
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('form [role="status"]')).toBeNull();
+    } finally { fixture.destroy(); }
+    const unusable: Record<string, string | string[]>[] = [{}, { hub: ' ' }, { hub: 'x'.repeat(161) }, { keyword: ['trail shoes'] }];
+    for (const query of unusable) {
+      TestBed.resetTestingModule();
+      const second = await screen(undefined, query);
+      try {
+        const form = second.fixture.nativeElement.querySelector('form') as HTMLFormElement;
+        expect(second.component.suggestion(), JSON.stringify(query)).toBeNull();
+        expect(field(form, 'title_options').value).toBe(''); expect(field(form, 'angle').value).toBe('');
+      } finally { second.fixture.destroy(); }
+    }
+  });
+
+  it('words the starting angle and notice in Turkish and keeps long keyword lists within 500 characters', async () => {
+    const many = Array.from({ length: 12 }, (_, index) => `keyword ${index} ${'x'.repeat(120)}`);
+    const { fixture, component } = await screen({ status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } },
+      { hub: 'koşu ayakkabısı', keyword: many });
+    try {
+      const form = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+      expect(field(form, 'angle').value.startsWith('“koşu ayakkabısı” anahtar kelime grubunu')).toBe(true);
+      expect(Array.from(field(form, 'angle').value).length).toBeLessThanOrEqual(500);
+      expect(component.suggestion()?.keywords).toHaveLength(10);
+      expect(tidy(form.querySelector('[role="status"]'))).toContain('Başlangıç noktası anahtar kelime kümesi koşu ayakkabısı');
+    } finally { fixture.destroy(); }
+  });
+});
 
 describe('Current private brief creation authority and resources', () => {
   it('offers only positive scalar completed research choices for private briefs', async () => {

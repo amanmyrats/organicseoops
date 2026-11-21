@@ -1,6 +1,7 @@
 import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, EventEmitter, Output, computed, input, signal } from '@angular/core';
 import { AccountApi } from '../account/account-api';
+import type { TrackSuggestion } from './keyword-handoff';
 import type { Actor, Limits, Markets, TrackedKeyword } from './project-rank-tracking';
 
 const DEVICES: Record<string, string> = { desktop: 'Desktop', mobile: 'Mobile' };
@@ -76,6 +77,20 @@ const LANGUAGE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
         @if (keywords().length >= limits().max_keywords) {
           <p class="field-help">{{ t("This project tracks the most keywords allowed. Stop tracking one to add another.") }}</p>
         } @else {
+          @if (pending().length) {
+            <section class="rtk-suggest" aria-labelledby="rtk-suggest-title">
+              <h3 id="rtk-suggest-title">{{ t("Suggested from a keyword cluster") }}</h3>
+              <p class="field-help">{{ t("These keywords are not tracked yet for") }} {{ t("location") }} {{ suggestion()?.location_code }} · <span lang="en">{{ suggestion()?.language_code }}</span> · {{ t(deviceLabel(suggestion()?.device ?? '')) }}.
+                {{ t("Choosing one only fills the form below; nothing is added until you submit it.") }}</p>
+              <ul class="rtk-suggest-list">
+                @for (item of pending(); track item) {
+                  <li><span lang="">{{ item }}</span>
+                    <button type="button" class="secondary-button button-small" [disabled]="busy()" (click)="useSuggestion(item)"
+                      [attr.aria-label]="t('Fill the form with') + ' ' + item">{{ t("Fill the form") }}</button></li>
+                }
+              </ul>
+            </section>
+          }
           <form class="rtk-form" aria-labelledby="rtk-add-title" (submit)="$event.preventDefault(); add()">
             <h3 id="rtk-add-title">{{ t("Add a keyword") }}</h3>
             <div class="field">
@@ -149,6 +164,10 @@ const LANGUAGE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
     .rtk-form > *, .rtk-form .field { margin: 0; } .rtk-form h3 { font-size: var(--text-base); }
     .rtk-form :is(select, input) { width: 100%; max-width: 100%; }
     .rtk-fields { display: flex; flex-wrap: wrap; gap: var(--space-3); } .rtk-fields .field { flex: 1 1 11rem; min-width: 0; }
+    .rtk-suggest { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+    .rtk-suggest > * { margin: 0; } .rtk-suggest h3 { font-size: var(--text-base); }
+    .rtk-suggest-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+    .rtk-suggest-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); overflow-wrap: anywhere; }
     .rtk-confirm { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
     .rtk-confirm > * { margin: 0; }
   `,
@@ -161,6 +180,16 @@ export class RankTrackingKeywords {
   readonly keywords = input<TrackedKeyword[]>([]);
   readonly markets = input<Markets | null>(null);
   readonly limits = input.required<Limits>();
+  /** C13.3c: keywords of one keyword cluster and its market, from the page's query string (already cleaned). */
+  readonly suggestion = input<TrackSuggestion | null>(null);
+  /** The suggested keywords that are not tracked for that market and device yet. */
+  readonly pending = computed(() => {
+    const suggestion = this.suggestion();
+    if (!suggestion) return [];
+    const tracked = new Set(this.keywords().filter((item) => item.location_code === suggestion.location_code
+      && item.language_code === suggestion.language_code && item.device === suggestion.device).map((item) => item.keyword.toLowerCase()));
+    return suggestion.keywords.filter((item) => !tracked.has(item.toLowerCase()));
+  });
   /** A keyword was added, changed or removed: the parent reads the settings again. */
   @Output() readonly changed = new EventEmitter<void>();
   readonly busy = signal(false);
@@ -191,6 +220,16 @@ export class RankTrackingKeywords {
     if (tags.length > limits.max_tags) return 'Use fewer tags: the limit is shown under the field.';
     if (tags.some((item) => item.length > limits.max_tag_length)) return 'Shorten each tag to the length shown under the field.';
     return tags;
+  }
+
+  /** Fills the add form with one suggested keyword and its market; the person still submits it. */
+  useSuggestion(keyword: string) {
+    const suggestion = this.suggestion();
+    if (!suggestion || this.busy()) return;
+    this.keyword.set(keyword); this.location.set(String(suggestion.location_code)); this.languageCode.set(suggestion.language_code);
+    if (this.limits().devices.includes(suggestion.device)) this.device.set(suggestion.device);
+    this.message.set(''); this.formError.set('');
+    this.focusLater('rtk-keyword');
   }
 
   async add() {
@@ -317,6 +356,10 @@ export class RankTrackingKeywords {
 
 export const keywordsTurkish: Readonly<Record<string, string>> = {
   'Tracked keywords': 'Takip edilen anahtar kelimeler',
+  'Suggested from a keyword cluster': 'Bir anahtar kelime kümesinden öneriler',
+  'These keywords are not tracked yet for': 'Bu anahtar kelimeler henüz şunun için takip edilmiyor:',
+  'Choosing one only fills the form below; nothing is added until you submit it.': 'Birini seçmek yalnızca aşağıdaki formu doldurur; siz göndermeden hiçbir şey eklenmez.',
+  'Fill the form': 'Formu doldur', 'Fill the form with': 'Formu şununla doldur:',
   'Market not reviewed': 'Pazar incelenmedi',
   'The platform has not reviewed this location and language, so this keyword is never requested and costs nothing.': 'Platform bu konum ve dili incelemedi; bu yüzden bu anahtar kelime hiçbir zaman istenmez ve maliyet oluşturmaz.',
   'Market not checked: search result collection is unavailable.': 'Pazar kontrol edilmedi: arama sonucu toplama kullanılamıyor.',

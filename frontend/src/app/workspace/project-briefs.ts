@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
+import { BriefSuggestion, briefAngle, readBriefSuggestion } from './keyword-handoff';
 
 type Brief = { id: number; project_id: number; research_job_id: number; action_review_id: number;
   created_at: string; size_bytes: number; sha256: string; review_state: string };
@@ -81,7 +82,9 @@ const projectBriefsTurkish: Record<string, string> = {
   "Use current sources, 1–160 characters per draft line, a 1–500 character angle, up to 320 for the meta description and 240 for the desired action.": "Güncel kaynaklar kullanın; her taslak satırı 1–160, yaklaşım 1–500, meta açıklaması en fazla 320 ve istenen eylem en fazla 240 karakter olmalıdır.",
   "Private unapproved brief saved; sources and claims still require human verification.": "Özel, onaylanmamış içerik özeti kaydedildi; kaynaklar ve iddialar hâlâ insan doğrulaması gerektirir.",
   "Brief outcome unavailable. Refresh history before creating another revision.": "İçerik özeti sonucu kullanılamıyor. Başka bir sürüm oluşturmadan önce geçmişi yenileyin.",
-  "Private brief unavailable or its integrity/permission changed.": "Özel içerik özeti kullanılamıyor veya bütünlüğü/izni değişti."
+  "Started from the keyword cluster": "Başlangıç noktası anahtar kelime kümesi",
+  ". The first title and the angle are only a starting point: edit them, choose the research and action, then save.": ". İlk başlık ve yaklaşım yalnızca bir başlangıç noktasıdır: bunları düzenleyin, araştırmayı ve eylemi seçin, sonra kaydedin.",
+  "Private brief unavailable or its integrity/permission changed.":"Özel içerik özeti kullanılamıyor veya bütünlüğü/izni değişti."
 };
 
 @Component({
@@ -100,6 +103,9 @@ const projectBriefsTurkish: Record<string, string> = {
           @if (!research().length || !actions().length) { <p>{{ t("First collect research with an interpretation and accept a human action. Incomplete sources cannot support a new brief.") }}</p> }
           @else {
             <form (submit)="create($event)">
+              @if (suggestion(); as start) {
+                <p role="status" class="field-help">{{ t("Started from the keyword cluster") }} <strong lang="">{{ start.hub }}</strong>{{ t(". The first title and the angle are only a starting point: edit them, choose the research and action, then save.") }}</p>
+              }
               <label for="brief-research">{{ t("Research job") }}</label>
               <select lang="" id="brief-research" name="research_job_id" required>
                 <option value="" [attr.lang]="uiLanguage()">{{ t("Select source-linked research") }}</option>
@@ -115,9 +121,9 @@ const projectBriefsTurkish: Record<string, string> = {
                 }
               </select>
               <label for="brief-titles">{{ t("Title options (1–3, one per line)") }}</label>
-              <textarea lang="" id="brief-titles" name="title_options" rows="3" maxlength="962" required></textarea>
+              <textarea lang="" id="brief-titles" name="title_options" rows="3" maxlength="962" required [value]="suggestion()?.hub ?? ''"></textarea>
               <label for="brief-angle">{{ t("Human-selected angle (up to 500 characters)") }}</label>
-              <textarea lang="" id="brief-angle" name="angle" maxlength="1000" required></textarea>
+              <textarea lang="" id="brief-angle" name="angle" maxlength="1000" required [value]="angleStart()"></textarea>
               <label for="brief-meta">{{ t("Human draft meta description (optional, up to 320 characters)") }}</label>
               <textarea lang="" id="brief-meta" name="meta_description" maxlength="640"></textarea>
               <label for="brief-goal">{{ t("Desired reader action (optional; verify against actual business service)") }}</label>
@@ -194,6 +200,9 @@ export class ProjectBriefs implements OnInit {
   readonly briefs = signal<Brief[]>([]);
   readonly hasMore = signal(false);
   readonly draft = signal<Draft | null>(null);
+  /** C13.3c: a keyword cluster the person chose to start from; it only prefills the form, nothing is saved. */
+  readonly suggestion = signal<BriefSuggestion | null>(null);
+  readonly angleStart = computed(() => { const start = this.suggestion(); return start ? briefAngle(start, this.productLanguage()) : ''; });
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi,
               private readonly destroy: DestroyRef, title: Title) {
@@ -209,6 +218,7 @@ export class ProjectBriefs implements OnInit {
       this.research.set([]); this.actions.set([]); this.briefs.set([]); this.hasMore.set(false); this.draft.set(null);
       this.selectedBriefId.set(0);
       this.busy.set(false);
+      this.suggestion.set(readBriefSuggestion(this.route.snapshot.queryParamMap));
       if (Number.isSafeInteger(this.organizationId) && this.organizationId > 0
           && Number.isSafeInteger(this.projectId) && this.projectId > 0) void this.load();
       else { this.loading.set(false); this.error.set('Select a current project.'); }
@@ -349,6 +359,7 @@ export class ProjectBriefs implements OnInit {
           || (result.body['brief'] as Brief).project_id !== this.projectId) throw new Error();
       const brief = result.body['brief'] as Brief;
       this.briefs.set([brief, ...this.briefs()].slice(0, 20));
+      this.suggestion.set(null);
       form.reset();
       this.message.set('Private unapproved brief saved; sources and claims still require human verification.');
       await this.open(brief.id);

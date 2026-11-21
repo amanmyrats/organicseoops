@@ -226,7 +226,7 @@ Medium:
   - pages with only one internal link, and orphan candidates (relative to this crawl);
   - sitemap vs crawled pages;
   - markup, canonical and hreflang distributions.
-- [ ] CI-13 Keyword strategy:
+- [x] CI-13 Keyword strategy:
   - clustering by shared top-10 URLs (deterministic), with the LLM only naming clusters and proposing pillar/subpage roles;
   - presets: balanced, commercial, volume;
   - provider keyword difficulty labelled as the provider's, multi-label intent, and traffic potential;

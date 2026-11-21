@@ -103,6 +103,31 @@ describe('ProjectKeywordClusters', () => {
     expect(clusters[1].querySelector('.kc-ai')).toBeNull();
   });
 
+  it('offers a brief and rank-tracking hand-off per cluster that only carries the keywords and market in the link', async () => {
+    const { root } = await setup();
+    const clusters = Array.from(root.querySelectorAll('.kc-cluster'));
+    const links = (cluster: Element) => Array.from(cluster.querySelectorAll('.kc-handoffs a')).map((link) => ({
+      label: text(link), url: new URL(link.getAttribute('href') ?? '', 'http://app.test') }));
+    const [brief, track] = links(clusters[0]);
+    expect(brief.label).toBe('Start a content brief');
+    expect(brief.url.pathname).toBe('/app/briefs/7/9');
+    expect(brief.url.searchParams.get('hub')).toBe('running shoes');
+    expect(brief.url.searchParams.getAll('keyword')).toEqual(['best running shoes']);
+    expect(track.label).toBe('Track these keywords');
+    expect(track.url.pathname).toBe('/app/rank-tracking/7/9');
+    expect(track.url.searchParams.getAll('keyword')).toEqual(['running shoes', 'best running shoes']);
+    expect([track.url.searchParams.get('location_code'), track.url.searchParams.get('language_code'), track.url.searchParams.get('device')])
+      .toEqual(['2840', 'en', 'desktop']);
+    expect(text(clusters[0])).toContain('nothing is saved until you submit it there');
+    const [singleBrief, singleTrack] = links(clusters[1]);
+    expect(singleBrief.url.searchParams.get('hub')).toBe('trail socks');
+    expect(singleBrief.url.searchParams.getAll('keyword')).toEqual([]);
+    expect(singleTrack.url.searchParams.getAll('keyword')).toEqual(['trail socks']);
+    const unsampled = root.querySelector('section[aria-labelledby="kc-unsampled"]') as HTMLElement;
+    expect(text(unsampled)).toContain('They are already tracked.');
+    expect(unsampled.querySelector('a')?.getAttribute('href')).toBe('/app/rank-tracking/7/9');
+  });
+
   it('shows unknown figures as a dash with the reason, never as zero, and no member table for a single keyword', async () => {
     const { root } = await setup();
     const single = Array.from(root.querySelectorAll('.kc-cluster'))[1];

@@ -118,7 +118,7 @@ const historyBody = (extra: Body = {}): Body => ({ project_id: 9, method: 'rank-
   events_truncated: false, max_events: 20, event_sources: { repository_draft_pr: 'stored', merge: 'not_stored', deploy: 'not_stored' },
   rules: { point: 'one point per sampled period', gap_before: 'g', trailing_gap: 't' }, notes: Object.keys(HISTORY_NOTES), ...extra });
 
-type Options = { role?: string; language?: 'en' | 'tr'; settings?: Body; preview?: Body; metrics?: Body; candidates?: Body; alerts?: Body; history?: Body };
+type Options = { query?: Record<string, string | string[]>; role?: string; language?: 'en' | 'tr'; settings?: Body; preview?: Body; metrics?: Body; candidates?: Body; alerts?: Body; history?: Body };
 async function setup(options: Options = {}) {
   const api = {
     productLanguage: vi.fn(async () => options.language === 'tr'
@@ -150,7 +150,8 @@ async function setup(options: Options = {}) {
       body: { project_id: 9, counts: {}, results: rows.map((_row, index) => ({ index, status: 'added', reason: null, keyword: keyword(10 + index) })) } as Body })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable(),
+      snapshot: { queryParamMap: convertToParamMap(options.query ?? {}) } } }] });
   const fixture = TestBed.createComponent(ProjectRankTracking);
   fixture.detectChanges();
   await vi.waitFor(() => expect(api.projectRankTracking).toHaveBeenCalled());
@@ -330,6 +331,57 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
     button(root, 'Stop tracking and delete history').click(); await settle(fixture);
     expect(api.deleteProjectTrackedKeyword).toHaveBeenCalledWith(7, 9, 1);
     expect(text(root)).toContain('Its rank history was deleted.');
+  });
+
+  it('offers the untracked keywords of a cluster hand-off to managers and only fills the form, never adding by itself', async () => {
+    // Keyword 1 ("running shoes 1", 2840/en/mobile) is already tracked for that market, so only the other two are offered.
+    const query = { keyword: ['running shoes 1', 'Trail socks', 'trail SOCKS', 'site:evil.example', 'boots'], location_code: '2840', language_code: 'en', device: 'mobile' };
+    const { root, fixture, api, component } = await setup({ role: 'owner', query });
+    expect(component.suggestion()?.keywords).toEqual(['running shoes 1', 'Trail socks', 'boots']);
+    const panel = root.querySelector('.rtk-suggest') as HTMLElement;
+    expect(text(panel.querySelector('h3'))).toBe('Suggested from a keyword cluster');
+    expect(Array.from(panel.querySelectorAll('li')).map((item) => text(item.querySelector('span')))).toEqual(['Trail socks', 'boots']);
+    expect(text(panel)).toContain('location 2840 · en · Mobile');
+    expect(text(panel)).toContain('nothing is added until you submit it');
+    tick(fixture, Array.from(panel.querySelectorAll('button'))[1]); await settle(fixture);
+    expect(api.addProjectTrackedKeyword).not.toHaveBeenCalled();
+    expect((root.querySelector('#rtk-keyword') as HTMLInputElement).value).toBe('boots');
+    expect((root.querySelector('#rtk-location') as HTMLSelectElement).value).toBe('2840');
+    expect((root.querySelector('#rtk-language') as HTMLSelectElement).value).toBe('en');
+    expect((root.querySelector('#rtk-device') as HTMLSelectElement).value).toBe('mobile');
+    submit(root.querySelector('form[aria-labelledby="rtk-add-title"]')); await settle(fixture);
+    expect(api.addProjectTrackedKeyword).toHaveBeenCalledOnce();
+    expect(api.addProjectTrackedKeyword).toHaveBeenCalledWith(7, 9, { keyword: 'boots', location_code: 2840, language_code: 'en',
+      device: 'mobile', tags: [], target_url: null });
+  });
+
+  it('ignores a malformed hand-off and shows no suggestion to a viewer', async () => {
+    const malformed: Record<string, string | string[]>[] = [{ keyword: ['boots'], location_code: '0', language_code: 'en', device: 'mobile' },
+      { keyword: ['boots'], location_code: '2840', language_code: 'not a language', device: 'mobile' },
+      { keyword: ['boots'], location_code: '2840', language_code: 'en', device: 'tablet' },
+      { keyword: ['a:b', ' '], location_code: '2840', language_code: 'en', device: 'mobile' },
+      { location_code: '2840', language_code: 'en', device: 'mobile' }];
+    for (const query of malformed) {
+      TestBed.resetTestingModule();
+      const { root, component } = await setup({ role: 'owner', query });
+      expect(component.suggestion(), JSON.stringify(query)).toBeNull();
+      expect(root.querySelector('.rtk-suggest')).toBeNull();
+    }
+    TestBed.resetTestingModule();
+    const { root } = await setup({ role: 'viewer', query: { keyword: ['boots'], location_code: '2840', language_code: 'en', device: 'mobile' } });
+    expect(root.querySelector('.rtk-suggest')).toBeNull();
+    expect(root.querySelector('form[aria-labelledby="rtk-add-title"]')).toBeNull();
+  });
+
+  it('words the cluster hand-off in Turkish', async () => {
+    const { root } = await setup({ role: 'owner', language: 'tr',
+      query: { keyword: ['boots'], location_code: '2840', language_code: 'en', device: 'mobile' } });
+    const panel = root.querySelector('.rtk-suggest') as HTMLElement;
+    expect(text(panel.querySelector('h3'))).toBe('Bir anahtar kelime kümesinden öneriler');
+    expect(text(panel)).toContain('Formu doldur');
+    expect(text(panel)).toContain('siz göndermeden hiçbir şey eklenmez');
+    for (const item of ['Suggested from a keyword cluster', 'These keywords are not tracked yet for', 'Fill the form', 'Fill the form with',
+      'Choosing one only fills the form below; nothing is added until you submit it.']) expect(Object.hasOwn(keywordsTurkish, item), item).toBe(true);
   });
 
   it('rejects a foreign project, malformed rows and markets that contradict availability', async () => {
