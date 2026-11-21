@@ -48,6 +48,9 @@ async function setup(options: { clusters?: (filters: Record<string, unknown>) =>
       ? { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } as Record<string, unknown> }
       : { status: 401, body: {} as Record<string, unknown> }),
     projectKeywordClusters: vi.fn(async (_organization: number, _project: number, filters: Record<string, unknown> = {}) => clusters(filters)),
+    projectKeywordClusterReviews: vi.fn(async () => ({ status: 200, body: { method: 'keyword-cluster-review-v1', draft_method: 'keyword-cluster-review-draft-v1',
+      can_draft: false, can_review: false, rules: [], reviews: [], has_more: false, drafts: [], drafts_has_more: false } as Record<string, unknown> })),
+    projectResearch: vi.fn(async () => ({ status: 200, body: {} as Record<string, unknown> })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
@@ -148,6 +151,24 @@ describe('ProjectKeywordClusters', () => {
     component.setShared(7); await settle(fixture);
     expect(text(root.querySelector('[role="alert"]'))).toBe(MESSAGES.failed);
     expect(root.querySelector('.kc-cluster')).toBeNull();
+  });
+
+  it('embeds the AI review panel with the shown clusters as its choices, and reloads the clusters after a decision', async () => {
+    const { api, fixture, root } = await setup();
+    expect(api.projectKeywordClusterReviews).toHaveBeenCalledWith(7, 9);
+    expect(text(root.querySelector('app-keyword-cluster-reviews h2'))).toBe('AI cluster names');
+    const panel = root.querySelector('app-keyword-cluster-reviews') as HTMLElement;
+    expect(panel).toBeTruthy();
+    const before = api.projectKeywordClusters.mock.calls.length;
+    const { KeywordClusterReviews } = await import('./keyword-cluster-reviews');
+    const reviews = fixture.debugElement.query((item) => item.componentInstance instanceof KeywordClusterReviews).componentInstance as InstanceType<typeof KeywordClusterReviews>;
+    expect(reviews.clusters().map((item) => [item.cluster_id, item.hub, item.size, item.market])).toEqual([
+      ['aaaaaaaaaaaaaaaa', 'running shoes', 2, '2840 · en · Desktop'], ['bbbbbbbbbbbbbbbb', 'trail socks', 1, '2840 · en · Desktop']]);
+    expect(reviews.minShared()).toBe(3);
+    reviews.decided.emit();
+    await settle(fixture);
+    expect(api.projectKeywordClusters.mock.calls.length).toBe(before + 1);
+    expect(root.querySelector('app-keyword-cluster-reviews')).toBe(panel); // stays mounted while the clusters reload
   });
 
   it('shows an empty state without stored results and points to rank tracking', async () => {

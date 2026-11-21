@@ -1330,6 +1330,21 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-summaries/${summaryId}/review/`, 'POST', command);
   }
 
+  /** C13.3b: the project's AI keyword cluster name reviews and their draft jobs (`keyword-cluster-review-v1`); any member reads. */
+  projectKeywordClusterReviews(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/keyword-cluster-reviews/`);
+  }
+
+  /** C13.3b: queue one AI cluster name draft (members who can launch jobs; 202 `{draft, rules}`, the same job for a repeated `idempotency_key`). */
+  queueProjectKeywordClusterReview(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/keyword-cluster-reviews/`, 'POST', command);
+  }
+
+  /** C13.3b: approve/reject a draft or withdraw an approved review by its shown `review_sha256` (owners/admins; 200 `{review}`). */
+  reviewProjectKeywordCluster(organizationId: number, projectId: number, reviewId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/keyword-cluster-reviews/${reviewId}/review/`, 'POST', command);
+  }
+
   /** C10.4f: report schedules, their occurrences and pending deliveries (`report-schedule-v1`); any member reads, addresses for owners/admins only. */
   projectReportSchedules(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-schedules/`);

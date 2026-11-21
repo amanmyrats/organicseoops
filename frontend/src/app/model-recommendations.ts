@@ -1,9 +1,13 @@
 // Recommended models shown under every model selection input. Advice only: the operator catalog, account
 // eligibility and server checks still decide what can run. Update when providers release models or change prices
 // (USD per 1M tokens, input / output). D458: agent-authored Turkish is production text.
-export type ModelUse = 'drafting' | 'synthesis' | 'visibility' | 'catalog' | 'shortText' | 'research' | 'codePatch' | 'reportSummary';
+export type ModelUse = 'drafting' | 'synthesis' | 'visibility' | 'catalog' | 'shortText' | 'research' | 'codePatch' | 'reportSummary' | 'clusterNaming';
 
 const ADVICE: Record<ModelUse, { en: string; tr: string }> = {
+  clusterNaming: {
+    en: 'Recommended: claude-haiku-5-5 ($0.10 / $0.50) for naming keyword clusters; the task is short (a name, search intents and pillar/subpage roles from a list of keywords) and it is the cheapest reliable choice. Choose claude-sonnet-5-5 ($2 / $10) for mixed-language or ambiguous clusters where the intents are less obvious. Read the draft before approving it either way.',
+    tr: 'Önerilen: Anahtar kelime kümelerini adlandırmak için claude-haiku-5-5 (0,10 / 0,50 USD); iş kısadır (bir kelime listesinden ad, arama niyetleri ve ana/alt sayfa rolleri) ve en ucuz güvenilir seçenektir. Karışık dilli veya niyeti belirsiz kümeler için claude-sonnet-5-5 (2 / 10 USD) seçin. Hangisini seçerseniz seçin, onaylamadan önce taslağı okuyun.',
+  },
   reportSummary: {
     en: 'Recommended: claude-sonnet-5-5 ($2 / $10) for report summaries; it keeps each sentence to its cited section and copies numbers exactly, so fewer sentences are refused by the checks. claude-haiku-5-5 ($0.10 / $0.50) is a cheaper choice for short reports with one or two sections; read its sentences closely before approving.',
     tr: 'Önerilen: Rapor özetleri için claude-sonnet-5-5 (2 / 10 USD); her cümleyi andığı bölümle sınırlı tutar ve sayıları aynen yazar, bu yüzden kontrollerde daha az cümle reddedilir. Bir veya iki bölümlü kısa raporlar için claude-haiku-5-5 (0,10 / 0,50 USD) daha ucuz bir seçenektir; onaylamadan önce cümlelerini dikkatle okuyun.',

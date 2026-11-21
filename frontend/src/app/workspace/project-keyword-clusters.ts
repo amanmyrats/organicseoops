@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { ClusterChoice, KeywordClusterReviews } from './keyword-cluster-reviews';
 
 const METHOD = 'keyword-clusters-v1';
 export const DEFAULT_MIN_SHARED = 3;
@@ -77,7 +78,7 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
  */
 @Component({
   selector: 'app-project-keyword-clusters',
-  imports: [RouterLink],
+  imports: [RouterLink, KeywordClusterReviews],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="kc-title">
       <header class="page-header">
@@ -286,6 +287,11 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
           <p class="field-help">{{ t("Method") }} <code lang="en">{{ data.methodology.method }}</code>.</p>
         </details>
       }
+
+      @if (panelVisible()) {
+        <app-keyword-cluster-reviews [organizationId]="organizationId" [projectId]="projectId" [language]="productLanguage()"
+          [minShared]="answer()?.min_shared ?? filters().minShared" [clusters]="choices()" (decided)="load()" />
+      }
     </section>
   `,
   styles: `
@@ -335,6 +341,13 @@ export class ProjectKeywordClusters implements OnInit {
   readonly presetHelp = computed(() => PRESET_HELP[this.filters().preset] ?? PRESET_HELP['']);
   readonly sampled = computed(() => (this.answer()?.markets ?? []).reduce((sum, market) => sum + market.keywords_sampled, 0));
   readonly multi = computed(() => (this.answer()?.markets ?? []).reduce((sum, market) => sum + market.multi_keyword_clusters, 0));
+  /** The review panel stays mounted while the clusters reload (its status message must survive a decision); it is hidden for a bad route or a refused project. */
+  readonly panelVisible = computed(() => this.projectReady() && this.error() !== MESSAGES.forbidden);
+  /** The clusters shown, as the choices of the AI draft form. */
+  readonly choices = computed<ClusterChoice[]>(() => (this.answer()?.markets ?? []).flatMap((market) => market.clusters.map((cluster) => ({
+    cluster_id: cluster.cluster_id, hub: cluster.hub.keyword, size: cluster.size,
+    market: `${market.location_code} · ${market.language_code} · ${DEVICE_LABELS[market.device] ?? market.device}` }))));
+  private readonly projectReady = signal(false);
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Keyword clusters')} — OrganicSEOOps`));
@@ -346,6 +359,7 @@ export class ProjectKeywordClusters implements OnInit {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
+      this.projectReady.set([this.organizationId, this.projectId].every((id) => Number.isSafeInteger(id) && id > 0));
       void this.load();
     });
   }
