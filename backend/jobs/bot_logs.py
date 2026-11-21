@@ -23,7 +23,7 @@ LIMITS = "Unverified UA claims/request counts, not bot identity, analytics visit
 # C15.1b (v2 summary): a source label plus the provider's own bot category. The category is the provider's classification,
 # stored only as an allowlisted slug and labelled provider-supplied; it never changes `identity`. Slugs are PENDING
 # CONFIRMATION against Cloudflare's verified-bot category list (TODO.md -> Live Verification); unknown text maps to "other".
-SOURCES = ("cloudflare_logpush",)
+SOURCES = ("cloudflare_logpush", "vercel_log_drain", "cloudfront_standard_logs", "fastly_log_streaming")  # C15.2 adds three
 PROVIDER_CATEGORIES = (
     "academic_research", "accessibility", "advertising_and_marketing", "aggregator", "ai_assistant", "ai_crawler",
     "ai_search", "archiver", "feed_fetcher", "monitoring_and_analytics", "page_preview", "search_engine_crawler",

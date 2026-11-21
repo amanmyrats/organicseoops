@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from tenancy.models import Organization, Project
 from tenancy.services import Action, require_passive_security_scope, require_project_action
-from .bot_logs import METHOD, parse_bot_logs, validate_summary
+from .bot_logs import METHOD, SOURCES, parse_bot_logs, validate_summary
 from .models import IndexationEvidenceSnapshot, JobCancellation, JobRun, JobStatus, JobStep
 
 HANDLER = "import_bot_logs"
@@ -116,7 +116,7 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
     """`ingest_credential_id` (C15.1c2): a pushed batch; the window is then derived from the kept rows."""
     if authorize_logfile is not True or type(inventory_id) is not int or inventory_id < 1:
         raise ValidationError("Confirm logfile authorization and select an existing inventory.")
-    if log_format not in {"jsonl", "cloudflare_logpush"}:
+    if log_format != "jsonl" and log_format not in SOURCES:
         raise ValidationError("Choose a supported log format.")
     pushed = {} if ingest_credential_id is None else {"ingest_credential_id": ingest_credential_id}
     if pushed and (log_format == "jsonl" or window_start is not None or window_end is not None):
@@ -128,12 +128,12 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
     from tenancy.project_scope import SourceScope
     in_scope = SourceScope(project)
     source_bytes = source_label = None
-    if log_format == "cloudflare_logpush":
+    if log_format != "jsonl":
         # C15.1a: only bot rows of this origin survive the conversion; the stored hash stays that of the upload.
-        # C15.1b: the summary is v2 (source label + provider-supplied bot category).
-        from .bot_log_cloudflare import FORMAT, convert
-        source_bytes, source_label = content, FORMAT
-        content, converted = convert(content, origin=origin)
+        # C15.1b: the summary is v2 (source label + provider-supplied bot category). C15.2: Vercel, CloudFront, Fastly.
+        from .bot_log_providers import convert
+        source_bytes, source_label = content, log_format
+        content, converted = convert(log_format, content, origin=origin)
         if report is not None:
             report.update(converted)
     if pushed:
