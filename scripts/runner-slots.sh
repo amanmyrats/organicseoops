@@ -136,13 +136,13 @@ slot_conflict_prompt() {
   local note="$REPO_DIR/$SLOT_CONFLICT_NOTE" id why files
   [ -f "$note" ] || return 0
   id="$(sed -n 's/^id=//p' "$note")"; why="$(sed -n 's/^why=//p' "$note")"; files="$(sed -n 's/^files=//p' "$note")"
-  printf ' Merge repair: task %s was already finished by an earlier run, but it could not be merged into %s (%s) because other runners changed the same files in the meantime. Its work is back in this tree as uncommitted changes on top of the latest %s. Do not redo the task. ' "$id" "$BASE_BRANCH" "$why" "$BASE_BRANCH"
+  printf ' Merge repair: an earlier run already did work on task %s, but it could not be merged into %s (%s) because other runners changed the same files in the meantime. That work is back in this tree as uncommitted changes on top of the latest %s; see git diff and docs/RUNNER_PLAN.md for what it covered. Do not redo it. ' "$id" "$BASE_BRANCH" "$why" "$BASE_BRANCH"
   if [ -n "$files" ]; then
     printf 'These files contain git conflict markers (<<<<<<< HEAD is the current %s, >>>>>>> runner/conflict-... is the earlier run'"'"'s work): %s. Resolve every marker so both sides'"'"' changes survive (registries, settings, routes, translations and test lists usually need both entries), and leave no marker lines. ' "$BASE_BRANCH" "$files"
   else
     printf 'Fix the clash described above (for a duplicate migration number, renumber this task'"'"'s migration and its dependencies to follow the latest one in that app). '
   fi
-  printf 'Then run the task'"'"'s Check, keep its checkbox ticked, add one Log line saying the merge was repaired, and end with RESULT: %s done - merge repaired (or incomplete if the Check fails).' "$id"
+  printf 'Then run the Check of what that work ticked, keep those checkboxes as they are, add one Log line saying the merge was repaired, and end with RESULT: %s done - merge repaired when %s is ticked and its Check passes, otherwise RESULT: %s incomplete - <what is left> (finish the rest of %s only if the merge repair left time).' "$id" "$id" "$id" "$id"
 }
 
 # Prints the first changed or new file in $1 that still holds a conflict marker line.

@@ -222,6 +222,7 @@ if [ -n "$SLOT" ]; then
   own="$(slot_claim_of "$SLOT")"
   if [ -n "$own" ] && ! slot_clean "$REPO_DIR"; then
     export TRIAL_FORCE="$own"   # its work is still in this tree: finish it here
+    [ -f "$REPO_DIR/$SLOT_CONFLICT_NOTE" ] && export TRIAL_FORCE_DONE=1   # merge repair: the task may be ticked already
   else
     slot_release "$SLOT"; own=""; rm -f "$STATE_DIR/fail-streak"
     if [ "${DRAIN:-0}" = 1 ]; then flock -u 7; log "skip: slot above the parallel count, nothing left to finish"; exit 0; fi
@@ -253,8 +254,9 @@ PROMPT="${RUN_PROMPT:-You are the unattended runner for OrganicSEOOps. Read AGEN
 PROMPT+="$(trial_prompt_note)"
 if [ -n "$SLOT" ]; then
   PROMPT+=" Parallel mode: several runners work on this project at the same time, each in its own git worktree (this one is slot $SLOT, with its own Docker stack: ./backend-dev.sh picks it from the folder). The dispatcher assigned you task $TASK_ID. Do only $TASK_ID, even if Runner rule 3 would pick a different task: other runners are doing those. Never run scripts/agent-cron.sh pause in parallel mode. If $TASK_ID can't be finished, follow the rules for an incomplete or blocked task and say so in your final RESULT line. If the slot's stack is down or its database is behind, run ./backend-dev.sh up and ./backend-dev.sh migrate; that is not a broken tree. Other slots run checks at the same time, so a test can time out under load: rerun a failing check once before treating the tree as broken. Do not edit docs/IMPLEMENTATION_STATE.md in parallel mode: every slot would rewrite its Next tasks section at once and the merge would fail; the Log line in docs/RUNNER_PLAN.md is the record of this run."
+  REVIEW_EXTRA+=" In parallel mode the runner is told not to edit docs/IMPLEMENTATION_STATE.md, so a missing Next tasks refresh there (Runner rule about IMPLEMENTATION_STATE) is expected and is not a reason to reject."
   PROMPT+="$(slot_conflict_prompt)"   # merge repair of a re-applied conflict (runner-slots.sh)
-  [ -f "$REPO_DIR/$SLOT_CONFLICT_NOTE" ] && REVIEW_EXTRA+=" This run repaired a merge: the task's work came from an earlier run and was re-applied on top of the latest base with conflict markers. Check that both sides' changes survived and no marker is left, and judge the task as a whole."
+  [ -f "$REPO_DIR/$SLOT_CONFLICT_NOTE" ] && REVIEW_EXTRA+=" This run repaired a merge: the task's work came from an earlier run and was re-applied on top of the latest base with conflict markers. The diff you see is only the merge resolution (the earlier work was reviewed before it conflicted): check that both sides' changes survived, no marker is left and the Check was run."
 fi
 
 CLAUDE_ARGS=(

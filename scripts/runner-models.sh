@@ -150,7 +150,8 @@ def group(tid):
     return int(m.group(1)) if m else -1
 if forced_id:
     for t in tasks:
-        if t['id'] == forced_id and not t['done']:
+        # TRIAL_FORCE_DONE: a merge repair, whose re-applied work already ticked the task.
+        if t['id'] == forced_id and (not t['done'] or os.environ.get('TRIAL_FORCE_DONE') == '1'):
             model, why, f = route(t)
             print(f"{t['id']}\t{model}\t{why}, continuing\t{f + 1}")
             sys.exit()
