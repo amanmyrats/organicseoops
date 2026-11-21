@@ -9,6 +9,12 @@ class BotLogBodyGuard:
         self.get_response = get_response
 
     def __call__(self, request):
+        from .bot_log_push import PATH, guard_rejects
+        if request.method == "POST" and PATH.match(request.path_info) and guard_rejects(request):
+            # C15.1c2 push: bounded plain or gzip body, never a form Django would parse.
+            response = JsonResponse({"accepted": False, "error": "bounded_plain_or_gzip_body_required"}, status=413)
+            response["Cache-Control"] = "no-store"
+            return response
         if request.method == "POST" and re.match(r"^/api/organizations/[0-9]+/projects/[0-9]+/bot-logs(?:/|$)", request.path_info):
             intake = request.path_info.rstrip("/").endswith("/bot-logs")
             limit = 1048576 if intake else 2

@@ -77,3 +77,16 @@ def authenticate(token):
         raise PermissionDenied
     require_passive_security_scope(project=credential.project, user=credential.creator, origin=credential.origin)
     return credential
+
+
+def require_current_push(*, credential_id, project, actor, summary):
+    """C15.1c2: a pushed job stays current only while its credential is unrevoked and still matches it exactly.
+
+    The creator's role and origin verification are re-checked by the caller's `source_snapshot` (the job actor is the
+    creator), so this adds the credential's own state: revocation, project, creator, origin and source label.
+    """
+    credential = BotLogIngestCredential.objects.filter(pk=credential_id, project=project, revoked_at__isnull=True).first()
+    if (credential is None or credential.creator_id != actor.pk or credential.origin != summary["origin"]
+            or summary.get("source", {}).get("label") != credential.source):
+        raise PermissionDenied
+    return credential

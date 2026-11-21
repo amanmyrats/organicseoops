@@ -13,6 +13,8 @@ from .bot_logs import METHOD, parse_bot_logs, validate_summary
 from .models import IndexationEvidenceSnapshot, JobCancellation, JobRun, JobStatus, JobStep
 
 HANDLER = "import_bot_logs"
+CONFIG_KEYS = frozenset({"verification_id", "verified_at", "inventory_id", "inventory_hash", "inventory_urls_sha256",
+                         "crawl_run_id", "method"})
 
 
 def validate_input(data):
@@ -69,10 +71,15 @@ def validate_job(job, *, current=False):
         "trial_units_exhausted", "paid_unavailable", "billing_review_hold", "paid_period_changed", "paid_units_exhausted", "internal_capacity"}):
         raise ValidationError("Bot-log failures are categorical only.")
     config = job.config_snapshot
-    if (type(config) is not dict or set(config) != {"verification_id", "verified_at", "inventory_id", "inventory_hash",
-        "inventory_urls_sha256", "crawl_run_id", "method"} or config.get("method") != METHOD
+    # C15.1c2: a pushed batch adds exactly `ingest_credential_id`; stored manual-intake jobs keep the 7-key shape.
+    pushed = type(config) is dict and "ingest_credential_id" in config
+    if (type(config) is not dict or set(config) != (CONFIG_KEYS | {"ingest_credential_id"} if pushed else CONFIG_KEYS)
+        or config.get("method") != METHOD
         or job.method_version != METHOD or job.retry_of_id or job.schedule_id or job.scheduled_for):
         raise ValidationError("Bot-log jobs require exact-source manual intake.")
+    if pushed and (type(config["ingest_credential_id"]) is not int or config["ingest_credential_id"] < 1
+                   or job.input_snapshot["summary"].get("summary_version") != 2):
+        raise ValidationError("Pushed bot-log batches require a credential and a labelled summary.")
     if any(type(config[key]) is not int or config[key] < 1 for key in ("verification_id", "inventory_id", "crawl_run_id")):
         raise ValidationError("Bot-log source references are invalid.")
     import re
@@ -90,20 +97,32 @@ def validate_job(job, *, current=False):
     if job.output and job.output != expected_output:
         raise ValidationError("Only minimized derived bot-log output is permitted.")
     if current:
+        if pushed:
+            from .bot_log_ingest import require_current_push
+            require_current_push(credential_id=config["ingest_credential_id"], project=job.project, actor=job.actor,
+                                 summary=job.input_snapshot["summary"])
         actual, urls = source_snapshot(job.project, job.actor, origin=job.input_snapshot["summary"]["origin"],
                                        inventory_id=config["inventory_id"])
+        if pushed:
+            actual = {**actual, "ingest_credential_id": config["ingest_credential_id"]}
         if actual != config or any(row["known_url"] is not None and row["known_url"] not in urls
                                    for row in job.input_snapshot["summary"]["groups"]):
             raise PermissionDenied
 
 
 def queue_bot_log_import(*, project, actor, content, origin, window_start, window_end,
-                         inventory_id, authorize_logfile, idempotency_key, log_format="jsonl", report=None):
+                         inventory_id, authorize_logfile, idempotency_key, log_format="jsonl", report=None,
+                         ingest_credential_id=None):
+    """`ingest_credential_id` (C15.1c2): a pushed batch; the window is then derived from the kept rows."""
     if authorize_logfile is not True or type(inventory_id) is not int or inventory_id < 1:
         raise ValidationError("Confirm logfile authorization and select an existing inventory.")
     if log_format not in {"jsonl", "cloudflare_logpush"}:
         raise ValidationError("Choose a supported log format.")
+    pushed = {} if ingest_credential_id is None else {"ingest_credential_id": ingest_credential_id}
+    if pushed and (log_format == "jsonl" or window_start is not None or window_end is not None):
+        raise ValidationError("A pushed batch is an adapter format with a row-derived window.")
     config, urls = source_snapshot(project, actor, origin=origin, inventory_id=inventory_id)
+    config = {**config, **pushed}
     # C06.2c3: a new import retains only inventory URLs inside the project scope (all others stay unmatched paths
     # that are not retained); the snapshot digest above still covers the whole stored inventory.
     from tenancy.project_scope import SourceScope
@@ -117,6 +136,8 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
         content, converted = convert(content, origin=origin)
         if report is not None:
             report.update(converted)
+    if pushed:
+        window_start, window_end = row_window(content)
     summary = parse_bot_logs(content, origin=origin, window_start=window_start, window_end=window_end,
                              known_urls=[url for url in urls if in_scope.keep(url)], source_bytes=source_bytes,
                              source_label=source_label)
@@ -126,11 +147,18 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
         Organization.objects.select_for_update().get(pk=project.organization_id)
         Project.objects.select_for_update().get(pk=project.pk)
         current, _urls = source_snapshot(project, actor, origin=origin, inventory_id=inventory_id)
-        if current != config:
+        if {**current, **pushed} != config:
             raise PermissionDenied
         return queue_job(project=project, actor=actor, handler=HANDLER,
             input_snapshot={"summary": summary, "authorize_logfile": True}, config_snapshot=config,
             idempotency_key=idempotency_key)
+
+
+def row_window(content):
+    """The [first, last + 1 µs) window of an adapter's canonical rows, so a replayed batch yields the same summary."""
+    from datetime import datetime, timedelta
+    stamps = [datetime.fromisoformat(json.loads(line)["timestamp"]) for line in content.decode().split("\n") if line.strip()]
+    return min(stamps), max(stamps) + timedelta(microseconds=1)
 
 
 def result(summary):

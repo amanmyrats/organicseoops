@@ -85,6 +85,7 @@ from .visibility_history_api import project_visibility_compare, project_visibili
 from .visibility_discoverability_api import project_visibility_discoverability
 from .bot_log_api import project_bot_logs
 from .bot_log_ingest_api import project_bot_log_ingest_credential_revoke, project_bot_log_ingest_credentials
+from .bot_log_push import bot_log_push
 from .authority_api import project_authority_prospects
 from .authority_links_api import project_authority_links
 from .authority_link_collection_api import project_static_destination_candidate, project_static_link_comparison, project_static_link_sources, project_static_mention_candidates
@@ -352,6 +353,8 @@ urlpatterns = [
          project_bot_log_ingest_credentials, name="project-bot-log-ingest-credentials"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/bot-log-ingest-credentials/<int:credential_id>/revoke/",
          project_bot_log_ingest_credential_revoke, name="project-bot-log-ingest-credential-revoke"),
+    # C15.1c2: bearer-token push; the credential, not the path, names the project.
+    path("bot-log-ingest/push/", bot_log_push, name="bot-log-ingest-push"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-discoverability/", project_visibility_discoverability, name="project-visibility-discoverability"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/", project_visibility_history, name="project-visibility-history"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/compare/", project_visibility_compare, name="project-visibility-compare"),
