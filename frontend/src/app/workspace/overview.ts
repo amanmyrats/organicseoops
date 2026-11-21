@@ -6,6 +6,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi, ApiResult, InvitationInfo, OrganizationInfo, OwnershipTransferInfo, ProjectInfo, TeamMemberInfo, TrialInfo } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
+import { emptyOrganizer, FolderFilter, Organizer, organizerTurkish, OrganizerPlacement, placementOf, readOrganizer, validFilter, visibleProjects, withPlacement } from './project-organizer';
 
 const overviewTurkish: Record<string, string> = {
   "Open a project to review its evidence, or add a new one.": "Kanıtlarını incelemek için bir proje açın veya yeni bir proje ekleyin.",
@@ -186,6 +187,8 @@ const overviewTurkish: Record<string, string> = {
   "Your organization access changed. The active context was refreshed.": "Kuruluş erişiminiz değişti. Etkin bağlam yenilendi.",
 };
 
+const allTurkish: Record<string, string> = { ...overviewTurkish, ...organizerTurkish };
+
 @Component({
   selector: 'app-overview',
   imports: [RouterLink],
@@ -207,6 +210,23 @@ const overviewTurkish: Record<string, string> = {
     .ov-project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-3); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
     .ov-project-actions .button-link { min-height: 2.25rem; padding-inline: var(--space-4); }
     .ov-empty { margin-bottom: var(--space-6); }
+    .ov-organizer { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-4) var(--space-6); margin-bottom: var(--space-5); }
+    .ov-filter { display: grid; gap: var(--space-1); min-width: min(100%, 16rem); }
+    .ov-folders { flex: 1 1 18rem; }
+    .ov-folders > summary { display: inline-flex; list-style: none; cursor: pointer; }
+    .ov-folders > summary::-webkit-details-marker { display: none; }
+    .ov-folders-body { display: grid; gap: var(--space-3); margin-top: var(--space-3); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md, 0.5rem); background: var(--color-surface, transparent); }
+    .ov-hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+    .ov-folder-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+    .ov-folder-row, .ov-folder-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+    .ov-folder-row .secondary-button, .ov-folder-form .secondary-button { margin-left: 0; }
+    .ov-folder-name { overflow-wrap: anywhere; font-weight: var(--weight-semibold); }
+    .ov-folder-form input { flex: 1 1 12rem; min-width: 0; }
+    .ov-project-flags { display: flex; align-items: center; gap: var(--space-2); }
+    .ov-star { min-width: 2.75rem; min-height: 2.75rem; padding: 0; border: 1px solid var(--color-border); background: transparent; color: var(--color-text-muted); font-size: var(--text-lg); line-height: 1; }
+    .ov-star.is-starred { border-color: var(--color-accent-border); color: var(--color-link); }
+    .ov-card-folder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+    .ov-card-folder select { flex: 1 1 8rem; min-width: 0; }
     .ov-add > summary { display: inline-flex; list-style: none; cursor: pointer; }
     .ov-add > summary::-webkit-details-marker { display: none; }
     .ov-add[open] > summary { margin-bottom: var(--space-4); }
@@ -272,12 +292,86 @@ const overviewTurkish: Record<string, string> = {
               <p class="form-status">{{ t("No accessible projects are available in this organization.") }}</p>
             </div>
           } @else {
+            <section class="ov-organizer" [attr.aria-label]="t('Filter projects')">
+              <div class="ov-filter">
+                <label for="project-folder-filter">{{ t("Filter projects") }}</label>
+                <select id="project-folder-filter" (change)="setFolderFilter($event)">
+                  <option value="all" [selected]="folderFilter() === 'all'">{{ t("All projects") }}</option>
+                  <option value="starred" [selected]="folderFilter() === 'starred'">{{ t("Starred") }}</option>
+                  <option value="unfiled" [selected]="folderFilter() === 'unfiled'">{{ t("Not in a folder") }}</option>
+                  @for (folder of organizer().folders; track folder.id) {
+                    <option lang="" [value]="folder.id" [selected]="folderFilter() === folder.id">{{ folder.name }} ({{ folder.projectCount }})</option>
+                  }
+                </select>
+              </div>
+              <details class="ov-folders">
+                <summary class="button-link secondary-button">{{ t("Manage folders") }}</summary>
+                <div class="ov-folders-body">
+                  <p class="ov-hint">{{ t("Folders and stars are private to you. Other members do not see them.") }}</p>
+                  @if (organizer().hasMore) { <p class="ov-hint">{{ t("Only the first 100 projects can be starred or filed.") }}</p> }
+                  @if (!organizer().folders.length) { <p class="ov-hint">{{ t("No folders yet.") }}</p> }
+                  <ul class="ov-folder-list" [attr.aria-label]="t('Manage folders')">
+                    @for (folder of organizer().folders; track folder.id) {
+                      <li class="ov-folder-row">
+                        @if (editingFolder() === folder.id) {
+                          <form class="ov-folder-form" (submit)="renameFolder($event, folder.id)">
+                            <label class="visually-hidden" [for]="'folder-name-' + folder.id">{{ t("Folder name") }}</label>
+                            <input lang="" [id]="'folder-name-' + folder.id" name="name" required maxlength="60" [value]="folder.name" />
+                            <button type="submit" [disabled]="organizerBusy()">{{ t("Save name") }}</button>
+                            <button type="button" class="secondary-button" (click)="editingFolder.set(null)">{{ t("Cancel") }}</button>
+                          </form>
+                        } @else {
+                          <span class="ov-folder-name" lang="">{{ folder.name }}</span>
+                          <span class="badge">{{ folder.projectCount }}</span>
+                          <button type="button" class="secondary-button" [disabled]="organizerBusy()" (click)="editingFolder.set(folder.id); pendingFolderDelete.set(null)">{{ t("Rename") }}</button>
+                          @if (pendingFolderDelete() === folder.id) {
+                            <span class="ov-hint" role="status">{{ t("Deleting a folder only un-files its projects. Stars stay.") }}</span>
+                            <button type="button" [disabled]="organizerBusy()" (click)="deleteFolder(folder.id)">{{ t("Delete folder") }}</button>
+                            <button type="button" class="secondary-button" (click)="pendingFolderDelete.set(null)">{{ t("Cancel") }}</button>
+                          } @else {
+                            <button type="button" class="secondary-button" [disabled]="organizerBusy()" (click)="pendingFolderDelete.set(folder.id); editingFolder.set(null)">{{ t("Delete folder") }}</button>
+                          }
+                        }
+                      </li>
+                    }
+                  </ul>
+                  @if (organizer().folders.length < organizer().maxFolders) {
+                    <form class="ov-folder-form" (submit)="addFolder($event)">
+                      <label for="new-folder-name">{{ t("New folder name") }}</label>
+                      <input lang="" id="new-folder-name" name="name" required maxlength="60" />
+                      <button type="submit" [disabled]="organizerBusy()">{{ t("Add folder") }}</button>
+                    </form>
+                  }
+                </div>
+              </details>
+            </section>
+            @if (!shownProjects().length) {
+              <div class="empty-state ov-empty">
+                <strong>{{ t("No projects match this filter.") }}</strong>
+                <button type="button" class="secondary-button" (click)="folderFilter.set('all')">{{ t("Show all projects") }}</button>
+              </div>
+            }
             <ul class="ov-projects" [attr.aria-label]="t('Projects')">
-              @for (project of projects(); track project.id) {
+              @for (project of shownProjects(); track project.id) {
                 <li class="card card-interactive ov-project">
                   <div class="ov-project-head">
                     <h2 class="ov-project-name"><a [routerLink]="['/app/dashboard', activeOrganization()!.id, project.id]" lang="">{{ project.name }}</a></h2>
-                    <span class="badge">{{ project.access_restricted ? t("Restricted") : t("All members") }}</span>
+                    <span class="ov-project-flags">
+                      <span class="badge">{{ project.access_restricted ? t("Restricted") : t("All members") }}</span>
+                      <button type="button" class="ov-star" [class.is-starred]="placement(project.id).starred"
+                        [attr.aria-pressed]="placement(project.id).starred" [disabled]="organizerBusy()"
+                        [attr.aria-label]="(placement(project.id).starred ? t('Remove star') : t('Star project')) + ': ' + project.name"
+                        (click)="toggleStar(project)"><span aria-hidden="true">{{ placement(project.id).starred ? '★' : '☆' }}</span></button>
+                    </span>
+                  </div>
+                  <div class="ov-card-folder">
+                    <label [for]="'project-folder-' + project.id">{{ t("Folder") }}</label>
+                    <select [id]="'project-folder-' + project.id" [disabled]="organizerBusy()" (change)="moveToFolder(project, $event)">
+                      <option value="" [selected]="placement(project.id).folderId === null">{{ t("No folder") }}</option>
+                      @for (folder of organizer().folders; track folder.id) {
+                        <option lang="" [value]="folder.id" [selected]="placement(project.id).folderId === folder.id">{{ folder.name }}</option>
+                      }
+                    </select>
                   </div>
                   <p class="ov-origin" lang="en">{{ project.canonical_origin }}</p>
                   @if (project.aliases.length) { <p class="ov-aliases">{{ project.aliases.length }} {{ t("alias origin(s)") }}</p> }
@@ -552,7 +646,7 @@ const overviewTurkish: Record<string, string> = {
 export class Overview implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
   readonly uiLanguage = computed(() => draftProductLanguage(this.productLanguage()));
-  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(overviewTurkish, text) : text; }
+  t(text: string) { return this.uiLanguage() === 'tr' ? reviewedText(allTurkish, text) : text; }
   readonly environment = environment;
   @ViewChild('errorSummary') private errorSummary?: ElementRef<HTMLElement>;
   readonly organizations = signal<OrganizationInfo[]>([]);
@@ -576,6 +670,13 @@ export class Overview implements OnInit {
   readonly pendingTransfer = signal<OwnershipTransferInfo | null>(null);
   readonly pendingLeave = signal(false);
   readonly activeTab = signal<'projects' | 'team' | 'settings'>('projects');
+  readonly organizer = signal<Organizer>(emptyOrganizer);
+  readonly folderFilter = signal<FolderFilter>('all');
+  readonly organizerBusy = signal(false);
+  readonly editingFolder = signal<number | null>(null);
+  readonly pendingFolderDelete = signal<number | null>(null);
+  readonly shownProjects = computed(() => visibleProjects(this.projects(), this.organizer(), this.folderFilter()));
+  private organizerRequest = 0;
   private readonly route = inject(ActivatedRoute);
   private organizationRequest = 0;
   private projectRequest = 0;
@@ -1092,6 +1193,7 @@ export class Overview implements OnInit {
       const projects = readProjects(result);
       this.projects.set(projects);
       this.activeProject.set(projects.find((item) => item.id === preferredId) || projects[0] || null);
+      void this.loadOrganizer(organizationId);
     } catch {
       if (request === this.projectRequest) {
         this.projectLoadFailed.set(true);
@@ -1129,7 +1231,123 @@ export class Overview implements OnInit {
     }
   }
 
+  placement(projectId: number): OrganizerPlacement {
+    return placementOf(this.organizer(), projectId);
+  }
+
+  setFolderFilter(event: Event) {
+    const value = (event.target as HTMLSelectElement).value;
+    this.folderFilter.set(value === 'all' || value === 'starred' || value === 'unfiled' ? value : Number(value));
+  }
+
+  /** Stars and folders are optional: when they fail to load, the projects list still works unfiled. */
+  private async loadOrganizer(organizationId: number, quiet = false) {
+    const request = ++this.organizerRequest;
+    try {
+      const result = await this.api.projectOrganizer(organizationId);
+      if (request !== this.organizerRequest || this.activeOrganization()?.id !== organizationId) return;
+      const organizer = result.status === 200 ? readOrganizer(result.body) : null;
+      if (organizer) {
+        this.organizer.set(organizer);
+        this.folderFilter.update((filter) => validFilter(organizer, filter));
+      } else if (!quiet) this.showError('Folders and stars are temporarily unavailable. Try again.');
+    } catch {
+      if (request === this.organizerRequest && !quiet) this.showError('Folders and stars are temporarily unavailable. Try again.');
+    }
+  }
+
+  async toggleStar(project: ProjectInfo) {
+    await this.savePlacement(project, { starred: !this.placement(project.id).starred });
+  }
+
+  async moveToFolder(project: ProjectInfo, event: Event) {
+    const value = (event.target as HTMLSelectElement).value;
+    await this.savePlacement(project, { folder_id: value === '' ? null : Number(value) });
+  }
+
+  private async savePlacement(project: ProjectInfo, change: { starred?: boolean; folder_id?: number | null }) {
+    const organization = this.activeOrganization();
+    if (!organization || this.organizerBusy()) return;
+    this.clearStatus();
+    this.organizerBusy.set(true);
+    try {
+      const result = await this.api.placeProject(organization.id, project.id, change);
+      if (this.activeOrganization()?.id !== organization.id) return;
+      const saved = result.body['placement'] as Record<string, unknown> | undefined;
+      if (result.status === 200 && saved && typeof saved['starred'] === 'boolean'
+        && (saved['folder_id'] === null || typeof saved['folder_id'] === 'number')) {
+        this.organizer.update((organizer) => withPlacement(organizer, project.id,
+          { starred: saved['starred'] as boolean, folderId: saved['folder_id'] as number | null }));
+        this.folderFilter.update((filter) => validFilter(this.organizer(), filter));
+      } else if (result.status === 404) {
+        this.showError('Folder not found. The list was refreshed.');
+        await this.loadOrganizer(organization.id, true);
+      } else this.showError('The change could not be saved. Try again.');
+    } catch {
+      this.showError('The change could not be saved. Try again.');
+    } finally {
+      this.organizerBusy.set(false);
+    }
+  }
+
+  async addFolder(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!form.reportValidity()) return;
+    const name = String(new FormData(form).get('name'));
+    if (await this.changeFolders((organizationId) => this.api.createProjectFolder(organizationId, name), 'Folder added.', 201)) form.reset();
+  }
+
+  async renameFolder(event: SubmitEvent, folderId: number) {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!form.reportValidity()) return;
+    const name = String(new FormData(form).get('name'));
+    if (await this.changeFolders((organizationId) => this.api.renameProjectFolder(organizationId, folderId, name), 'Folder renamed.', 200)) {
+      this.editingFolder.set(null);
+    }
+  }
+
+  async deleteFolder(folderId: number) {
+    if (await this.changeFolders((organizationId) => this.api.deleteProjectFolder(organizationId, folderId), 'Folder deleted.', 200)) {
+      this.pendingFolderDelete.set(null);
+    }
+  }
+
+  private async changeFolders(call: (organizationId: number) => Promise<ApiResult>, done: string, okStatus: number) {
+    const organization = this.activeOrganization();
+    if (!organization || this.organizerBusy()) return false;
+    this.clearStatus();
+    this.organizerBusy.set(true);
+    try {
+      const result = await call(organization.id);
+      if (this.activeOrganization()?.id !== organization.id) return false;
+      if (result.status === okStatus) {
+        await this.loadOrganizer(organization.id, true);
+        this.message.set(done);
+        return true;
+      }
+      if (result.status === 404) {
+        this.showError('Folder not found. The list was refreshed.');
+        await this.loadOrganizer(organization.id, true);
+      } else this.showError(result.status === 409 ? 'A folder with this name already exists.'
+        : result.status === 400 ? 'Enter a folder name of up to 60 characters; you can keep at most 20 folders.'
+          : 'The change could not be saved. Try again.');
+      return false;
+    } catch {
+      this.showError('The change could not be saved. Try again.');
+      return false;
+    } finally {
+      this.organizerBusy.set(false);
+    }
+  }
+
   private clearProjects(invalidate = true) {
+    this.organizerRequest++;
+    this.organizer.set(emptyOrganizer);
+    this.folderFilter.set('all');
+    this.editingFolder.set(null);
+    this.pendingFolderDelete.set(null);
     if (invalidate) this.projectRequest++;
     this.projects.set([]);
     this.activeProject.set(null);

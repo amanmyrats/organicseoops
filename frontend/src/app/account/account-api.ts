@@ -1054,6 +1054,26 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/`);
   }
 
+  projectOrganizer(organizationId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/project-organizer/`);
+  }
+
+  createProjectFolder(organizationId: number, name: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/project-organizer/folders/`, 'POST', { name });
+  }
+
+  renameProjectFolder(organizationId: number, folderId: number, name: string) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/project-organizer/folders/${folderId}/`, 'PATCH', { name });
+  }
+
+  deleteProjectFolder(organizationId: number, folderId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/project-organizer/folders/${folderId}/`, 'DELETE');
+  }
+
+  placeProject(organizationId: number, projectId: number, placement: { starred?: boolean; folder_id?: number | null }) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/project-organizer/projects/${projectId}/`, 'PUT', placement);
+  }
+
   createProject(
     organizationId: number,
     name: string,
