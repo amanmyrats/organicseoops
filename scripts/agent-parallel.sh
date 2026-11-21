@@ -96,6 +96,14 @@ for d in "$SLOTS_DIR"/slot*; do
   k="${d##*slot}"; [[ "$k" =~ ^[0-9]+$ ]] && [ "$k" -gt "$highest" ] && highest="$k"
 done
 
+# At most N runs at once (2026-11-21): slots above N that still hold unfinished work (lowered N)
+# finish it one after another, and no slot starts a new task while such work waits.
+running=0; held=0
+for k in $(seq 1 "$highest"); do
+  if slot_running "$k"; then running=$((running + 1))
+  elif [ -n "$(slot_claim_of "$k")" ] && ! slot_clean "$(slot_dir "$k")"; then held=$((held + 1)); fi
+done
+[ "$N" -le 1 ] && export SLOT_SOLO_5H=9   # one run at a time: the 80% "slot 1 only" gate does not apply
 started=0
 for k in $(seq 1 "$highest"); do
   wt="$(slot_dir "$k")"
@@ -124,7 +132,9 @@ for k in $(seq 1 "$highest"); do
     slot_sync "$k" || { log "slot $k: reset to $BASE_BRANCH failed"; continue; }
   fi
   [ "$SETUP_ONLY" = 1 ] && continue
-  [ "${DRY_RUN:-0}" = 1 ] && { echo "would start slot $k (claim: ${claim:-none}, drain $drain)"; continue; }
+  [ $((running + started)) -ge "$N" ] && continue
+  [ -z "$claim" ] && [ "$held" -gt 0 ] && continue   # finish the held work first
+  [ "${DRY_RUN:-0}" = 1 ] && { echo "would start slot $k (claim: ${claim:-none}, drain $drain)"; started=$((started + 1)); continue; }
   [ "$started" -gt 0 ] && sleep "$STAGGER_SEC"
   SLOT="$k" DRAIN="$drain" setsid bash "$wt/scripts/agent-runner.sh" </dev/null >/dev/null 2>&1 9>&- &
   started=$((started + 1))
