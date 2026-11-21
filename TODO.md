@@ -257,7 +257,7 @@ Low:
   - readability (Flesch for EN, Ateşman for TR);
   - title, meta and alt checks;
   - shown separately, not as one opaque total, and with no ranking guarantee.
-- [ ] CI-21 Personal SERP volatility per tracked keyword (normalized edit distance of the daily top 10), after CI-03.
+- [x] CI-21 Personal SERP volatility per tracked keyword (normalized edit distance of the daily top 10), after CI-03.
 - [ ] CI-22 A cost/quota estimate before every job and schedule, plus a forecast of when the quota runs out.
 - [ ] CI-23 Shareable deep links that encode filters, scope and dates (no personal data in URLs).
 - [ ] CI-24 Method disclosure:

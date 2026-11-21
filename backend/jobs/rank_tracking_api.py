@@ -23,6 +23,7 @@ from .rank_tracking import (CADENCE_DAYS, DEVICES, MAX_BULK_ROWS, MAX_KEYWORDS, 
                             KeywordConflict, add_keyword, add_keywords, apply_keyword_list, campaign_summary, cost_preview, delete_keyword,
                             keyword_summary, normalize_market, normalize_tags, provider_markets, save_campaign,
                             update_keyword)
+from .serp_volatility import project_volatility
 from .site_health_api import _error, _response
 
 # 100 rows of a 200-character keyword, 10 tags and a 2,048-character target URL, with JSON escaping headroom.
@@ -110,24 +111,42 @@ def project_rank_tracking_cost_preview(request, organization_id, project_id):
     return _response({"project_id": project.pk, **preview})
 
 
+def _tag_device_filters(params):
+    """(tag, device) from optional single `tag` and `device` query parameters; ValidationError otherwise."""
+    if not set(params) <= {"tag", "device"} or any(len(params.getlist(k)) != 1 for k in params):
+        raise ValidationError("Unexpected parameters.")
+    device = params.get("device")
+    if device is not None and device not in DEVICES:
+        raise ValidationError("Unknown device.")
+    return (normalize_tags([params["tag"]])[0] if "tag" in params else None), device
+
+
 @require_GET
 def project_rank_tracking_metrics(request, organization_id, project_id):
     """GET ?tag=&device= (both optional) serves the C03.4a metrics from stored observations (viewer)."""
     project, error = _authorized_project(request, organization_id, project_id, Action.VIEW_PROJECT)
     if error:
         return error
-    params = request.GET
     try:
-        if not set(params) <= {"tag", "device"} or any(len(params.getlist(k)) != 1 for k in params):
-            raise ValidationError("Unexpected parameters.")
-        device = params.get("device")
-        if device is not None and device not in DEVICES:
-            raise ValidationError("Unknown device.")
-        tag = normalize_tags([params["tag"]])[0] if "tag" in params else None
+        tag, device = _tag_device_filters(request.GET)
     except ValidationError:
         return _error(f"Filter by one tag of up to {MAX_TAG_LENGTH} characters and desktop or mobile.",
                       HTTPStatus.BAD_REQUEST)
     return _response({"project_id": project.pk, **project_metrics(project, tag=tag, device=device)})
+
+
+@require_GET
+def project_rank_tracking_volatility(request, organization_id, project_id):
+    """GET ?tag=&device= (both optional) serves the C21.1 SERP volatility from stored observations (viewer)."""
+    project, error = _authorized_project(request, organization_id, project_id, Action.VIEW_PROJECT)
+    if error:
+        return error
+    try:
+        tag, device = _tag_device_filters(request.GET)
+    except ValidationError:
+        return _error(f"Filter by one tag of up to {MAX_TAG_LENGTH} characters and desktop or mobile.",
+                      HTTPStatus.BAD_REQUEST)
+    return _response({"project_id": project.pk, **project_volatility(project, tag=tag, device=device)})
 
 
 @require_GET

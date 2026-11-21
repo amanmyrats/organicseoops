@@ -1672,6 +1672,15 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/metrics/${suffix}`);
   }
 
+  /** C21.1: SERP volatility (normalized edit distance of consecutive sampled top 10s) from stored samples (viewer). */
+  projectRankTrackingVolatility(organizationId: number, projectId: number, tag?: string, device?: string) {
+    const query = new URLSearchParams();
+    if (tag !== undefined) query.set('tag', tag);
+    if (device !== undefined) query.set('device', device);
+    const suffix = query.toString() ? `?${query}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/volatility/${suffix}`);
+  }
+
   /** C03.6e: rank alert conditions of the last 30 days from stored samples (viewer); the read takes no parameters. */
   projectRankTrackingAlerts(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/alerts/`);

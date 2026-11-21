@@ -11,6 +11,7 @@ import { AI_OVERVIEW, RankTrackingSerp, SERP_FEATURES, serpTurkish } from './ran
 import { BULK_REASONS, RankTrackingImport, STATUSES, importTurkish, parseCsv, readBulk, readCandidates, readCsv } from './rank-tracking-import';
 import { ALERT_KINDS, RankTrackingAlerts, alertsTurkish, readAlerts } from './rank-tracking-alerts';
 import { EVENT_KINDS, HISTORY_NOTES, RankTrackingHistory, historyTurkish, readHistory } from './rank-tracking-history';
+import { RankTrackingVolatility, VOLATILITY_FORMULAS, VOLATILITY_NOTES, VOLATILITY_REASONS, readVolatility, volatilityTurkish } from './rank-tracking-volatility';
 import { By } from '@angular/platform-browser';
 
 type Body = Record<string, unknown>;
@@ -118,7 +119,27 @@ const historyBody = (extra: Body = {}): Body => ({ project_id: 9, method: 'rank-
   events_truncated: false, max_events: 20, event_sources: { repository_draft_pr: 'stored', merge: 'not_stored', deploy: 'not_stored' },
   rules: { point: 'one point per sampled period', gap_before: 'g', trailing_gap: 't' }, notes: Object.keys(HISTORY_NOTES), ...extra });
 
-type Options = { query?: Record<string, string | string[]>; role?: string; language?: 'en' | 'tr'; settings?: Body; preview?: Body; metrics?: Body; candidates?: Body; alerts?: Body; history?: Body };
+// Built key by key from `serp_volatility.compute` (+ `project_id` and `filters` from the view). Keyword 1's newest pair
+// has an empty top 10, so its latest distance comes from the pair before it.
+const volPair = (from: string, to: string, distance: string | null, edits: number | null, entered: number | null, left: number | null): Body => ({
+  from_period: from, to_period: to, days_apart: 7, distance, edits, results_compared: edits === null ? null : 10, entered, left,
+  reason: distance === null ? 'empty_top_10' : null });
+const volatilityRow = (id: number, extra: Body = {}): Body => ({ keyword_id: id, keyword: `running shoes ${id}`, location_code: 2840,
+  language_code: 'en', device: 'mobile', tags: ['Brand'], periods_sampled: 4,
+  pairs: [volPair('2026-11-02', '2026-11-09', '0.200', 2, 0, 0), volPair('2026-11-09', '2026-11-16', '0.100', 1, 1, 1),
+    volPair('2026-11-16', '2026-11-23', null, null, null, null)],
+  pairs_with_distance: 2, mean_distance: '0.150', latest_distance: '0.100', mean_days_apart: '7.0', reason: null, ...extra });
+const unpairedRow = (): Body => volatilityRow(2, { tags: [], periods_sampled: 1, pairs: [], pairs_with_distance: 0, mean_distance: null,
+  latest_distance: null, mean_days_apart: null, reason: 'needs_two_sampled_periods' });
+const volatilityBody = (summary: Body = {}, extra: Body = {}): Body => ({ project_id: 9, method_version: 'serp-volatility-v1',
+  summary: { keywords_total: 2, keywords_with_distance: 1, keywords_without_distance: 1, mean_distance: '0.150', reason: null,
+    max_pairs_per_keyword: 14, collected_depth: 10, ...summary },
+  keywords: [volatilityRow(1), unpairedRow()],
+  formula: { top_10: 'result URLs of one sample ordered by rank_group', distance: 'Levenshtein edit distance ÷ the longer list’s length',
+    keyword_mean: 'k', project_mean: 'p' },
+  notes: Object.keys(VOLATILITY_NOTES), filters: { tag: null, device: null }, ...extra });
+
+type Options = { query?: Record<string, string | string[]>; role?: string; language?: 'en' | 'tr'; settings?: Body; preview?: Body; metrics?: Body; candidates?: Body; alerts?: Body; history?: Body; volatility?: Body };
 async function setup(options: Options = {}) {
   const api = {
     productLanguage: vi.fn(async () => options.language === 'tr'
@@ -133,6 +154,8 @@ async function setup(options: Options = {}) {
     // The filters are echoed as the API does.
     projectRankTrackingMetrics: vi.fn(async (_o: number, _p: number, tag?: string, device?: string) => ({ status: 200,
       body: { ...structuredClone(options.metrics ?? metricsBody()), filters: { tag: tag ?? null, device: device ?? null } } as Body })),
+    projectRankTrackingVolatility: vi.fn(async (_o: number, _p: number, tag?: string, device?: string) => ({ status: 200,
+      body: { ...structuredClone(options.volatility ?? volatilityBody()), filters: { tag: tag ?? null, device: device ?? null } } as Body })),
     projectRankTrackingAlerts: vi.fn(async () => ({ status: 200, body: structuredClone(options.alerts ?? alertsBody()) })),
     // The history child reads only after a pick; the keyword is echoed as the API does.
     projectRankTrackingHistory: vi.fn(async (_o: number, _p: number, keywordId: number) => {
@@ -402,7 +425,8 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
     const seen = new Map<object, Set<string>>();
     for (const [type, table] of [[ProjectRankTracking, rankTrackingTurkish], [RankTrackingCampaign, campaignTurkish],
       [RankTrackingKeywords, keywordsTurkish], [RankTrackingMetrics, metricsTurkish], [RankTrackingSerp, serpTurkish],
-      [RankTrackingImport, importTurkish], [RankTrackingAlerts, alertsTurkish], [RankTrackingHistory, historyTurkish]] as const) {
+      [RankTrackingImport, importTurkish], [RankTrackingAlerts, alertsTurkish], [RankTrackingHistory, historyTurkish],
+      [RankTrackingVolatility, volatilityTurkish]] as const) {
       const strings = new Set<string>(); seen.set(table, strings);
       const original = type.prototype.t;
       vi.spyOn(type.prototype, 't').mockImplementation(function (this: unknown, value: string) { strings.add(value); return original.call(this, value); });
@@ -517,6 +541,120 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
       'Gaps are judged against the current schedule: one sample a day.', 'Scheduled sampling is off right now.', 'location', 'Desktop']) {
       expect(Object.hasOwn(historyTurkish, value), value).toBe(true);
     }
+    for (const value of [...Object.values(VOLATILITY_FORMULAS), ...Object.values(VOLATILITY_REASONS), ...Object.values(VOLATILITY_NOTES),
+      // Messages the rendered runs above do not reach.
+      'No keyword is tracked yet, so there is nothing to compare.', 'Loading search result volatility.',
+      'Search result volatility is unavailable right now.', 'No tracked keyword matches these filters.', 'Not available yet',
+      'Not available for a reason this page does not describe yet.', 'Desktop', 'location']) {
+      expect(Object.hasOwn(volatilityTurkish, value), value).toBe(true);
+    }
+  });
+});
+
+describe('RankTrackingVolatility (C21.1b SERP volatility)', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const section = (root: HTMLElement) => root.querySelector('.rtv') as HTMLElement;
+
+  it('shows the project mean and each keyword’s distances with the sample spacing and the method', async () => {
+    const { root, api } = await setup();
+    expect(api.projectRankTrackingVolatility).toHaveBeenCalledWith(7, 9, undefined, undefined);
+    const panel = section(root);
+    expect(text(panel.querySelector('h2'))).toBe('Search result volatility');
+    expect(panel.querySelectorAll('form').length).toBe(0);
+    expect(Array.from(panel.querySelectorAll('.rtv-tiles .metric-value')).map(text)).toEqual(['0.150', '1 / 2']);
+    expect(text(panel.querySelector('.rtv-tiles'))).toContain('Mean of 1 keyword means; each keyword counts once.');
+    expect(text(panel.querySelector('.rtv-tiles'))).toContain('1 without two comparable samples yet');
+    expect(text(panel.querySelector('.rtv-limits'))).toContain('at most its newest 14 pairs of consecutive samples');
+    expect(text(panel.querySelector('.rtv-scope'))).toContain('not a market-wide volatility index, with no ranking or traffic guarantee');
+    const rows = Array.from(panel.querySelectorAll('.rtv-table tbody tr'));
+    expect(rows.length).toBe(2);
+    const first = Array.from(rows[0].children).map(text);
+    expect(first[0]).toContain('running shoes 1');
+    expect(first[0]).toContain('United States · English · Mobile');
+    expect(first[1]).toBe('0.150');
+    // The latest distance and its dates come from the newest pair with a distance, not the newest pair (empty top 10).
+    expect(first[2]).toContain('0.100');
+    expect(first[2]).toContain('16 Nov 2026 vs 9 Nov 2026');
+    expect(first[2]).toContain('Edits: 1 of 10 positions · entered: 1 · left: 1');
+    expect(first[2]).not.toContain('23 Nov 2026');
+    expect(first[3]).toContain('7.0 days on average');
+    expect(first[3]).toContain('Latest pair: 7 days apart');
+    expect(first[4]).toContain('2 of 3');
+    expect(first[4]).toContain('4 sampled periods read');
+    expect(cells(rows[1])).toContain('Only one sampled period so far; a distance needs two. — — 0 of 0');
+    expect(panel.querySelector('.rtv-table thead th')?.getAttribute('scope')).toBe('col');
+    // A descriptive number: no "per day" wording, no bands or labels, no success/warning colours.
+    expect(text(panel.querySelector('.rtv-table'))).not.toMatch(/per day|stable|volatile/i);
+    expect(panel.querySelectorAll('.is-success, .is-warning, .is-danger, .badge').length).toBe(0);
+    const method = panel.querySelector('.rtv-method')!;
+    expect(text(method.querySelector('dt'))).toBe('Top 10 of one sample');
+    expect(method.querySelector('dd')?.getAttribute('lang')).toBe('en');
+    expect(text(method)).toContain('Levenshtein edit distance ÷ the longer list’s length');
+    expect(text(method)).toContain('not a market-wide volatility index');
+    expect(text(method)).toContain('two results swapping places is 2 edits');
+  });
+
+  it('filters by tag and device, tells the empty states apart and never shows 0 for no data', async () => {
+    const { root, fixture, api } = await setup();
+    const panel = section(root);
+    expect(Array.from(panel.querySelectorAll('#rtv-tag option')).map(text)).toEqual(['All tags', 'Brand']);
+    enter(fixture, panel.querySelector('#rtv-tag'), 'Brand', 'change'); await settle(fixture);
+    expect(api.projectRankTrackingVolatility).toHaveBeenLastCalledWith(7, 9, 'Brand', undefined);
+    api.projectRankTrackingVolatility.mockResolvedValueOnce({ status: 200, body: volatilityBody({ keywords_total: 0, keywords_with_distance: 0,
+      keywords_without_distance: 0, mean_distance: null, reason: 'no_keyword_with_two_sampled_periods' }, { keywords: [], filters: { tag: 'brand', device: 'desktop' } }) });
+    enter(fixture, panel.querySelector('#rtv-device'), 'desktop', 'change'); await settle(fixture);
+    expect(api.projectRankTrackingVolatility).toHaveBeenLastCalledWith(7, 9, 'Brand', 'desktop');
+    expect(text(panel)).toContain('No tracked keyword matches these filters.');
+    expect(panel.querySelector('.rtv-table')).toBeNull();
+    // A response for other filters is rejected rather than shown as these.
+    api.projectRankTrackingVolatility.mockResolvedValueOnce({ status: 200, body: volatilityBody() });
+    enter(fixture, panel.querySelector('#rtv-device'), 'mobile', 'change'); await settle(fixture);
+    expect(text(panel.querySelector('[role="alert"]'))).toBe('Search result volatility is unavailable right now.');
+
+    TestBed.resetTestingModule();
+    // Two sampled periods whose only pair has an empty top 10: spacing is known, distance is not.
+    const emptyPair = volatilityRow(3, { periods_sampled: 2, pairs: [volPair('2026-11-16', '2026-11-23', null, null, null, null)],
+      pairs_with_distance: 0, mean_distance: null, latest_distance: null, mean_days_apart: '7.0', reason: 'no_pair_with_results' });
+    const single = await setup({ volatility: volatilityBody({ keywords_total: 2, keywords_with_distance: 0, keywords_without_distance: 2,
+      mean_distance: null, reason: 'no_keyword_with_two_sampled_periods' }, { keywords: [unpairedRow(), emptyPair] }) });
+    const tiles = text(section(single.root).querySelector('.rtv-tiles'));
+    expect(tiles).toContain('Not available yet');
+    expect(tiles).toContain('No keyword has two comparable samples yet.');
+    expect(tiles).not.toMatch(/0\.000/);
+    const emptyCells = Array.from(section(single.root).querySelectorAll('.rtv-table tbody tr')[1].children).map(text);
+    expect(emptyCells.slice(1)).toEqual(['No two consecutive samples both returned results, so there is nothing to compare.', '—',
+      '7.0 days on average', '0 of 1 2 sampled periods read']);
+
+    TestBed.resetTestingModule();
+    const none = await setup({ settings: settingsBody({ keywords: [] }) });
+    expect(none.api.projectRankTrackingVolatility).not.toHaveBeenCalled();
+    expect(text(section(none.root))).toContain('No keyword is tracked yet, so there is nothing to compare.');
+  });
+
+  it('rejects malformed volatility, keeps a real 0 and formats Turkish numbers', async () => {
+    expect(readVolatility(volatilityBody(), 9, null, null)).not.toBeNull();
+    expect(readVolatility({ ...volatilityBody(), filters: { tag: 'brand', device: null } }, 9, 'Brand', null)).not.toBeNull();
+    expect(readVolatility(volatilityBody({}, { extra: 1, notes: ['some_new_note'] }), 9, null, null)).not.toBeNull();
+    const same = volatilityRow(1, { pairs: [volPair('2026-11-02', '2026-11-09', '0.000', 0, 0, 0)], pairs_with_distance: 1,
+      mean_distance: '0.000', latest_distance: '0.000' });
+    expect(readVolatility(volatilityBody({ mean_distance: '0.000' }, { keywords: [same, unpairedRow()] }), 9, null, null)).not.toBeNull();
+    for (const body of [volatilityBody({}, { project_id: 10 }), volatilityBody({}, { method_version: 'serp-volatility-v2' }),
+      volatilityBody({ mean_distance: '0.15' }), volatilityBody({ mean_distance: '1.500' }), volatilityBody({ reason: 'x' }),
+      volatilityBody({ keywords_total: 3 }), volatilityBody({}, { keywords: [volatilityRow(1), volatilityRow(1)], }),
+      volatilityBody({}, { keywords: [volatilityRow(1, { pairs_with_distance: 3 }), unpairedRow()] }),
+      volatilityBody({}, { keywords: [volatilityRow(1, { reason: 'no_observations' }), unpairedRow()] }),
+      volatilityBody({}, { keywords: [volatilityRow(1, { mean_days_apart: null }), unpairedRow()] }),
+      volatilityBody({}, { keywords: [volatilityRow(1, { pairs: [volPair('2026-11-02', '2026-11-09', '0.100', null, 0, 0)], pairs_with_distance: 1 }), unpairedRow()] })]) {
+      expect(readVolatility(body, 9, null, null)).toBeNull();
+    }
+    expect(readVolatility(volatilityBody(), 9, 'Brand', null)).toBeNull();
+    expect(readVolatility(volatilityBody(), 9, null, 'mobile')).toBeNull();
+
+    const { root } = await setup({ language: 'tr' });
+    const panel = section(root);
+    expect(text(panel.querySelector('h2'))).toBe('Arama sonucu oynaklığı');
+    expect(Array.from(panel.querySelectorAll('.rtv-tiles .metric-value')).map(text)).toEqual(['0,150', '1 / 2']);
+    expect(text(panel.querySelector('.rtv-table tbody tr td:nth-of-type(3)'))).toContain('ortalama 7,0 gün');
   });
 });
 

@@ -24,7 +24,7 @@ from .rank_tracking_api import (project_backlink_link_gap, project_rank_tracking
                                 project_rank_tracking_keyword, project_rank_tracking_keyword_gap,
                                 project_rank_tracking_apply_keyword_list, project_rank_tracking_keywords,
                                 project_rank_tracking_keywords_bulk,
-                                project_rank_tracking_metrics)
+                                project_rank_tracking_metrics, project_rank_tracking_volatility)
 from .site_health_api import (project_site_health, project_site_health_compare, project_site_health_custom_issue,
                               project_site_health_custom_issues, project_site_health_detail,
                               project_site_health_segment, project_site_health_segments,
@@ -538,6 +538,8 @@ urlpatterns = [
          project_rank_tracking_cost_preview, name="project-rank-tracking-cost-preview"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/metrics/",
          project_rank_tracking_metrics, name="project-rank-tracking-metrics"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/volatility/",
+         project_rank_tracking_volatility, name="project-rank-tracking-volatility"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/alerts/",
          project_rank_tracking_alerts, name="project-rank-tracking-alerts"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/history/",

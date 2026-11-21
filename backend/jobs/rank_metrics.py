@@ -601,8 +601,8 @@ def project_gsc_rows(project):
     return scope, [{**row, "day": None} for row in rows]
 
 
-def project_metrics(project, *, tag=None, device=None):
-    """The project's metrics, optionally for one tag (case-insensitive) and/or device."""
+def tracked_keywords(project, *, tag=None, device=None):
+    """The project's tracked keyword rows (≤ MAX_KEYWORDS), optionally for one tag (case-insensitive) and/or device."""
     query = TrackedKeyword.objects.filter(project=project)
     if device is not None:
         query = query.filter(device=device)
@@ -610,6 +610,12 @@ def project_metrics(project, *, tag=None, device=None):
         "id", "keyword", "location_code", "language_code", "device", "tags")[:MAX_KEYWORDS])
     if tag is not None:
         keywords = [row for row in keywords if tag.casefold() in {item.casefold() for item in row["tags"]}]
+    return keywords
+
+
+def project_metrics(project, *, tag=None, device=None):
+    """The project's metrics, optionally for one tag (case-insensitive) and/or device."""
+    keywords = tracked_keywords(project, tag=tag, device=device)
     observations = RankObservation.objects.filter(
         project=project, keyword_id__in=[row["id"] for row in keywords],
     ).annotate(newest=Window(RowNumber(), partition_by=[F("keyword_id")],

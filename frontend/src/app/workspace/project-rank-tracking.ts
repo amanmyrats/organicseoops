@@ -12,6 +12,7 @@ import { RankTrackingHistory } from './rank-tracking-history';
 import { RankTrackingImport } from './rank-tracking-import';
 import { RankTrackingKeywords } from './rank-tracking-keywords';
 import { RankTrackingMetrics } from './rank-tracking-metrics';
+import { RankTrackingVolatility } from './rank-tracking-volatility';
 
 export type Actor = 'you' | 'another_member' | null;
 export type Campaign = { cadence: string; interval_days: number; monthly_budget_usd: string; reserved_this_month_usd: string;
@@ -25,7 +26,7 @@ export type Settings = { campaign: Campaign | null; keywords: TrackedKeyword[]; 
 
 @Component({
   selector: 'app-project-rank-tracking',
-  imports: [RouterLink, RankTrackingCampaign, RankTrackingMetrics, RankTrackingHistory, RankTrackingAlerts, RankTrackingKeywords, RankTrackingImport],
+  imports: [RouterLink, RankTrackingCampaign, RankTrackingMetrics, RankTrackingVolatility, RankTrackingHistory, RankTrackingAlerts, RankTrackingKeywords, RankTrackingImport],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="rt-title">
       <header class="page-header">
@@ -47,6 +48,8 @@ export type Settings = { campaign: Campaign | null; keywords: TrackedKeyword[]; 
           [canManage]="canManage()" [campaign]="data.campaign" [limits]="data.limits" [keywordCount]="data.keywords.length"
           (changed)="reload()" />
         <app-rank-tracking-metrics [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+          [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits" />
+        <app-rank-tracking-volatility [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits" />
         <app-rank-tracking-history [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [keywords]="data.keywords" [markets]="data.markets" (changed)="reload()" />
