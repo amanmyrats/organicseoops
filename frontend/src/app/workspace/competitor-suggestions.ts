@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { modelRecommendation } from '../model-recommendations';
+import { DomainMetrics } from './domain-metrics';
 
 type Example = { keyword_id: number; keyword: string; rank_group: number };
 type Candidate = { domain: string; keywords_present: number; keywords_sampled: number; presence_pct: string | null; best_rank_group: number;
@@ -135,7 +136,7 @@ const competitorSuggestionsTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-competitor-suggestions', imports: [RouterLink],
+  selector: 'app-competitor-suggestions', imports: [RouterLink, DomainMetrics],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="competitor-suggestions-title">
       <h1 id="competitor-suggestions-title">{{ t("Competitor suggestions") }}</h1>
@@ -261,6 +262,7 @@ const competitorSuggestionsTurkish: Record<string, string> = {
           } @else if (job.error_category === 'proposal_selection_changed') { <p>{{ t("The candidate list or your saved profile changed after this check was queued, so it was cancelled unsent. Run it again.") }}</p> }
           @else { <p>{{ t("This check did not finish, so there are no results to read.") }}</p> }
         }
+        <app-domain-metrics [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" />
       }
     </section>`,
   styles: `

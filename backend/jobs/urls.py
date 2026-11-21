@@ -10,6 +10,7 @@ from .backlink_anchors import project_backlink_anchors
 from .backlink_changes import project_backlink_changes
 from .traffic_estimate_api import project_traffic
 from .local_grid_api import project_local_grid
+from .domain_metrics_api import project_domain_metrics
 from .domain_snapshot_api import project_domain_snapshot
 
 from .competitor_date_candidate_api import project_competitor_date_candidates
@@ -126,6 +127,8 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/traffic-estimates/jobs/<int:job_id>/", project_traffic, name="project-traffic-estimate-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/local-grid/", project_local_grid, name="project-local-grid"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/local-grid/jobs/<int:job_id>/", project_local_grid, name="project-local-grid-job"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/domain-metrics/", project_domain_metrics, name="project-domain-metrics"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/domain-metrics/jobs/<int:job_id>/", project_domain_metrics, name="project-domain-metrics-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/domain-snapshot/", project_domain_snapshot,
          name="project-domain-snapshot"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/keywords/", project_keywords, name="project-keywords"),

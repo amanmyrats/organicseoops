@@ -26,7 +26,7 @@ METHOD = "dataforseo-google-top10-v1"
 STAGE = "Attempt one paid SERP observation"
 # One unfinished paid request at a time across these provider handlers, platform-wide.
 SHARED_PROVIDER_HANDLERS = (HANDLER, "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic",
-    "collect_local_grid")
+    "collect_local_grid", "collect_domain_metrics")
 
 
 class SerpCapacityError(ValidationError):
@@ -323,7 +323,7 @@ def _finish(job_id, *, output=None, error="", cost=None):
             config.backlink_enabled = config.traffic_enabled = False
             config.revision += 1
             SerpConfiguration.objects.filter(pk=config.pk).update(enabled=False, keyword_enabled=False, backlink_enabled=False, traffic_enabled=False,
-                maps_enabled=False, revision=config.revision, updated_at=timezone.now())
+                maps_enabled=False, domain_metrics_enabled=False, revision=config.revision, updated_at=timezone.now())
             error = "reported_cost_exceeded_estimate"
         try:
             _authority(job.project, job.actor, job.input_snapshot)

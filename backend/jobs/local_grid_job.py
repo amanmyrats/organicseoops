@@ -223,7 +223,8 @@ def _finish(job_id, *, error=""):
             # The operator's estimate was wrong: stop every DataForSEO capability, as the single-request jobs do.
             config.revision += 1
             SerpConfiguration.objects.filter(pk=config.pk).update(enabled=False, keyword_enabled=False, backlink_enabled=False,
-                traffic_enabled=False, maps_enabled=False, revision=config.revision, updated_at=timezone.now())
+                traffic_enabled=False, maps_enabled=False, domain_metrics_enabled=False, revision=config.revision,
+                updated_at=timezone.now())
             error = "reported_cost_exceeded_estimate"
         elif unknown:
             config.revision += 1

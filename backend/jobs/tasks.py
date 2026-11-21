@@ -429,3 +429,11 @@ def estimate_organic_traffic_task(job_id):
 def collect_local_grid_task(job_id):
     from .local_grid_job import execute_grid
     return execute_grid(job_id)
+
+
+# C19.1b: two sequential requests of at most 45 s each (bulk_ranks, bulk_spam_score).
+@shared_task(name="jobs.collect_domain_metrics", ignore_result=True, soft_time_limit=120, time_limit=135,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def collect_domain_metrics_task(job_id):
+    from .domain_metrics import execute_metrics
+    return execute_metrics(job_id)

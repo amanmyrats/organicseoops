@@ -7,6 +7,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
 import { reviewedText } from '../translation-review';
 import { briefQuery, trackQuery } from './keyword-handoff';
 import { ClusterChoice, KeywordClusterReviews } from './keyword-cluster-reviews';
+import { ProviderMetric } from './provider-metric';
 
 const METHOD = 'keyword-clusters-v1';
 export const DEFAULT_MIN_SHARED = 3;
@@ -79,7 +80,7 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
  */
 @Component({
   selector: 'app-project-keyword-clusters',
-  imports: [RouterLink, KeywordClusterReviews],
+  imports: [RouterLink, KeywordClusterReviews, ProviderMetric],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="kc-title">
       <header class="page-header">
@@ -199,6 +200,7 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
                         <div><dt>{{ t("Commercial value (provider ad-market, USD)") }}</dt>
                           <dd>{{ cluster.metrics.commercial_value_usd === null ? '—' : number(cluster.metrics.commercial_value_usd, 2) }}</dd></div>
                       </dl>
+                      <p class="field-help"><app-provider-metric metric="keyword_difficulty" [language]="uiLanguage()" /></p>
                       @if (cluster.metrics.traffic_potential === null && cluster.metrics.traffic_potential_reason) {
                         <p class="field-help">{{ t(ctrReason(cluster.metrics.traffic_potential_reason)) }}</p>
                       }

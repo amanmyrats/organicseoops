@@ -240,6 +240,16 @@ def _row(record, fields):
             row["scope"] = "historical_provider_reported_google_maps_positions_at_approximate_grid_points_not_real_searcher_locations_or_demand"
             if not row["source_current"] and "output" in row:
                 row["output"] = {"state": "original_maps_grid_authority_unavailable"}
+        if job.handler == "collect_domain_metrics":
+            from jobs.domain_metrics import METRICS, current_targets
+            states = current_targets(job)
+            row["source_current"] = bool(states) and all(states)
+            row["scope"] = "historical_dataforseo_domain_rank_and_spam_score_estimates_under_provider_names_not_our_authority_score"
+            if "output" in row and row["output"] and not row["source_current"]:
+                # A target whose project/competitor proof no longer holds keeps its row, without values.
+                row["output"] = ({**row["output"], "targets": [{**target, **({} if state else dict.fromkeys(METRICS))}
+                    for target, state in zip(row["output"]["targets"], states)]} if any(states)
+                    else {"state": "original_domain_metric_authority_unavailable"})
         if job.handler == "discover_external_keywords":
             from .services import project_has_origin
             row["source_current"] = project_has_origin(job.project, job.input_snapshot["origin"])

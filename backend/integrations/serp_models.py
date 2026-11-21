@@ -97,6 +97,18 @@ class SerpConfiguration(models.Model):
     maps_reviewed_until = models.DateTimeField(null=True, blank=True)
     maps_review_reference = models.CharField(max_length=100, blank=True,
         help_text="Non-secret P3A12- reference covering Maps Live access, per-request pricing, terms and retention of place names/ids.")
+    # CI-19 C19.1b: DataForSEO Backlinks bulk domain rank + bulk spam score runs (two requests per run). Prices are
+    # operator input pending confirmation against DataForSEO Backlinks pricing; each request reserves
+    # request price + targets x per-target price.
+    domain_metrics_enabled = models.BooleanField(default=False)
+    domain_metrics_price_per_request_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True,
+        help_text="Pending confirmation: DataForSEO Backlinks bulk_ranks / bulk_spam_score price per request. "
+                  "Enter the price from the provider's Backlinks pricing page.")
+    domain_metrics_price_per_target_usd = models.DecimalField(max_digits=10, decimal_places=6, default=Decimal("0"),
+        help_text="Pending confirmation: any extra price per target in one bulk request (0 when the provider charges per request only).")
+    domain_metrics_reviewed_until = models.DateTimeField(null=True, blank=True)
+    domain_metrics_review_reference = models.CharField(max_length=100, blank=True,
+        help_text="Non-secret P3A12- reference covering Backlinks bulk rank/spam score access, pricing, terms, retention/export and the metric definitions.")
     ctr_curve = models.JSONField(default=dict, blank=True,
         help_text='Optional organic CTR-by-position table used for rank tracking visibility %. Shape: {"version": "LABEL", '
                   '"as_of": "YYYY-MM-DD", "source": "PUBLISHER AND STUDY", "source_url": "https://PUBLISHED-TABLE-URL", '
@@ -150,6 +162,14 @@ class SerpConfiguration(models.Model):
             or not timezone.now() < self.maps_reviewed_until <= timezone.now() + timedelta(days=30)
             or not re.fullmatch(r"P3A12-[A-Za-z0-9_.-]{1,93}", self.maps_review_reference)):
             raise ValidationError("Maps grid runs need a positive per-request price and a current access/pricing/terms review expiring within 30 days.")
+        if self.domain_metrics_enabled and (not isinstance(self.domain_metrics_price_per_request_usd, Decimal)
+            or not isinstance(self.domain_metrics_price_per_target_usd, Decimal)
+            or not Decimal("0") < self.domain_metrics_price_per_request_usd <= self.monthly_exposure_usd
+            or not Decimal("0") <= self.domain_metrics_price_per_target_usd <= self.monthly_exposure_usd
+            or self.domain_metrics_reviewed_until is None or not timezone.is_aware(self.domain_metrics_reviewed_until)
+            or not timezone.now() < self.domain_metrics_reviewed_until <= timezone.now() + timedelta(days=30)
+            or not re.fullmatch(r"P3A12-[A-Za-z0-9_.-]{1,93}", self.domain_metrics_review_reference)):
+            raise ValidationError("Domain rank and spam score runs need a positive per-request price, a per-target price of 0 or more and a current access/pricing/terms review expiring within 30 days.")
         parse_ctr_curve(self.ctr_curve)
 
     def save(self, *args, **kwargs):

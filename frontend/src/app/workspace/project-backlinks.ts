@@ -8,6 +8,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
 import { BacklinkAnchors } from './backlink-anchors';
 import { BacklinkBroken } from './backlink-broken';
 import { BacklinkFeed } from './backlink-feed';
+import { DomainMetrics } from './domain-metrics';
 import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkCompare, BacklinkSnapshotOption, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty } from './backlink-compare';
 
 type Scope = 'project' | 'competitor';
@@ -55,7 +56,7 @@ const safeUrl = (value: unknown): value is string => {
 };
 
 @Component({
-  selector: 'app-project-backlinks', imports: [RouterLink, BacklinkCompare, BacklinkFeed, BacklinkBroken, BacklinkAnchors],
+  selector: 'app-project-backlinks', imports: [RouterLink, BacklinkCompare, BacklinkFeed, BacklinkBroken, BacklinkAnchors, DomainMetrics],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="backlinks-title">
       <h1 id="backlinks-title">{{ t('External backlink index observations') }}</h1>
@@ -148,6 +149,7 @@ const safeUrl = (value: unknown): value is string => {
         } @else { <p>{{ t('No deliverable evidence yet. Refresh history and current target access.') }}</p> }
       }
       <button type="button" [disabled]="busy() || loading()" (click)="load(before)">{{ t('Refresh current access and history') }}</button>
+      <app-domain-metrics [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" />
     </section>`,
   styles: `section{overflow-wrap:anywhere}form{display:grid;gap:.65rem;max-width:52rem}button { margin: var(--space-2) var(--space-2) var(--space-2) 0; }li{margin-block:.85rem}code{white-space:pre-wrap;overflow-wrap:anywhere}`,
 })

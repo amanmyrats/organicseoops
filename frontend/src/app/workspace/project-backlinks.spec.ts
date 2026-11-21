@@ -37,6 +37,10 @@ function page(overrides: Record<string, unknown> = {}) {
 
 async function setup(body: Record<string, unknown> = page()) {
   const api = { backlinkPendingRequests: new Map<string, string>(), productLanguage: vi.fn(async () => ({ status: 401, body: {} })),
+    domainMetricsPendingRequests: new Map<string, string>(),
+    domainMetrics: vi.fn(async (_o: number, project: number) => ({ status: 200, body: { project_id: project, method: 'dataforseo-backlinks-domain-metrics-v1',
+      can_manage: false, can_collect: false, capabilities: null, methodology: {}, candidates: [], jobs: [], next_before: null, live_verified: false,
+      automatic_repeat: false, metric_meaning: 'dataforseo_estimates_under_dataforseo_names_not_our_authority_score' } })),
     backlinks: vi.fn(async (_o: number, _p: number, jobId = 0, data?: Record<string, unknown>) => {
       if (data && data['command'] === 'observe') return { status: 202, body: { project_id: 9, method: METHOD,
         job: { ...job(), status: 'queued', request_key: data['request_key'] } } };
@@ -56,6 +60,15 @@ describe('External backlink index observations', () => {
     expect(root.textContent).toContain('This is not a complete backlink profile');
     const options = [...root.querySelectorAll<HTMLOptionElement>('#backlink-target option')];
     expect(options.map(option => option.disabled)).toEqual([false, false, true]);
+  });
+
+  it('C19.1c shows the DataForSEO domain rank and spam score section for the same project, off until an operator enables it', async () => {
+    const { api, fixture, root } = await setup();
+    await vi.waitFor(() => expect(api.domainMetrics).toHaveBeenCalledWith(7, 9, 0, undefined, {}));
+    await fixture.whenStable(); fixture.detectChanges();
+    expect(root.querySelector('app-domain-metrics h2')?.textContent).toContain('Domain rank and spam score');
+    expect(root.querySelectorAll('app-domain-metrics app-provider-metric')).toHaveLength(2);
+    expect(root.querySelector('app-domain-metrics')?.textContent).toContain('off until an operator enters and reviews the DataForSEO prices');
   });
 
   it('shows the operator-review state when backlinks are not enabled', async () => {

@@ -633,6 +633,7 @@ export class AccountApi {
   readonly localGridPendingRequests = new Map<string, string>();
   readonly keywordPendingRequests = new Map<string, string>();
   readonly backlinkPendingRequests = new Map<string, string>();
+  readonly domainMetricsPendingRequests = new Map<string, string>();
   readonly trafficPendingRequests = new Map<string, string>();
   readonly repositoryPendingRequests = new Map<string, string>();
   readonly repositoryPatchPendingRequests = new Map<string, string>();
@@ -672,6 +673,12 @@ export class AccountApi {
   localGrid(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
     const params = new URLSearchParams(query).toString();
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/local-grid/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
+  }
+
+  /** C19.1c: DataForSEO domain rank + spam score history (GET), one run's values (GET with jobId) and run/cancel decisions (POST). */
+  domainMetrics(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
+    const params = new URLSearchParams(query).toString();
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/domain-metrics/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
   }
 
   backlinks(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {

@@ -63,10 +63,32 @@ def collect_maps(task, credentials, *, checkpoint, before_send):
     return _collect("/v3/serp/google/maps/live/advanced", task, credentials, checkpoint=checkpoint, before_send=before_send)
 
 
+def _bulk_targets(targets):
+    if (type(targets) is not list or not 1 <= len(targets) <= 25 or len(set(targets)) != len(targets)
+            or any(type(target) is not str or not 1 <= len(target) <= 253 for target in targets)):
+        raise SerpError("egress_denied")
+    return list(targets)
+
+
+@sensitive_variables()
+def collect_bulk_ranks(targets, credentials, *, checkpoint, before_send):
+    """C19.1b: one Backlinks bulk_ranks request for the run's hostnames, on the fixed 0-100 scale."""
+    return _collect("/v3/backlinks/bulk_ranks/live", {"targets": _bulk_targets(targets), "rank_scale": "one_hundred"},
+        credentials, checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables()
+def collect_bulk_spam_score(targets, credentials, *, checkpoint, before_send):
+    """C19.1b: one Backlinks bulk_spam_score request for the run's hostnames."""
+    return _collect("/v3/backlinks/bulk_spam_score/live", {"targets": _bulk_targets(targets)},
+        credentials, checkpoint=checkpoint, before_send=before_send)
+
+
 @sensitive_variables()
 def _collect(path, task, credentials, *, checkpoint, before_send):
     if path not in {"/v3/serp/google/organic/live/advanced", "/v3/dataforseo_labs/google/keyword_suggestions/live", "/v3/backlinks/backlinks/live",
-            "/v3/dataforseo_labs/google/bulk_traffic_estimation/live", "/v3/serp/google/maps/live/advanced"}:
+            "/v3/dataforseo_labs/google/bulk_traffic_estimation/live", "/v3/serp/google/maps/live/advanced",
+            "/v3/backlinks/bulk_ranks/live", "/v3/backlinks/bulk_spam_score/live"}:
         raise SerpError("egress_denied")
     host = "api.dataforseo.com"
     body = json.dumps([task], ensure_ascii=False, allow_nan=False).encode()

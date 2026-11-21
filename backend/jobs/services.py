@@ -142,6 +142,11 @@ def _local_grid(data):
     validate_input(data)
 
 
+def _domain_metrics(data):
+    from .domain_metrics import validate_input
+    validate_input(data)
+
+
 def _external_keyword_discovery(data):
     from .keyword_discovery import validate_input
     validate_input(data)
@@ -239,6 +244,7 @@ HANDLERS = {
     "collect_backlink_index": _backlink_index_observation,
     "estimate_organic_traffic": _traffic_estimate,
     "collect_local_grid": _local_grid,
+    "collect_domain_metrics": _domain_metrics,
     "sync_yandex_webmaster": _yandex_sync,
     "import_yandex_webmaster_csv": _yandex_csv,
     "sync_bing_webmaster": _bing_sync,
@@ -289,6 +295,7 @@ METHOD_VERSIONS = {
     "collect_backlink_index": "dataforseo-backlink-host-sample-v1",
     "estimate_organic_traffic": "dataforseo-labs-traffic-estimate-v1",
     "collect_local_grid": "dataforseo-google-maps-grid-v1",
+    "collect_domain_metrics": "dataforseo-backlinks-domain-metrics-v1",
     "sync_yandex_webmaster": "yandex-site-history-v1",
     "import_yandex_webmaster_csv": "yandex-query-url-csv-v1",
     "sync_bing_webmaster": "bing-webmaster-stats-v1",
@@ -348,6 +355,8 @@ def _usage_request(handler, data, config):
         return "dataforseo_traffic", 1
     if handler == "collect_local_grid":
         return "dataforseo_maps", data["grid"]["size"] ** 2
+    if handler == "collect_domain_metrics":
+        return "dataforseo_domain_metrics", 2  # bulk_ranks + bulk_spam_score
     if handler == "discover_external_keywords":
         return "dataforseo_keywords", 1
     if handler == "collect_serp":
@@ -385,7 +394,7 @@ def _usage_request(handler, data, config):
 
 
 def _required_action(handler):
-    return (Action.MANAGE_PROJECT if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "collect_local_grid", "analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
+    return (Action.MANAGE_PROJECT if handler in {"classify_competitor_heading_topics", "synthesize_competitor_pair", "synthesize_competitor_headings_pair", "collect_competitor_root", "collect_competitor_schema_root", "collect_competitor_links_root", "collect_competitor_page", "collect_competitor_page_headings", "collect_competitor_page_destinations", "collect_competitor_page_dates", "collect_competitor_page_formats", "collect_competitor_lighthouse", "collect_passive_headers", "collect_passive_tls", "collect_passive_resources", "collect_passive_redirects", "collect_passive_http_redirects", "collect_passive_redirect_chain", "verify_authority_link_source", "business_profile_request", "import_bot_logs", "import_yandex_webmaster_csv", "sync_yandex_webmaster", "sync_bing_webmaster", "collect_serp", "discover_external_keywords", "collect_backlink_index", "estimate_organic_traffic", "collect_local_grid", "collect_domain_metrics","analyze_repository", "verify_project_origin", "collect_search_console_coverage", "sync_ga4_landing"}
             else Action.LAUNCH_JOB)
 
 
@@ -717,6 +726,9 @@ def dispatch_pending(job_id, *, stale_after=None):
             elif job.handler == "collect_local_grid":
                 from .tasks import collect_local_grid_task
                 task, queue = collect_local_grid_task, "default"
+            elif job.handler == "collect_domain_metrics":
+                from .tasks import collect_domain_metrics_task
+                task, queue = collect_domain_metrics_task, "default"
             elif job.handler == "collect_backlink_index":
                 from .tasks import collect_backlink_index_task
                 task, queue = collect_backlink_index_task, "default"
@@ -767,6 +779,9 @@ def execute_job(job_id):
     if JobRun.objects.filter(pk=job_id, handler="collect_local_grid").exists():
         from .local_grid_job import execute_grid
         return execute_grid(job_id)
+    if JobRun.objects.filter(pk=job_id, handler="collect_domain_metrics").exists():
+        from .domain_metrics import execute_metrics
+        return execute_metrics(job_id)
     if JobRun.objects.filter(pk=job_id, handler="collect_backlink_index").exists():
         from .backlink_index import execute_snapshot
         return execute_snapshot(job_id)
@@ -985,6 +1000,8 @@ def retry_job(*, job, actor, idempotency_key):
             raise ValidationError("Traffic estimates need a fresh explicit paid selection; unknown requests cannot be retried.")
         if current.handler == "collect_local_grid":
             raise ValidationError("Maps grid runs need a fresh explicit paid selection; points are never resent.")
+        if current.handler == "collect_domain_metrics":
+            raise ValidationError("Domain metric runs need a fresh explicit paid selection; requests are never resent.")
         if current.handler == "collect_backlink_index":
             raise ValidationError("Backlink collection needs a fresh explicit paid selection; unknown requests cannot be retried.")
         if current.handler == "discover_external_keywords":

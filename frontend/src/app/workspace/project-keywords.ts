@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { ProviderMetric } from './provider-metric';
 
 type Sample = { engine: string; seed: string; location_code: number; language_code: string; origin: string; max_cost_usd: string };
 type Month = { year: number; month: number; search_volume: number | null };
@@ -34,7 +35,7 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
   && Object.entries(value).every(([key, label]) => key.length > 0 && key.length <= 20 && typeof label === 'string' && label.length > 0 && label.length <= 100);
 
 @Component({
-  selector: 'app-project-keywords', imports: [RouterLink],
+  selector: 'app-project-keywords', imports: [RouterLink, ProviderMetric],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="keywords-title">
       <h1 id="keywords-title">{{ t('External keyword discovery and estimates') }}</h1>
@@ -96,7 +97,7 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
             @if (evidence.has_more) { {{ t('Coverage is partial or unknown; no subsequent page is purchased.') }} }</p>
           <div class="table-scroll" role="region" [attr.aria-label]="t('Provider keyword estimates')" tabindex="0"><table>
             <caption>{{ t('Returned provider estimates by selected market/language, not first-party measurements') }}</caption>
-            <thead><tr><th scope="col">{{ t('Keyword') }}</th><th scope="col">{{ t('Estimated monthly searches') }}</th><th scope="col">{{ t('Volume dataset updated') }}</th><th scope="col">{{ t('Organic difficulty 0–100') }}</th><th scope="col">{{ t('Ads competition 0–1') }}</th><th scope="col">{{ t('Estimated CPC USD') }}</th></tr></thead>
+            <thead><tr><th scope="col">{{ t('Keyword') }}</th><th scope="col">{{ t('Estimated monthly searches') }}</th><th scope="col">{{ t('Volume dataset updated') }}</th><th scope="col">{{ t('Organic difficulty 0–100') }}<app-provider-metric metric="keyword_difficulty" [language]="uiLanguage()" /></th><th scope="col">{{ t('Ads competition 0–1') }}</th><th scope="col">{{ t('Estimated CPC USD') }}</th></tr></thead>
             <tbody>@for (row of evidence.rows; track row.keyword) { <tr><td lang="">{{ row.keyword }}</td><td>{{ row.search_volume ?? t('unavailable') }}</td><td>{{ row.volume_updated_at ?? t('unavailable') }}</td><td>{{ row.keyword_difficulty ?? t('unavailable') }}</td><td>{{ row.ads_competition ?? t('unavailable') }}</td><td>{{ row.cpc_usd ?? t('unavailable') }}</td></tr> }
               @empty { <tr><td colspan="6">{{ t('No suggestions returned in this sample. This does not prove no demand.') }}</td></tr> }</tbody>
           </table></div>

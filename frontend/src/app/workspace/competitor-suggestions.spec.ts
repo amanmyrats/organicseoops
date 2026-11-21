@@ -15,6 +15,13 @@ class CompetitorApi {
     { domain: 'unchecked.example', keywords_present: 2, keywords_sampled: 5, presence_pct: '40.0', best_rank_group: 6, average_rank_group: '7.0', example_keywords: [] },
     { domain: 'bad domain', keywords_present: 2, keywords_sampled: 5, presence_pct: null, best_rank_group: 6, average_rank_group: null, example_keywords: [] },
   ];
+  readonly domainMetricsPendingRequests = new Map<string, string>(); domainMetricReads = 0;
+  async domainMetrics(_org: number, project: number): Promise<ApiResult> {
+    this.domainMetricReads += 1;
+    return { status: 200, body: { project_id: project, method: 'dataforseo-backlinks-domain-metrics-v1', can_manage: false, can_collect: false,
+      capabilities: null, methodology: {}, candidates: [], jobs: [], next_before: null, live_verified: false, automatic_repeat: false,
+      metric_meaning: 'dataforseo_estimates_under_dataforseo_names_not_our_authority_score' } };
+  }
   async productLanguage(): Promise<ApiResult> { return { status: 200, body: { language: 'en', current_ui_language: 'en', current_email_language: 'en' } }; }
   async projectOnboarding(org: number, project: number): Promise<ApiResult> {
     return { status: 200, body: { project: { id: project, organization_id: org, name: 'Synthetic', role: this.role }, configuration: this.config } };
@@ -66,7 +73,7 @@ describe('Competitor suggestions', () => {
   }
 
   it('shows sites as text with evidence counts, never as confirmed competitors, and applies a current check', async () => {
-    const { root, component } = await screen();
+    const { root, component, harness } = await screen();
     expect(component.ready()).toBe(true); expect(root.querySelectorAll('.cs-row').length).toBeGreaterThanOrEqual(4);
     expect(root.querySelector('.cs-row script')).toBeNull(); expect(root.textContent).toContain('<script>alert(1)</script>');
     expect(root.querySelector('.cs-row b')).toBeNull(); expect(root.textContent).toContain('Sells <b>blue widgets</b> too');
@@ -74,6 +81,11 @@ describe('Competitor suggestions', () => {
     expect(root.textContent).toContain('Sites without a result:'); expect(root.textContent).toContain('Not checked: only the first sites');
     expect(root.textContent).toContain('60.0%'); expect(root.textContent).toContain('not confirmed competitors');
     expect(root.textContent).not.toContain('your competitors');
+    // C19.1c: DataForSEO's domain rank and spam score section, under DataForSEO's names, read-only for this stored page.
+    await harness.fixture.whenStable(); harness.detectChanges();
+    expect(api.domainMetricReads).toBe(1);
+    expect(root.querySelector('app-domain-metrics h2')?.textContent).toContain('Domain rank and spam score');
+    expect(root.querySelectorAll('app-domain-metrics app-provider-metric')).toHaveLength(2);
   });
 
   it('adds one site with the exact revision-guarded PATCH, then reloads and labels older checks as stale', async () => {

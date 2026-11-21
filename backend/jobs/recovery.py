@@ -335,6 +335,7 @@ def reconcile_diagnostic_jobs():
     from .backlink_index import recover_snapshots
     from .traffic_estimate import recover_estimates
     from .local_grid_job import recover_grids
+    from .domain_metrics import recover_metrics
     from .keyword_discovery import recover_discoveries
     from .serp import recover_observations
     from .repository_analysis import enqueue_recovery
@@ -354,6 +355,7 @@ def reconcile_diagnostic_jobs():
         "backlink_index": recover_snapshots(),
         "traffic_estimates": recover_estimates(),
         "local_grids": recover_grids(),
+        "domain_metrics": recover_metrics(),
         "repository_recovery_queued": enqueue_recovery(),
         "stuck": stuck,
         "crawls": reconcile_stuck_crawls(),
