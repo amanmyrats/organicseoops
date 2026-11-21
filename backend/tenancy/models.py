@@ -1261,6 +1261,23 @@ class ProjectOrganizerEntry(models.Model):
         return super().save(*args, **kwargs)
 
 
+class SharedKeywordList(models.Model):
+    """An organization-wide named keyword list (C17.2a): keyword text only, never project data."""
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="shared_keyword_lists")
+    name = models.CharField(max_length=60)
+    keywords = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "organization", name="tenancy_unique_shared_keyword_list_name"),
+            models.CheckConstraint(condition=Q(name__regex=r"\S"), name="tenancy_shared_keyword_list_name_nonblank"),
+        ]
+        ordering = ["name", "id"]
+
+
 class DomainAlias(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="domain_aliases")
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="domain_aliases")

@@ -14,6 +14,7 @@ CUSTOMER = {
     "tenancy.Organization": "pk", "tenancy.OrganizationMembership": "organization_id",
     "tenancy.Project": "organization_id", "tenancy.ProjectConfiguration": "project__organization_id",
     "tenancy.ProjectMembership": "project__organization_id", "tenancy.DomainAlias": "organization_id",
+    "tenancy.SharedKeywordList": "organization_id",
     "tenancy.ProjectFolder": "organization_membership__organization_id",
     "tenancy.ProjectOrganizerEntry": "organization_membership__organization_id",
     "tenancy.ProjectOriginVerification": "organization_id",
