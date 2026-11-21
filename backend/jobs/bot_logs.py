@@ -20,6 +20,25 @@ MAX_SUMMARY_BYTES = 24 * 1024  # Leaves room for scope/authorization in existing
 # Older summaries hold only the three OpenAI agents (a subset); METHOD/LIMITS stay so they still validate.
 AGENTS = tuple(agent for agent, _operator, purpose in AI_AGENTS if purpose != "training_control_token")
 LIMITS = "Unverified UA claims/request counts, not bot identity, analytics visits/users, indexing, citations or training membership. Partial absence is not never visited; overlapping imports cannot be summed as complete traffic."
+# C15.1b (v2 summary): a source label plus the provider's own bot category. The category is the provider's classification,
+# stored only as an allowlisted slug and labelled provider-supplied; it never changes `identity`. Slugs are PENDING
+# CONFIRMATION against Cloudflare's verified-bot category list (TODO.md -> Live Verification); unknown text maps to "other".
+SOURCES = ("cloudflare_logpush",)
+PROVIDER_CATEGORIES = (
+    "academic_research", "accessibility", "advertising_and_marketing", "aggregator", "ai_assistant", "ai_crawler",
+    "ai_search", "archiver", "feed_fetcher", "monitoring_and_analytics", "page_preview", "search_engine_crawler",
+    "search_engine_optimization", "security", "social_media_marketing", "webhooks", "other")
+CATEGORY_ORIGIN = "provider_supplied"
+V1_TOP_KEYS = {"method", "origin", "source_sha256", "window", "coverage", "rows_seen", "groups", "limits"}
+V1_GROUP_KEYS = {"agent", "identity", "known_url", "url_scope", "request_count", "status_counts", "first_seen", "last_seen"}
+
+
+def provider_category(text):
+    """Maps provider category text to an allowlisted slug; None when absent, "other" when not on the list."""
+    if text is None or not str(text).strip():
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "_", str(text).strip().lower().replace("&", " and ")).strip("_")
+    return slug if slug in PROVIDER_CATEGORIES else "other"
 
 
 class BotLogError(ValueError):
@@ -44,11 +63,16 @@ def _safe_text(value, limit):
         and not any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in value))
 
 
-def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), now=None, source_bytes=None):
+def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), now=None, source_bytes=None,
+                   source_label=None):
     """Caller must authorize current verified origin and inventory before persistence.
 
     `source_bytes` (C15.1a): the original upload when `content` is an adapter's converted copy; `source_sha256` hashes it.
+    `source_label` (C15.1b): an adapter's source name; it makes the result a v2 summary that also carries the rows'
+    `provider_category`. Plain JSONL (no label) stays the v1 shape and ignores any category field.
     """
+    if source_label is not None and source_label not in SOURCES:
+        raise BotLogError("invalid_source")
     now = now or datetime.now(timezone.utc)
     if (not all(isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
                 for value in (window_start, window_end, now))
@@ -116,13 +140,20 @@ def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), 
         url = inventory.get(urlsplit(target).path)
         matches = [agent for agent in AGENTS if re.search(r"(?<![\w-])" + re.escape(agent) + r"(?![\w-])", ua)]
         agent = matches[0] if len(matches) == 1 else "other_unclassified"
-        key = (agent, url)
+        category = None
+        if source_label is not None and row.get("provider_category") is not None:
+            category = row["provider_category"]
+            if category not in PROVIDER_CATEGORIES:
+                raise BotLogError("invalid_request_fields")
+        key = (agent, url, category or "")
         if key not in groups:
             if len(groups) >= MAX_GROUPS:
                 raise BotLogError("group_limit")
             groups[key] = {"agent": agent, "identity": "user_agent_only_unverified", "known_url": url,
                 "url_scope": "authorized_existing_inventory" if url else "unmatched_path_not_retained",
                 "request_count": 0, "status_counts": {}, "first_seen": observed, "last_seen": observed}
+            if source_label is not None:
+                groups[key]["provider_category"] = category
         group = groups[key]
         group["request_count"] += 1
         code = str(status)
@@ -135,8 +166,11 @@ def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), 
         "window": {"start": start.isoformat(), "end": end.isoformat(), "timezone": "UTC", "end_exclusive": True},
         "coverage": "partial_customer_supplied_logs", "rows_seen": rows,
         "groups": [{**row, "first_seen": row["first_seen"].isoformat(), "last_seen": row["last_seen"].isoformat()}
-                   for _, row in sorted(groups.items(), key=lambda item: (item[0][0], item[0][1] or ""))],
+                   for _, row in sorted(groups.items(), key=lambda item: (item[0][0], item[0][1] or "", item[0][2]))],
         "limits": LIMITS}
+    if source_label is not None:
+        output["summary_version"] = 2
+        output["source"] = {"label": source_label, "category_origin": CATEGORY_ORIGIN}
     if len(json.dumps(output, allow_nan=False).encode()) > MAX_SUMMARY_BYTES:
         raise BotLogError("summary_limit")
     return output
@@ -158,8 +192,19 @@ def validate_summary(value):
         except (ValueError, OverflowError):
             reject()
 
-    if type(value) is not dict or set(value) != {"method", "origin", "source_sha256", "window", "coverage", "rows_seen", "groups", "limits"}:
+    if type(value) is not dict:
         reject()
+    # v1 summaries (no label, no category) stay valid unchanged; v2 adds exactly `summary_version`, `source` and a
+    # per-group `provider_category`.
+    v2 = "summary_version" in value
+    if set(value) != (V1_TOP_KEYS | {"summary_version", "source"} if v2 else V1_TOP_KEYS):
+        reject()
+    if v2:
+        source = value["source"]
+        if (value["summary_version"] != 2 or type(value["summary_version"]) is not int or type(source) is not dict
+            or set(source) != {"label", "category_origin"} or source["label"] not in SOURCES
+            or source["category_origin"] != CATEGORY_ORIGIN):
+            reject()
     if (value["method"] != METHOD or value["coverage"] != "partial_customer_supplied_logs" or value["limits"] != LIMITS
         or not _safe_text(value["source_sha256"], 64) or not re.fullmatch(r"[0-9a-f]{64}", value["source_sha256"])
         or type(value["rows_seen"]) is not int or not 1 <= value["rows_seen"] <= MAX_ROWS):
@@ -180,7 +225,10 @@ def validate_summary(value):
         reject()
     seen, count = set(), 0
     for row in value["groups"]:
-        if type(row) is not dict or set(row) != {"agent", "identity", "known_url", "url_scope", "request_count", "status_counts", "first_seen", "last_seen"}:
+        if type(row) is not dict or set(row) != (V1_GROUP_KEYS | {"provider_category"} if v2 else V1_GROUP_KEYS):
+            reject()
+        category = row["provider_category"] if v2 else None
+        if v2 and category is not None and (type(category) is not str or category not in PROVIDER_CATEGORIES):
             reject()
         if (type(row["agent"]) is not str or row["agent"] not in (*AGENTS, "other_unclassified")
             or row["identity"] != "user_agent_only_unverified" or type(row["request_count"]) is not int
@@ -199,7 +247,7 @@ def validate_summary(value):
                 reject()
         if row["url_scope"] != ("authorized_existing_inventory" if url else "unmatched_path_not_retained"):
             reject()
-        identity = (row["agent"], url)
+        identity = (row["agent"], url, category)
         if identity in seen:
             reject()
         seen.add(identity)

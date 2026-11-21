@@ -108,16 +108,18 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
     # that are not retained); the snapshot digest above still covers the whole stored inventory.
     from tenancy.project_scope import SourceScope
     in_scope = SourceScope(project)
-    source_bytes = None
+    source_bytes = source_label = None
     if log_format == "cloudflare_logpush":
         # C15.1a: only bot rows of this origin survive the conversion; the stored hash stays that of the upload.
-        from .bot_log_cloudflare import convert
-        source_bytes = content
+        # C15.1b: the summary is v2 (source label + provider-supplied bot category).
+        from .bot_log_cloudflare import FORMAT, convert
+        source_bytes, source_label = content, FORMAT
         content, converted = convert(content, origin=origin)
         if report is not None:
             report.update(converted)
     summary = parse_bot_logs(content, origin=origin, window_start=window_start, window_end=window_end,
-                             known_urls=[url for url in urls if in_scope.keep(url)], source_bytes=source_bytes)
+                             known_urls=[url for url in urls if in_scope.keep(url)], source_bytes=source_bytes,
+                             source_label=source_label)
     # Raw content is never passed to a model, storage helper or task.
     from .services import queue_job
     with transaction.atomic():
@@ -132,7 +134,7 @@ def queue_bot_log_import(*, project, actor, content, origin, window_start, windo
 
 
 def result(summary):
-    families = {}
+    families, seen = {}, {}
     for row in summary["groups"]:
         url = row["known_url"]
         if url is None:
@@ -140,7 +142,10 @@ def result(summary):
         key = (row["agent"], urlsplit(url).path.split("/")[1])
         family = families.setdefault(key, {"agent": row["agent"], "representative_inventory_url": url,
             "known_urls": 0, "request_count": 0, "redirect_or_error_requests": 0})
-        family["known_urls"] += 1
+        # v2 groups split one URL by provider category, so count each URL once per family.
+        if url not in seen.setdefault(key, set()):
+            seen[key].add(url)
+            family["known_urls"] += 1
         family["request_count"] += row["request_count"]
         family["redirect_or_error_requests"] += sum(count for code, count in row["status_counts"].items() if int(code) >= 300)
     return {"summary": summary, "request_candidates": {

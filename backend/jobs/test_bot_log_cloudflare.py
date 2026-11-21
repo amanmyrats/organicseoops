@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from hashlib import sha256
 import json
 from unittest.mock import patch
@@ -6,14 +6,15 @@ from unittest.mock import patch
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.test import Client, SimpleTestCase, TransactionTestCase
 from django.utils import timezone
 
 from tenancy.models import OrganizationMembership, ProjectOriginVerification
 from tenancy.services import create_organization, create_project
 from .bot_log_cloudflare import convert
-from .bot_log_import import HANDLER, execute_bot_log_import
-from .bot_logs import BotLogError, validate_summary
+from .bot_log_import import HANDLER, execute_bot_log_import, result
+from .bot_logs import BotLogError, parse_bot_logs, validate_summary
 from .indexation import build_indexation_evidence
 from .models import CrawlPageSnapshot, CrawlRun, JobRun
 
@@ -49,6 +50,19 @@ class CloudflareAdapterTests(SimpleTestCase):
         for secret in ("192.0.2.77", "ClientIP", "Referer"):
             self.assertNotIn(secret, body.decode())
 
+    def test_provider_category_is_an_allowlisted_slug_and_never_free_text(self):
+        content = "\n".join([
+            line(ClientRequestUserAgent="x", VerifiedBotCategory="Search Engine Crawler"),
+            line(ClientRequestUserAgent="x", VerifiedBotCategory="Monitoring & Analytics"),
+            line(ClientRequestUserAgent="x", VerifiedBotCategory="Totally New <script>category-secret</script>"),
+            line(ClientRequestUserAgent="x", BotScore=3),
+            line()]).encode()
+        body, _ = convert(content, origin=ORIGIN)
+        rows = [json.loads(row) for row in body.decode().split("\n")]
+        self.assertEqual([row.get("provider_category") for row in rows],
+                         ["search_engine_crawler", "monitoring_and_analytics", "other", None, None])
+        self.assertNotIn("category-secret", body.decode())
+
     def test_accepts_rfc3339_unix_seconds_and_unix_nanoseconds(self):
         for value in ("2026-11-20T10:00:00.123456789Z", "2026-11-20T11:00:00+01:00", 1795168800, "1795168800",
                       1795168800123456789):
@@ -77,6 +91,64 @@ class CloudflareAdapterTests(SimpleTestCase):
         with self.assertRaises(BotLogError) as caught:
             convert(line(BotScore="5").encode(), origin=ORIGIN)
         self.assertEqual(str(caught.exception), "invalid_row_fields")
+
+
+class SummaryV2Tests(SimpleTestCase):
+    def setUp(self):
+        self.end = datetime(2026, 10, 1, tzinfo=dt_timezone.utc)
+        self.args = {"origin": ORIGIN, "window_start": self.end - timedelta(days=1), "window_end": self.end, "now": self.end,
+                     "known_urls": [ORIGIN + "/service"]}
+        self.row = {"timestamp": "2026-09-30T12:00:00Z", "origin": ORIGIN, "target": "/service", "status": 200,
+                    "user_agent": "GPTBot/1.1"}
+
+    def parse(self, rows, **changes):
+        return parse_bot_logs("\n".join(json.dumps(row) for row in rows).encode(), **{**self.args, **changes})
+
+    def test_v2_carries_source_label_and_provider_category_without_changing_identity(self):
+        summary = self.parse([{**self.row, "provider_category": "ai_crawler"}, {**self.row, "provider_category": "ai_crawler"},
+                              self.row], source_label="cloudflare_logpush")
+        self.assertEqual(summary["summary_version"], 2)
+        self.assertEqual(summary["source"], {"label": "cloudflare_logpush", "category_origin": "provider_supplied"})
+        groups = {row["provider_category"]: row for row in summary["groups"]}
+        self.assertEqual({key: row["request_count"] for key, row in groups.items()}, {"ai_crawler": 2, None: 1})
+        self.assertTrue(all(row["identity"] == "user_agent_only_unverified" for row in summary["groups"]))
+        self.assertEqual(validate_summary(summary), summary)
+        self.assertEqual(result(summary)["inventory_families"][0]["known_urls"], 1)
+        self.assertEqual(result(summary)["inventory_families"][0]["request_count"], 3)
+
+    def test_v1_summaries_still_validate_and_plain_jsonl_ignores_any_category_field(self):
+        legacy = self.parse([{**self.row, "provider_category": "ai_crawler"}])
+        self.assertNotIn("summary_version", legacy)
+        self.assertNotIn("source", legacy)
+        self.assertNotIn("provider_category", legacy["groups"][0])
+        self.assertEqual(validate_summary(legacy), legacy)
+        # A summary stored before C15.1b, byte for byte the v1 shape, still validates.
+        stored = json.loads(json.dumps(legacy))
+        self.assertEqual(validate_summary(stored), stored)
+
+    def test_v2_rejects_unknown_labels_categories_and_shape_changes(self):
+        with self.assertRaisesRegex(BotLogError, "invalid_source"):
+            self.parse([self.row], source_label="apache")
+        with self.assertRaisesRegex(BotLogError, "invalid_request_fields"):
+            self.parse([{**self.row, "provider_category": "Free text <b>raw-secret</b>"}], source_label="cloudflare_logpush")
+        good = self.parse([{**self.row, "provider_category": "ai_crawler"}], source_label="cloudflare_logpush")
+
+        def tampered(change):
+            copy = json.loads(json.dumps(good))
+            change(copy)
+            return copy
+        for change in (lambda s: s.update(summary_version=3), lambda s: s.pop("source"),
+                       lambda s: s["source"].update(label="apache"), lambda s: s["source"].update(category_origin="verified"),
+                       lambda s: s["source"].update(extra=1), lambda s: s["groups"][0].pop("provider_category"),
+                       lambda s: s["groups"][0].update(provider_category="made_up"),
+                       lambda s: s["groups"][0].update(provider_category=7), lambda s: s.update(extra=1)):
+            with self.assertRaises(ValidationError):
+                validate_summary(tampered(change))
+        # A v1 summary that smuggles in a category field is refused.
+        legacy = self.parse([self.row])
+        legacy["groups"][0]["provider_category"] = "ai_crawler"
+        with self.assertRaises(ValidationError):
+            validate_summary(legacy)
 
 
 class CloudflareIntakeTests(TransactionTestCase):
@@ -122,6 +194,9 @@ class CloudflareIntakeTests(TransactionTestCase):
         job = JobRun.objects.get(pk=body["job"]["id"], handler=HANDLER)
         summary = job.input_snapshot["summary"]
         validate_summary(summary)
+        self.assertEqual(summary["summary_version"], 2)
+        self.assertEqual(summary["source"]["label"], "cloudflare_logpush")
+        self.assertIsNone(summary["groups"][0]["provider_category"])
         self.assertEqual(summary["rows_seen"], 1)
         self.assertEqual(summary["source_sha256"], sha256(self.content).hexdigest())
         self.assertEqual(summary["groups"][0]["agent"], "GPTBot")

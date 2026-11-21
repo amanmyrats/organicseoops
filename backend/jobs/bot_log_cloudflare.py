@@ -10,7 +10,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .bot_logs import AGENTS, BotLogError, MAX_LINE_BYTES, _json_object, _nonfinite, _safe_text
+from .bot_logs import AGENTS, BotLogError, MAX_LINE_BYTES, _json_object, _nonfinite, _safe_text, provider_category
 
 FORMAT = "cloudflare_logpush"
 MAX_RAW_ROWS = 5000  # Raw Logpush lines examined per upload; the filtered rows still obey the importer's MAX_ROWS.
@@ -101,8 +101,12 @@ def convert(content, *, origin):
             not_bot += 1
             continue
         target = row.get("ClientRequestURI", row.get("ClientRequestPath"))
-        lines.append(json.dumps({"timestamp": _timestamp(row["EdgeStartTimestamp"]), "origin": origin, "target": target,
-                                 "status": status, "user_agent": user_agent}, allow_nan=False))
+        canonical = {"timestamp": _timestamp(row["EdgeStartTimestamp"]), "origin": origin, "target": target,
+                     "status": status, "user_agent": user_agent}
+        category = provider_category(row.get("VerifiedBotCategory"))  # Cloudflare's own label, allowlisted slug (C15.1b)
+        if category:
+            canonical["provider_category"] = category
+        lines.append(json.dumps(canonical, allow_nan=False))
     if not read:
         raise BotLogError("empty_log")
     if not lines:
