@@ -1278,6 +1278,44 @@ class SharedKeywordList(models.Model):
         ordering = ["name", "id"]
 
 
+class Portfolio(models.Model):
+    """An organization-wide named group of projects (C17.2c); its summary is built per viewer, never stored."""
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="portfolios")
+    name = models.CharField(max_length=60)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "organization", name="tenancy_unique_portfolio_name"),
+            models.CheckConstraint(condition=Q(name__regex=r"\S"), name="tenancy_portfolio_name_nonblank"),
+        ]
+        ordering = ["name", "id"]
+
+
+class PortfolioProject(models.Model):
+    """One project in a portfolio; never read without Project.objects.for_user."""
+
+    portfolio = models.ForeignKey(Portfolio, on_delete=models.CASCADE, related_name="portfolio_projects")
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="portfolio_projects")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["portfolio", "project"], name="tenancy_unique_portfolio_project"),
+        ]
+        ordering = ["project_id"]
+
+    def clean(self):
+        if self.portfolio_id and self.project_id and self.portfolio.organization_id != self.project.organization_id:
+            raise ValidationError("A portfolio holds projects of its own organization only.")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
 class DomainAlias(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="domain_aliases")
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="domain_aliases")

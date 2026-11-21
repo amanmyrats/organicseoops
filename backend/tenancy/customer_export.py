@@ -138,10 +138,13 @@ SCHEMAS = {
     "tenancy.ProjectOriginVerification": "3d1ac26363ce1ea4",
     # C17.2a: organization-shared keyword lists (keyword text only); no secret fields.
     "tenancy.SharedKeywordList": "8e4758368ab72743",
+    # C17.2c: portfolio names and project links; no secret fields.
+    "tenancy.Portfolio": "bfdf3d8de5c44fa9",
+    "tenancy.PortfolioProject": "7c134ee3e8436ddf",
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "ce8c0fdac073dc30"
+FIELD_TYPES = "3a96de10276dd5e5"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",

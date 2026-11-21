@@ -17,6 +17,7 @@ from .closure_status_api import organization_closure_status
 from .support_api import project_support_requests
 from .project_organizer import (project_organizer, project_organizer_folder, project_organizer_folders,
                                 project_organizer_project)
+from .portfolios import portfolio, portfolio_summary_view, portfolios
 from .shared_keyword_lists import keyword_list, keyword_lists
 from .closure_api import (organization_close, organization_reconcile_closure_billing,
                           organization_revoke_pending_grant, organization_report_repository_consent_revoked)
@@ -136,6 +137,10 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/", projects, name="projects"),
     path("organizations/<int:organization_id>/keyword-lists/", keyword_lists, name="keyword-lists"),
     path("organizations/<int:organization_id>/keyword-lists/<int:list_id>/", keyword_list, name="keyword-list"),
+    path("organizations/<int:organization_id>/portfolios/", portfolios, name="portfolios"),
+    path("organizations/<int:organization_id>/portfolios/<int:portfolio_id>/", portfolio, name="portfolio"),
+    path("organizations/<int:organization_id>/portfolios/<int:portfolio_id>/summary/", portfolio_summary_view,
+         name="portfolio-summary"),
     path("organizations/<int:organization_id>/project-organizer/", project_organizer, name="project-organizer"),
     path("organizations/<int:organization_id>/project-organizer/folders/", project_organizer_folders,
          name="project-organizer-folders"),
