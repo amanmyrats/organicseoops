@@ -67,6 +67,9 @@ def _job_payload(job, *, detailed=False):
     if job.handler == "estimate_organic_traffic":
         from .traffic_estimate_api import job_payload
         return job_payload(job)
+    if job.handler == "collect_local_grid":
+        from .local_grid_api import job_payload
+        return job_payload(job)
     if job.handler == "collect_backlink_index":
         from .backlink_index_api import job_payload
         return job_payload(job)

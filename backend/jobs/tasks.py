@@ -421,3 +421,11 @@ def collect_backlink_index_task(job_id):
 def estimate_organic_traffic_task(job_id):
     from .traffic_estimate import execute_estimate
     return execute_estimate(job_id)
+
+
+# C18.1b: up to 49 sequential requests; no point starts after local_grid_job.RUN_SECONDS (1800 s).
+@shared_task(name="jobs.collect_local_grid", ignore_result=True, soft_time_limit=1900, time_limit=1960,
+             acks_late=True, reject_on_worker_lost=True, max_retries=0)
+def collect_local_grid_task(job_id):
+    from .local_grid_job import execute_grid
+    return execute_grid(job_id)

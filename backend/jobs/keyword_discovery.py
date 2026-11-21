@@ -22,7 +22,7 @@ METHOD = "dataforseo-google-keyword-suggestions-v1"
 STAGE = "Attempt one paid keyword discovery"
 LIMIT = 20
 DEFINITION = "https://docs.dataforseo.com/v3/dataforseo_labs-google-keyword_suggestions-live/"
-PAID_HANDLERS = ("collect_serp", HANDLER, "collect_backlink_index", "estimate_organic_traffic")
+PAID_HANDLERS = ("collect_serp", HANDLER, "collect_backlink_index", "estimate_organic_traffic", "collect_local_grid")
 
 
 def validate_input(data):
@@ -262,12 +262,13 @@ def _finish(job_id, *, output=None, error="", cost=None):
             config.keyword_enabled = False
             if cost is not None:
                 config.enabled = False
-                config.backlink_enabled = config.traffic_enabled = False
+                config.backlink_enabled = config.traffic_enabled = config.maps_enabled = False
                 error = "reported_cost_exceeded_estimate"
             config.revision += 1
             # A safety stop must still persist when a different capability review expired in flight.
             SerpConfiguration.objects.filter(pk=config.pk).update(enabled=config.enabled,
-                keyword_enabled=False, backlink_enabled=config.backlink_enabled, traffic_enabled=config.traffic_enabled, revision=config.revision, updated_at=timezone.now())
+                keyword_enabled=False, backlink_enabled=config.backlink_enabled, traffic_enabled=config.traffic_enabled,
+                maps_enabled=config.maps_enabled, revision=config.revision, updated_at=timezone.now())
         try:
             _authority(job.project, job.actor, job.input_snapshot)
             denied = usage_denial(job=job)

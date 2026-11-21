@@ -23,7 +23,7 @@ HANDLER = "estimate_organic_traffic"
 METHOD = "dataforseo-labs-traffic-estimate-v1"
 STAGE = "Attempt one paid traffic estimate"
 DEFINITION = "https://docs.dataforseo.com/v3/dataforseo_labs-google-bulk_traffic_estimation-live/"
-PAID_HANDLERS = ("collect_serp", "discover_external_keywords", "collect_backlink_index", HANDLER)
+PAID_HANDLERS = ("collect_serp", "discover_external_keywords", "collect_backlink_index", HANDLER, "collect_local_grid")
 POSITION_BUCKETS = ("pos_1", "pos_2_3", "pos_4_10", "pos_11_20", "pos_21_30", "pos_31_40", "pos_41_50",
     "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100")
 
@@ -228,7 +228,8 @@ def _finish(job_id, *, output=None, error="", cost=None):
             config.revision += 1
             # A safety stop must still persist when a different capability review expired in flight.
             SerpConfiguration.objects.filter(pk=config.pk).update(enabled=config.enabled, keyword_enabled=config.keyword_enabled,
-                backlink_enabled=config.backlink_enabled, traffic_enabled=False, revision=config.revision, updated_at=timezone.now())
+                backlink_enabled=config.backlink_enabled, traffic_enabled=False, revision=config.revision, updated_at=timezone.now(),
+                **({"maps_enabled": False} if cost is not None else {}))
         try:
             if not source_current(job):
                 raise PermissionDenied

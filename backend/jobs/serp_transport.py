@@ -56,9 +56,17 @@ def collect_traffic(target, data, credentials, *, checkpoint, before_send):
 
 
 @sensitive_variables()
+def collect_maps(task, credentials, *, checkpoint, before_send):
+    """C18.1b: one Google Maps Live Advanced request for one grid point; `task` comes from `local_grid_job.maps_task`."""
+    if type(task) is not dict or set(task) != {"keyword", "location_coordinate", "language_code", "device", "os", "depth", "max_crawl_pages"}:
+        raise SerpError("egress_denied")
+    return _collect("/v3/serp/google/maps/live/advanced", task, credentials, checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables()
 def _collect(path, task, credentials, *, checkpoint, before_send):
     if path not in {"/v3/serp/google/organic/live/advanced", "/v3/dataforseo_labs/google/keyword_suggestions/live", "/v3/backlinks/backlinks/live",
-            "/v3/dataforseo_labs/google/bulk_traffic_estimation/live"}:
+            "/v3/dataforseo_labs/google/bulk_traffic_estimation/live", "/v3/serp/google/maps/live/advanced"}:
         raise SerpError("egress_denied")
     host = "api.dataforseo.com"
     body = json.dumps([task], ensure_ascii=False, allow_nan=False).encode()

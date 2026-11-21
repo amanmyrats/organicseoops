@@ -234,6 +234,12 @@ def _row(record, fields):
             row["scope"] = "historical_provider_modeled_organic_traffic_estimate_by_market_language_method_not_actual_visits_or_first_party_sessions"
             if not row["source_current"] and "output" in row:
                 row["output"] = {"state": "original_traffic_target_authority_unavailable"}
+        if job.handler == "collect_local_grid":
+            from jobs.local_grid_job import source_current
+            row["source_current"] = source_current(job)
+            row["scope"] = "historical_provider_reported_google_maps_positions_at_approximate_grid_points_not_real_searcher_locations_or_demand"
+            if not row["source_current"] and "output" in row:
+                row["output"] = {"state": "original_maps_grid_authority_unavailable"}
         if job.handler == "discover_external_keywords":
             from .services import project_has_origin
             row["source_current"] = project_has_origin(job.project, job.input_snapshot["origin"])

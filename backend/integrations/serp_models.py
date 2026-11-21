@@ -88,6 +88,15 @@ class SerpConfiguration(models.Model):
     traffic_reviewed_until = models.DateTimeField(null=True, blank=True)
     traffic_review_reference = models.CharField(max_length=100, blank=True,
         help_text="Non-secret P3A12- reference covering Labs traffic-estimation access, one-target pricing, commercial justification, terms, retention/export and the etv definition. Markets reuse the reviewed Labs keyword locations/languages.")
+    # CI-18 C18.1b: Google Maps grid rank runs. The per-request price is operator input pending confirmation against
+    # DataForSEO pricing; a run reserves points x price. Languages reuse the reviewed SERP languages.
+    maps_enabled = models.BooleanField(default=False)
+    maps_price_per_request_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True,
+        help_text="Pending confirmation: DataForSEO Google Maps Live Advanced price per request (depth 20 = one SERP). "
+                  "Enter the price from the provider's pricing page; a grid run reserves points x this price.")
+    maps_reviewed_until = models.DateTimeField(null=True, blank=True)
+    maps_review_reference = models.CharField(max_length=100, blank=True,
+        help_text="Non-secret P3A12- reference covering Maps Live access, per-request pricing, terms and retention of place names/ids.")
     ctr_curve = models.JSONField(default=dict, blank=True,
         help_text='Optional organic CTR-by-position table used for rank tracking visibility %. Shape: {"version": "LABEL", '
                   '"as_of": "YYYY-MM-DD", "source": "PUBLISHER AND STUDY", "source_url": "https://PUBLISHED-TABLE-URL", '
@@ -135,6 +144,12 @@ class SerpConfiguration(models.Model):
             or type(self.keyword_locations) is not dict or not self.keyword_locations
             or type(self.keyword_languages) is not dict or not self.keyword_languages):
             raise ValidationError("Traffic estimates need a positive one-target price, reviewed Labs markets/languages and a current commercial/terms/export review expiring within30 days.")
+        if self.maps_enabled and (not isinstance(self.maps_price_per_request_usd, Decimal)
+            or not Decimal("0") < self.maps_price_per_request_usd <= self.monthly_exposure_usd
+            or self.maps_reviewed_until is None or not timezone.is_aware(self.maps_reviewed_until)
+            or not timezone.now() < self.maps_reviewed_until <= timezone.now() + timedelta(days=30)
+            or not re.fullmatch(r"P3A12-[A-Za-z0-9_.-]{1,93}", self.maps_review_reference)):
+            raise ValidationError("Maps grid runs need a positive per-request price and a current access/pricing/terms review expiring within 30 days.")
         parse_ctr_curve(self.ctr_curve)
 
     def save(self, *args, **kwargs):
