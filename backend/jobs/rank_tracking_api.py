@@ -9,7 +9,7 @@ from http import HTTPStatus
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from tenancy.models import Project
+from tenancy.models import Project, SharedKeywordList
 from tenancy.services import Action, require_project_action
 
 from .competitor_candidates import project_competitor_candidates
@@ -20,7 +20,7 @@ from .rank_alert_source import recent_alerts
 from .rank_history import keyword_history
 from .rank_metrics import MAX_GSC_CANDIDATES, project_gsc_candidates, project_metrics
 from .rank_tracking import (CADENCE_DAYS, DEVICES, MAX_BULK_ROWS, MAX_KEYWORDS, MAX_TAG_LENGTH, MAX_TAGS,
-                            KeywordConflict, add_keyword, add_keywords, campaign_summary, cost_preview, delete_keyword,
+                            KeywordConflict, add_keyword, add_keywords, apply_keyword_list, campaign_summary, cost_preview, delete_keyword,
                             keyword_summary, normalize_market, normalize_tags, provider_markets, save_campaign,
                             update_keyword)
 from .site_health_api import _error, _response
@@ -204,6 +204,33 @@ def project_rank_tracking_keywords_bulk(request, organization_id, project_id):
     return _response({"project_id": project.pk, "counts": counts, "results": [
         {**row, "keyword": None if row["keyword"] is None else keyword_summary(row["keyword"], request.user, markets)}
         for row in results]})
+
+
+@require_POST
+def project_rank_tracking_apply_keyword_list(request, organization_id, project_id):
+    """POST {list_id, location_code, language_code, device, tags?} tracks every keyword of one of the organization's
+    shared keyword lists (C17.2b, manager of this project) under the bulk-add rules; 200 with one result per keyword."""
+    project, error = _authorized_project(request, organization_id, project_id, Action.MANAGE_PROJECT)
+    if error:
+        return error
+    try:
+        data = _body(request, 4096)
+        if not {"list_id", "location_code", "language_code", "device"} <= set(data) <= {
+                "list_id", "location_code", "language_code", "device", "tags"}:
+            raise ValidationError("Unexpected fields.")
+        list_id = data.pop("list_id")
+        if type(list_id) is not int or not 1 <= list_id < 10**18:
+            raise ValidationError("Choose a keyword list.")
+        keyword_list = SharedKeywordList.objects.filter(pk=list_id, organization_id=project.organization_id).first()
+        if keyword_list is None:
+            return _error("Keyword list not found.", HTTPStatus.NOT_FOUND)
+        results, counts = apply_keyword_list(project=project, actor=request.user, keyword_list=keyword_list, **data)
+    except PermissionDenied:
+        return _error("Rank tracking is unavailable.", HTTPStatus.FORBIDDEN)
+    except (UnicodeError, ValueError, ValidationError):
+        return _error("Choose a non-empty keyword list, a location and language code, desktop or mobile and up to "
+                      f"{MAX_TAGS} tags.", HTTPStatus.BAD_REQUEST)
+    return _response({"project_id": project.pk, "list_id": keyword_list.pk, "counts": counts, "results": results})
 
 
 @require_GET

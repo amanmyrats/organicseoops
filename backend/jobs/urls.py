@@ -20,7 +20,8 @@ from .rank_tracking_api import (project_backlink_link_gap, project_rank_tracking
                                 project_rank_tracking_competitor_candidates, project_rank_tracking_cost_preview,
                                 project_rank_tracking_gsc_candidates, project_rank_tracking_history,
                                 project_rank_tracking_keyword, project_rank_tracking_keyword_gap,
-                                project_rank_tracking_keywords, project_rank_tracking_keywords_bulk,
+                                project_rank_tracking_apply_keyword_list, project_rank_tracking_keywords,
+                                project_rank_tracking_keywords_bulk,
                                 project_rank_tracking_metrics)
 from .site_health_api import (project_site_health, project_site_health_compare, project_site_health_custom_issue,
                               project_site_health_custom_issues, project_site_health_detail,
@@ -536,6 +537,8 @@ urlpatterns = [
          project_rank_tracking_keywords, name="project-rank-tracking-keywords"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/keywords/bulk/",
          project_rank_tracking_keywords_bulk, name="project-rank-tracking-keywords-bulk"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/apply-keyword-list/",
+         project_rank_tracking_apply_keyword_list, name="project-rank-tracking-apply-keyword-list"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/gsc-candidates/",
          project_rank_tracking_gsc_candidates, name="project-rank-tracking-gsc-candidates"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/rank-tracking/competitor-candidates/",

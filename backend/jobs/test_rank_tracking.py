@@ -18,7 +18,7 @@ from tenancy.deletion import (delete_customer_database_records, prepare_customer
 from tenancy.models import MembershipRole, Organization, OrganizationMembership
 from tenancy.services import create_organization, create_project
 
-from tenancy.models import DomainAlias
+from tenancy.models import DomainAlias, SharedKeywordList
 
 from .models import JobRun, JobStatus, RankObservation, RankTrackingCampaign, TrackedKeyword
 from .rank_tracking import (MAX_KEYWORDS, _ai_overview_facts, add_keyword, campaign_summary, delete_keyword,
@@ -300,6 +300,60 @@ class RankTrackingApiTests(TransactionTestCase):
         # Re-sending reads as duplicates, never a failure.
         again = self.send(owner, path, {"keywords": [row("shoes"), row("Theirs")]}).json()
         self.assertEqual(again["counts"], {"added": 0, "duplicate": 2, "invalid": 0, "cap_reached": 0})
+
+    def test_apply_shared_keyword_list_tracks_each_keyword_for_managers_of_this_project_only(self):
+        """C17.2b: the list is the organization's, the market is chosen in the request, the bulk-add rules apply."""
+        stranger = get_user_model().objects.create_user("rank-list-other@example.com", password="test-password")
+        EmailAddress.objects.create(user=stranger, email=stranger.email, verified=True, primary=True)
+        other_org = create_organization(user=stranger, name="Other list org")
+        other_project = create_project(organization=other_org, user=stranger, name="Other list project",
+                                      canonical_origin="https://rank.example.com")
+        foreign_list = SharedKeywordList.objects.create(organization=other_org, name="Foreign", keywords=["theirs"])
+        shared = SharedKeywordList.objects.create(organization=self.organization, name="Core",
+                                                  keywords=["Shoes", "boots", "socks"])
+        big = SharedKeywordList.objects.create(organization=self.organization, name="Big",
+                                               keywords=[f"keyword {number}" for number in range(150)])
+        empty = SharedKeywordList.objects.create(organization=self.organization, name="Empty", keywords=[])
+        TrackedKeyword.objects.create(project=self.project, keyword="BOOTS", location_code=2840, language_code="en",
+                                      device="mobile", created_by=self.owner)
+        owner = self.client_for(self.owner)
+        path = self.base + "apply-keyword-list/"
+        market = {"location_code": 2840, "language_code": "en", "device": "mobile"}
+        body = {"list_id": shared.pk, **market}
+        for email, role in (("rank-list-viewer@example.com", MembershipRole.VIEWER),
+                            ("rank-list-member@example.com", MembershipRole.MEMBER)):
+            self.assertEqual(self.send(self.member(email, role), path, body).status_code, 403)
+        # A stranger cannot reach the project; a list of another organization is never found.
+        self.assertEqual(self.send(self.client_for(stranger), path, body).status_code, 404)
+        self.assertEqual(self.send(owner, path, {**body, "list_id": foreign_list.pk}).status_code, 404)
+        self.assertEqual(self.send(owner, path, {**body, "list_id": shared.pk + 1000}).status_code, 404)
+        for bad in ({**body, "list_id": "1"}, {**body, "list_id": True}, {**body, "extra": 1}, {"list_id": shared.pk},
+                    {**body, "device": "tablet"}, {**body, "tags": ["t"] * 11}, {**body, "list_id": empty.pk}, [body]):
+            self.assertEqual(self.send(owner, path, bad).status_code, 400, bad)
+        self.assertEqual(TrackedKeyword.objects.filter(project=self.project).count(), 1)
+
+        response = self.send(owner, path, {**body, "tags": ["Core"]})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual((data["project_id"], data["list_id"], data["counts"]),
+                         (self.project.pk, shared.pk, {"added": 2, "duplicate": 1, "invalid": 0, "cap_reached": 0}))
+        self.assertEqual([(item["index"], item["keyword"], item["status"]) for item in data["results"]],
+                         [(0, "Shoes", "added"), (1, "boots", "duplicate"), (2, "socks", "added")])
+        added = TrackedKeyword.objects.filter(project=self.project, tags=["Core"])
+        self.assertEqual(sorted(added.values_list("keyword", flat=True)), ["Shoes", "socks"])
+        self.assertEqual(TrackedKeyword.objects.filter(project=other_project).count(), 0)
+        # Re-applying reads as duplicates; the same keywords in another market are new rows.
+        again = self.send(owner, path, body).json()
+        self.assertEqual(again["counts"], {"added": 0, "duplicate": 3, "invalid": 0, "cap_reached": 0})
+        desktop = self.send(owner, path, {**body, "device": "desktop"}).json()
+        self.assertEqual(desktop["counts"]["added"], 3)
+
+        # A list of more than one bulk chunk keeps its order and indexes, and the project cap applies mid-list.
+        with patch("jobs.rank_tracking.MAX_KEYWORDS", 120):
+            capped = self.send(owner, path, {"list_id": big.pk, **market}).json()
+        self.assertEqual(capped["counts"], {"added": 114, "duplicate": 0, "invalid": 0, "cap_reached": 36})
+        self.assertEqual([item["index"] for item in capped["results"]], list(range(150)))
+        self.assertEqual((capped["results"][113]["status"], capped["results"][114]["status"]), ("added", "cap_reached"))
 
     def test_cost_preview_is_a_viewer_read_with_provider_estimates_and_never_saves(self):
         preview = self.base + "cost-preview/"

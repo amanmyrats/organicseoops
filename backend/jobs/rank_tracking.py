@@ -351,6 +351,33 @@ def add_keywords(*, project, actor, rows):
     return results, counts, added
 
 
+def apply_keyword_list(*, project, actor, keyword_list, location_code, language_code, device, tags=None):
+    """C17.2b: track every keyword of one shared list for one market and device, as `add_keywords` does.
+
+    The list must belong to the project's organization (else `SharedKeywordList.DoesNotExist`). Rows go through
+    `add_keywords` in chunks of `MAX_BULK_ROWS`, so the project's keyword cap, duplicate rule and market and tag checks
+    are the existing ones; rows never fail each other. Returns (results, counts) with one result per list keyword:
+    `index` (list order), `keyword` (the list's own text), `status` and `reason`."""
+    require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
+    if keyword_list.organization_id != project.organization_id:
+        raise ObjectDoesNotExist("Keyword list not found.")
+    keywords = list(keyword_list.keywords)
+    if not keywords:
+        raise ValidationError("This keyword list is empty.")
+    # One request-level market and tag set: a bad one fails the request instead of every row.
+    location_code, language_code, device = normalize_market(location_code, language_code, device)
+    tags = normalize_tags([] if tags is None else tags)
+    results = []
+    for start in range(0, len(keywords), MAX_BULK_ROWS):
+        rows = [{"keyword": text, "location_code": location_code, "language_code": language_code, "device": device,
+                 "tags": tags} for text in keywords[start:start + MAX_BULK_ROWS]]
+        chunk, _, _ = add_keywords(project=project, actor=actor, rows=rows)
+        results += [{"index": start + item["index"], "keyword": keywords[start + item["index"]],
+                     "status": item["status"], "reason": item["reason"]} for item in chunk]
+    counts = {status: sum(1 for item in results if item["status"] == status) for status in BULK_STATUSES}
+    return results, counts
+
+
 def update_keyword(*, project, actor, keyword_id, changes):
     """Change a tracked keyword's tags and/or target URL (`None` clears it); keyword and market stay fixed."""
     require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
