@@ -84,6 +84,7 @@ from .visibility_classification_api import project_visibility_classification_pro
 from .visibility_history_api import project_visibility_compare, project_visibility_history
 from .visibility_discoverability_api import project_visibility_discoverability
 from .bot_log_api import project_bot_logs
+from .bot_log_ingest_api import project_bot_log_ingest_credential_revoke, project_bot_log_ingest_credentials
 from .authority_api import project_authority_prospects
 from .authority_links_api import project_authority_links
 from .authority_link_collection_api import project_static_destination_candidate, project_static_link_comparison, project_static_link_sources, project_static_mention_candidates
@@ -346,6 +347,11 @@ urlpatterns = [
     path("organizations/<int:organization_id>/projects/<int:project_id>/local-feedback/<uuid:feedback_id>/", project_local_feedback, name="project-local-feedback-history"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/bot-logs/", project_bot_logs, name="project-bot-logs"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/bot-logs/<int:job_id>/", project_bot_logs, name="project-bot-log-import"),
+    # Outside `bot-logs/`, whose body guard admits only JSONL intake and empty cancellations.
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bot-log-ingest-credentials/",
+         project_bot_log_ingest_credentials, name="project-bot-log-ingest-credentials"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/bot-log-ingest-credentials/<int:credential_id>/revoke/",
+         project_bot_log_ingest_credential_revoke, name="project-bot-log-ingest-credential-revoke"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-discoverability/", project_visibility_discoverability, name="project-visibility-discoverability"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/", project_visibility_history, name="project-visibility-history"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/compare/", project_visibility_compare, name="project-visibility-compare"),

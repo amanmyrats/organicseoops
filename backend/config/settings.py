@@ -431,6 +431,7 @@ ACCOUNT_RATE_LIMITS = {
     "passive_redirect_chain_request": "10/h/user,30/h/ip",
     "passive_redirect_chain_cancel": "30/h/user,60/h/ip",
     "bot_log_import": "10/h/user,30/h/ip",
+    "bot_log_ingest_credential": "20/h/user,60/h/ip",
     "yandex_csv_import": "10/h/user,30/h/ip",
     "yandex_sync": "10/h/user,30/h/ip",
     "bing_sync": "10/h/user,30/h/ip",

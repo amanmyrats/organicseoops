@@ -102,6 +102,7 @@ SCHEMAS = {
     "jobs.OrganizationReportBranding": "610a671df96ac3df",  # C10.2b2: + current logo id
     "jobs.OrganizationReportLogo": "62425f91337d4f83",  # C10.2b2: bytes exported as base64 (`_row`)
     "jobs.ProjectReportLiveShare": "7a9d0b097f9b0cbc",  # C10.2c: token_digest/request_key stay private
+    "jobs.BotLogIngestCredential": "5404a71af22b90d9",  # C15.1c1: token_digest/request_key stay private
     "jobs.SiteHealthSegment": "92edf36509e65895",
     "jobs.SiteHealthCustomIssue": "a91f77612f14319c",
     "jobs.RankTrackingCampaign": "020692a5b118ba9a",
@@ -135,7 +136,7 @@ SCHEMAS = {
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "856a23fb210349b2"
+FIELD_TYPES = "52626db37da567a5"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",

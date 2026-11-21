@@ -73,6 +73,7 @@ CUSTOMER = {
     "jobs.ProjectAlertEpisodeClaim": "project__organization_id",
     "jobs.ProjectReportShare": "project__organization_id",
     "jobs.ProjectReportLiveShare": "project__organization_id",
+    "jobs.BotLogIngestCredential": "project__organization_id",
     "jobs.SendToDelivery": "project__organization_id",
     "jobs.ProjectReportEmailDelivery": "project__organization_id",
     "jobs.ProjectReportSummary": "project__organization_id",
