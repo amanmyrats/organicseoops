@@ -15,6 +15,8 @@ from .customer_snapshot_api import (organization_customer_snapshot, organization
                                     organization_snapshot_part, organization_discard_failed_snapshot)
 from .closure_status_api import organization_closure_status
 from .support_api import project_support_requests
+from .project_organizer import (project_organizer, project_organizer_folder, project_organizer_folders,
+                                project_organizer_project)
 from .closure_api import (organization_close, organization_reconcile_closure_billing,
                           organization_revoke_pending_grant, organization_report_repository_consent_revoked)
 
@@ -131,6 +133,13 @@ urlpatterns = [
         name="organization-invitation-detail",
     ),
     path("organizations/<int:organization_id>/projects/", projects, name="projects"),
+    path("organizations/<int:organization_id>/project-organizer/", project_organizer, name="project-organizer"),
+    path("organizations/<int:organization_id>/project-organizer/folders/", project_organizer_folders,
+         name="project-organizer-folders"),
+    path("organizations/<int:organization_id>/project-organizer/folders/<int:folder_id>/",
+         project_organizer_folder, name="project-organizer-folder"),
+    path("organizations/<int:organization_id>/project-organizer/projects/<int:project_id>/",
+         project_organizer_project, name="project-organizer-project"),
     path(
         "organizations/<int:organization_id>/projects/<int:project_id>/",
         project_detail,

@@ -1217,6 +1217,50 @@ class ProjectMembership(models.Model):
         return super().save(*args, **kwargs)
 
 
+class ProjectFolder(models.Model):
+    """A member's private folder for organising the projects they can see (C17.1)."""
+
+    organization_membership = models.ForeignKey(
+        OrganizationMembership, on_delete=models.CASCADE, related_name="project_folders")
+    name = models.CharField(max_length=60)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "organization_membership", name="tenancy_unique_project_folder_name"),
+            models.CheckConstraint(condition=Q(name__regex=r"\S"), name="tenancy_project_folder_name_nonblank"),
+        ]
+        ordering = ["name", "id"]
+
+
+class ProjectOrganizerEntry(models.Model):
+    """A member's star and folder for one project; never read without Project.objects.for_user."""
+
+    organization_membership = models.ForeignKey(
+        OrganizationMembership, on_delete=models.CASCADE, related_name="project_organizer_entries")
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="organizer_entries")
+    folder = models.ForeignKey(ProjectFolder, null=True, blank=True, on_delete=models.SET_NULL, related_name="entries")
+    starred = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["organization_membership", "project"],
+                                    name="tenancy_unique_project_organizer_entry"),
+        ]
+
+    def clean(self):
+        membership = self.organization_membership if self.organization_membership_id else None
+        if membership and self.project_id and self.project.organization_id != membership.organization_id:
+            raise ValidationError("A project placement must stay within one organization.")
+        if membership and self.folder_id and self.folder.organization_membership_id != membership.pk:
+            raise ValidationError("A folder belongs to one member.")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
 class DomainAlias(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="domain_aliases")
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="domain_aliases")

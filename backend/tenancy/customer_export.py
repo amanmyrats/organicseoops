@@ -130,13 +130,16 @@ SCHEMAS = {
     "tenancy.OrganizationMembership": "068c72ed0662d78e",
     "tenancy.OwnershipTransfer": "8aac81774e5b0198",
     "tenancy.Project": "a827e6bfeae21419",
+    # C17.1a: a member's own folder names, stars and project placements; no secret fields.
+    "tenancy.ProjectFolder": "f8006c81e4ee0fb0",
+    "tenancy.ProjectOrganizerEntry": "af832998d28a6537",
     "tenancy.ProjectConfiguration": "bf8d9e200093864c",
     "tenancy.ProjectMembership": "6a0afb82840aa7e9",
     "tenancy.ProjectOriginVerification": "3d1ac26363ce1ea4",
     "tenancy.SupportRequest": "6be02856484a6b2b",
     "tenancy.SupportRequestUpdate": "95da4a98b063a507",
 }
-FIELD_TYPES = "52626db37da567a5"
+FIELD_TYPES = "ae4a58a86f078243"
 
 PRIVATE_FIELDS = frozenset({"artifact_key", "key", "credential_reference", "secret_reference", "request_key",
                             "idempotency_key", "token_digest", "challenge_digest", "state_digest",
