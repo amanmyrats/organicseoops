@@ -1681,6 +1681,16 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/volatility/${suffix}`);
   }
 
+  /** C22.1: no-write unit estimate of one job (and an optional finite repeat) against the current windows; the role is the job's own. */
+  projectUsageEstimate(organizationId: number, projectId: number, body: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/estimate/`, 'POST', body);
+  }
+
+  /** C22.1: owner/admin quota run-out forecast (organization-wide numbers); the read takes no parameters. */
+  projectUsageForecast(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/forecast/`);
+  }
+
   /** C03.6e: rank alert conditions of the last 30 days from stored samples (viewer); the read takes no parameters. */
   projectRankTrackingAlerts(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/alerts/`);

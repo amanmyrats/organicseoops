@@ -8,12 +8,16 @@ import { FirstAudit } from './first-audit';
 const job = { id: 1, handler: 'crawl_site', status: 'cancelled', error_category: 'scope_revoked', estimated_units: 3,
   attempted_units: 0, cancel_requested: false, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:01:00Z' };
 
-async function screen(crawl: Record<string, unknown>[], performance: Record<string, unknown>[], language: 'en' | 'tr') {
+async function screen(crawl: Record<string, unknown>[], performance: Record<string, unknown>[], language: 'en' | 'tr', role = 'viewer') {
   TestBed.resetTestingModule();
   const api = {
     productLanguage: vi.fn(async (): Promise<ApiResult> => ({ status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } })),
     projectOnboarding: vi.fn(async (): Promise<ApiResult> => ({ status: 200, body: {
-      project: { id: 9, organization_id: 7, name: 'Synthetic project', role: 'viewer' } } })),
+      project: { id: 9, organization_id: 7, name: 'Synthetic project', role } } })),
+    projectUsageEstimate: vi.fn(async (_o: number, _p: number, body: Record<string, unknown>): Promise<ApiResult> => ({ status: 200, body: {
+      project_id: 9, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: body['handler'], provider: 'crawler',
+        units: (body['input'] as Record<string, number>)['page_limit'], fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+        internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [] }, rules: [] } } })),
     firstProjectAudit: vi.fn(async (): Promise<ApiResult> => ({ status: 200, body: {
       project_id: 9, scope: 'current_bounded_project_sources_not_a_complete_audit', crawl, performance,
       imports: [], candidates: [], candidate_state: 'available', candidates_truncated: false } })),
@@ -24,8 +28,33 @@ async function screen(crawl: Record<string, unknown>[], performance: Record<stri
   await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false));
   await vi.waitFor(() => expect(fixture.componentInstance.uiLanguage()).toBe(language));
   fixture.detectChanges();
-  return fixture;
+  return Object.assign(fixture, { api });
 }
+
+describe('C22.1 first audit usage check', () => {
+  it('estimates the crawl the form would launch and follows the page budget', async () => {
+    const fixture = await screen([], [], 'en', 'member');
+    const root: HTMLElement = fixture.nativeElement;
+    await vi.waitFor(() => expect(fixture.api.projectUsageEstimate).toHaveBeenCalledWith(7, 9, { handler: 'crawl_site', input: { seeds: [], page_limit: 3 } }));
+    const field = root.querySelector('#first-page-budget') as HTMLInputElement;
+    expect(field.getAttribute('aria-describedby')).toBe('first-usage-check');
+    field.value = '5'; field.dispatchEvent(new Event('input')); fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.api.projectUsageEstimate).toHaveBeenLastCalledWith(7, 9, { handler: 'crawl_site', input: { seeds: [], page_limit: 5 } }));
+    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#first-usage-check')?.textContent).toContain('This run would reserve 5 usage units'); });
+    const calls = fixture.api.projectUsageEstimate.mock.calls.length;
+    field.value = '9'; field.dispatchEvent(new Event('input')); fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(fixture.api.projectUsageEstimate).toHaveBeenCalledTimes(calls);
+    // The estimate is advice: the launch button stays available.
+    expect((root.querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('shows no usage check to a role that cannot launch', async () => {
+    const fixture = await screen([], [], 'en');
+    expect(fixture.nativeElement.querySelector('app-usage-estimate')).toBeNull();
+    expect(fixture.api.projectUsageEstimate).not.toHaveBeenCalled();
+  });
+});
 
 describe('C06.2d2f crawl scope_revoked copy', () => {
   it.each(['en', 'tr'] as const)('explains only a scope-revoked crawl_site job in %s', async (language) => {

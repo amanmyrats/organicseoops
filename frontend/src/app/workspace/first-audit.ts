@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AccountApi } from '../account/account-api';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Job = { id: number; handler: string; status: string; error_category: string; estimated_units: number;
   attempted_units: number; cancel_requested: boolean; created_at: string; updated_at: string;
@@ -26,7 +27,7 @@ export const CRAWL_SCOPE_REVOKED_NOTE = 'This crawl was cancelled because the pr
 
 @Component({
   selector: 'app-first-audit',
-  imports: [RouterLink],
+  imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="first-audit-title">
       <h1 id="first-audit-title">{{ t("First project audit: evidence before action") }}</h1>
@@ -53,7 +54,12 @@ export const CRAWL_SCOPE_REVOKED_NOTE = 'This crawl was cancelled because the pr
           @if (canLaunch()) {
             <form (submit)="start($event)">
               <label for="first-page-budget">{{ t("Maximum project pages to attempt (1–5)") }}</label>
-              <input id="first-page-budget" name="page_limit" type="number" min="1" max="5" value="3" required />
+              <input id="first-page-budget" name="page_limit" type="number" min="1" max="5" value="3" required
+                aria-describedby="first-usage-check" (input)="setPageLimit($any($event.target).value)" />
+              <div id="first-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="crawl_site" [jobInput]="crawlEstimateInput()" />
+              </div>
               <button type="submit" [disabled]="busy()">{{ t("Reserve page budget and start scoped crawl") }}</button>
             </form>
           } @else { <p>{{ t("Current role can review evidence but cannot start or cancel work.") }}</p> }
@@ -167,6 +173,11 @@ export class FirstAudit implements OnInit {
   readonly error = signal('');
   readonly message = signal('');
   readonly canLaunch = signal(false);
+  /** C22.1: the page budget in the launch form. The estimate sends what `queue_first_audit` passes to `queue_crawl` (no seeds, the page
+   * limit); `crawl_site` units depend on `page_limit` only, so the server-filled seed does not change the count. */
+  readonly pageLimit = signal<number | null>(3);
+  readonly crawlEstimateInput = computed(() => { const pages = this.pageLimit(); return pages === null ? null : { seeds: [], page_limit: pages }; });
+  setPageLimit(value: string) { const pages = Number(value); this.pageLimit.set(value !== '' && Number.isSafeInteger(pages) && pages >= 1 && pages <= 5 ? pages : null); }
   readonly demo = signal(false);
   readonly imports = signal<Import[]>([]);
   readonly crawls = signal<Job[]>([]);
@@ -221,7 +232,7 @@ export class FirstAudit implements OnInit {
   async load() {
     const generation = ++this.generation;
     this.clearCompletion(); this.busy.set(false);
-    this.demo.set(false); this.canLaunch.set(false);
+    this.demo.set(false); this.canLaunch.set(false); this.pageLimit.set(3); // the form re-renders with its default of 3
     this.loading.set(true); this.error.set('');
     this.imports.set([]); this.crawls.set([]); this.performance.set([]); this.candidates.set([]);
     try {

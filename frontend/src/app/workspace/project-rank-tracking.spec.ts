@@ -12,6 +12,7 @@ import { BULK_REASONS, RankTrackingImport, STATUSES, importTurkish, parseCsv, re
 import { ALERT_KINDS, RankTrackingAlerts, alertsTurkish, readAlerts } from './rank-tracking-alerts';
 import { EVENT_KINDS, HISTORY_NOTES, RankTrackingHistory, historyTurkish, readHistory } from './rank-tracking-history';
 import { RankTrackingVolatility, VOLATILITY_FORMULAS, VOLATILITY_NOTES, VOLATILITY_REASONS, readVolatility, volatilityTurkish } from './rank-tracking-volatility';
+import { UsageForecast, usageForecastTurkish } from './usage-forecast';
 import { By } from '@angular/platform-browser';
 
 type Body = Record<string, unknown>;
@@ -157,6 +158,10 @@ async function setup(options: Options = {}) {
     projectRankTrackingVolatility: vi.fn(async (_o: number, _p: number, tag?: string, device?: string) => ({ status: 200,
       body: { ...structuredClone(options.volatility ?? volatilityBody()), filters: { tag: tag ?? null, device: device ?? null } } as Body })),
     projectRankTrackingAlerts: vi.fn(async () => ({ status: 200, body: structuredClone(options.alerts ?? alertsBody()) })),
+    // C22.1: the forecast card reads only for owners and admins.
+    projectUsageForecast: vi.fn(async () => ({ status: 200, body: { project_id: 9, forecast: { method: 'usage-forecast-v1',
+      as_of: '2026-11-20T12:00:00+00:00', lookback_days: 14, windows: [{ scope: 'commercial', available: false, reason: 'trial_unavailable' }],
+      by_provider: [], rules: [] } } as Body })),
     // The history child reads only after a pick; the keyword is echoed as the API does.
     projectRankTrackingHistory: vi.fn(async (_o: number, _p: number, keywordId: number) => {
       const body = structuredClone(options.history ?? historyBody());
@@ -214,6 +219,17 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
     expect(text(root.querySelector('.rtk-list'))).toContain('Market not reviewed');
     expect(root.querySelectorAll('form').length).toBe(0);
     expect(root.querySelectorAll('.rtk-list button').length).toBe(0);
+  });
+
+  it('shows the organization-wide usage forecast to owners and admins only (C22.1)', async () => {
+    const viewer = await setup();
+    expect(viewer.api.projectUsageForecast).not.toHaveBeenCalled();
+    expect(viewer.root.querySelector('app-usage-forecast')).toBeNull();
+    TestBed.resetTestingModule();
+    const owner = await setup({ role: 'owner' });
+    expect(owner.api.projectUsageForecast).toHaveBeenCalledWith(7, 9);
+    expect(text(owner.root.querySelector('app-usage-forecast h2'))).toBe('Usage allowance forecast');
+    expect(text(owner.root.querySelector('app-usage-forecast .metric-tile'))).toContain('No active trial or verified subscription');
   });
 
   it('never enables sampling without the acknowledgement and sends it only when ticked', async () => {
@@ -426,7 +442,7 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
     for (const [type, table] of [[ProjectRankTracking, rankTrackingTurkish], [RankTrackingCampaign, campaignTurkish],
       [RankTrackingKeywords, keywordsTurkish], [RankTrackingMetrics, metricsTurkish], [RankTrackingSerp, serpTurkish],
       [RankTrackingImport, importTurkish], [RankTrackingAlerts, alertsTurkish], [RankTrackingHistory, historyTurkish],
-      [RankTrackingVolatility, volatilityTurkish]] as const) {
+      [RankTrackingVolatility, volatilityTurkish], [UsageForecast, usageForecastTurkish]] as const) {
       const strings = new Set<string>(); seen.set(table, strings);
       const original = type.prototype.t;
       vi.spyOn(type.prototype, 't').mockImplementation(function (this: unknown, value: string) { strings.add(value); return original.call(this, value); });
