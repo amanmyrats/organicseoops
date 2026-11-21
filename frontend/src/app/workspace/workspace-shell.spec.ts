@@ -121,7 +121,7 @@ describe('Workspace shell', () => {
   it('scopes organization pages by role and keeps the area when switching projects', async () => {
     const { root, router, api, fixture } = await open('/app?org=8&tab=settings');
     expect(api.projects).toHaveBeenCalledWith(8);
-    expect(texts(root, '.ws-org-group .ws-link')).toEqual(['Projects', 'Settings']);
+    expect(texts(root, '.ws-org-group .ws-link')).toEqual(['Projects', 'Lists and portfolios', 'Settings']);
     expect(root.querySelector('.ws-org-group .ws-link[aria-current="page"]')?.textContent).toContain('Settings');
     expect(root.querySelector('#ws-project-heading')).toBeNull();
     expect(texts(root, '.breadcrumbs li')).toEqual(['Second', 'Settings']);
@@ -130,7 +130,7 @@ describe('Workspace shell', () => {
     expect(router.url).toBe('/app/dashboard/8/12');
 
     await router.navigateByUrl('/app?org=7'); await settle(fixture);
-    expect(texts(root, '.ws-org-group .ws-link')).toHaveLength(7);
+    expect(texts(root, '.ws-org-group .ws-link')).toHaveLength(8);
     expect(root.querySelector('.ws-org-group a[href="/app/billing/7"]')).not.toBeNull();
     await router.navigateByUrl('/app/passive-tls/7/9'); await settle(fixture);
     const switcher = root.querySelector<HTMLSelectElement>('#ws-project')!;

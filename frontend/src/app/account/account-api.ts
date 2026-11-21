@@ -630,6 +630,7 @@ export class AccountApi {
   }
 
   readonly serpPendingRequests = new Map<string, string>();
+  readonly localGridPendingRequests = new Map<string, string>();
   readonly keywordPendingRequests = new Map<string, string>();
   readonly backlinkPendingRequests = new Map<string, string>();
   readonly trafficPendingRequests = new Map<string, string>();
@@ -665,6 +666,12 @@ export class AccountApi {
   serp(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
     const params = new URLSearchParams(query).toString();
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/serp/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
+  }
+
+  /** C18.2: Maps grid history (GET), one run's evidence (GET with jobId) and run/cancel decisions (POST). */
+  localGrid(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {
+    const params = new URLSearchParams(query).toString();
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/local-grid/${jobId ? `jobs/${jobId}/` : ''}${params ? `?${params}` : ''}`, data ? 'POST' : 'GET', data);
   }
 
   backlinks(organizationId: number, projectId: number, jobId = 0, data?: Record<string, unknown>, query: Record<string, string> = {}) {

@@ -246,7 +246,7 @@ Medium:
 - [x] CI-17 Cross-project organisation: folders, starred items, organization-shared keyword lists and portfolios, aggregating only projects the user can access.
 
 Low:
-- [ ] CI-18 Geographic grid local-rank heatmap (DataForSEO Maps), opt-in with a budget cap:
+- [x] CI-18 Geographic grid local-rank heatmap (DataForSEO Maps), opt-in with a budget cap:
   - average rank, with positions beyond 20 counted as 21;
   - good / average / poor buckets;
   - competitors shown per grid point.

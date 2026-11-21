@@ -7,6 +7,7 @@ export const workspaceRoutes: Routes = [
   { path: 'traffic-estimates/:organizationId/:projectId', title: 'Private organic traffic estimates — OrganicSEOOps', loadComponent: () => import('./project-traffic').then((m) => m.ProjectTraffic) },
   { path: 'backlinks/:organizationId/:projectId', title: 'Private backlink index observations — OrganicSEOOps', loadComponent: () => import('./project-backlinks').then((m) => m.ProjectBacklinks) },
   { path: 'keywords/:organizationId/:projectId', title: 'Private keyword discovery — OrganicSEOOps', loadComponent: () => import('./project-keywords').then((m) => m.ProjectKeywords) },
+  { path: 'local-grid/:organizationId/:projectId', title: 'Map grid rankings — OrganicSEOOps', loadComponent: () => import('./project-local-grid').then((m) => m.ProjectLocalGrid) },
   { path: 'serp/:organizationId/:projectId', title: 'Private search-result observations — OrganicSEOOps', loadComponent: () => import('./project-serp').then((m) => m.ProjectSerp) },
   { path: 'social/:organizationId/:projectId', title: 'Social scheduling and insights — OrganicSEOOps', loadComponent: () => import('./project-social').then((m) => m.ProjectSocial) },
   { path: 'site-api/:organizationId/:projectId', title: 'Website API publishing — OrganicSEOOps', loadComponent: () => import('./project-site-api').then((m) => m.ProjectSiteApi) },

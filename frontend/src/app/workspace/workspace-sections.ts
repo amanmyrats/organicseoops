@@ -63,6 +63,7 @@ export const projectSections: readonly WorkspaceSection[] = [
     { segment: 'local', label: 'Business facts' },
     { segment: 'local-feedback', label: 'Feedback' },
     { segment: 'local-visibility', label: 'Local results' },
+    { segment: 'local-grid', label: 'Map grid' },
     { segment: 'business-profile', label: 'Google profile' },
   ] },
   { id: 'authority', label: 'Authority and links', icon: 'link', items: [
@@ -121,6 +122,7 @@ export type OrganizationTab = { id: string; label: string; icon: WorkspaceIcon; 
 // Organization-level destinations; roles mirror what the overview already offered each role.
 export const organizationTabs: readonly OrganizationTab[] = [
   { id: 'projects', label: 'Projects', icon: 'folder', segment: '', roles: ['owner', 'admin', 'member', 'viewer'] },
+  { id: 'lists', label: 'Lists and portfolios', icon: 'archive', segment: 'lists', roles: ['owner', 'admin', 'member', 'viewer'] },
   { id: 'team', label: 'Team', icon: 'users', segment: '', tab: 'team', roles: ['owner', 'admin'] },
   { id: 'settings', label: 'Settings', icon: 'gear', segment: '', tab: 'settings', roles: ['owner', 'admin', 'member', 'viewer'] },
   { id: 'billing', label: 'Billing', icon: 'card', segment: 'billing', roles: ['owner'] },
@@ -178,7 +180,7 @@ export const workspaceTurkish: Readonly<Record<string, string>> = {
   'Bing': 'Bing', 'Yandex': 'Yandex', 'YouTube': 'YouTube', 'Content': 'İçerik', 'Topics': 'Konular', 'Research': 'Araştırma',
   'Briefs': 'Özetler', 'Content studio': 'İçerik stüdyosu', 'Quality review': 'Kalite incelemesi', 'AI jobs': 'Yapay zekâ işleri',
   'Publishing': 'Yayımlama', 'WordPress': 'WordPress', 'Website API': 'Web sitesi API', 'Social': 'Sosyal', 'Local presence': 'Yerel varlık',
-  'Business facts': 'İşletme bilgileri', 'Feedback': 'Geri bildirim', 'Local results': 'Yerel sonuçlar',
+  'Lists and portfolios': 'Listeler ve portföyler', 'Map grid': 'Harita ızgarası', 'Business facts': 'İşletme bilgileri', 'Feedback': 'Geri bildirim', 'Local results': 'Yerel sonuçlar',
   'Google profile': 'Google profili', 'Authority and links': 'Otorite ve bağlantılar', 'Prospects': 'Adaylar',
   'Link reports': 'Bağlantı raporları', 'Link verification': 'Bağlantı doğrulama', 'AI visibility': 'Yapay zekâ görünürlüğü',
   'Methodology': 'Yöntem', 'Samples': 'Örnekler', 'Schedules': 'Zamanlamalar', 'History': 'Geçmiş',
