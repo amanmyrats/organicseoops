@@ -9,6 +9,7 @@ import { draftProductLanguage, isProductLanguageResult } from '../product-langua
 import { ModelUse, modelRecommendation } from '../model-recommendations';
 import type { TopicReview } from './project-topics';
 import { GapResearchHandoff, HANDOFF_TEXT, handoffTurkish, readGapResearchHandoff } from './gap-research-handoff';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Model = { id: number; provider_id: number; name: string; access_tier: string; max_output_tokens: number | null;
   price_known: boolean; privacy_policy_url: string };
@@ -108,7 +109,7 @@ const projectResearchTurkish: Record<string, string> = {
 
 @Component({
   selector: 'app-project-research',
-  imports: [RouterLink],
+  imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="research-title">
       <h1 id="research-title">{{ t("Research a project topic with explicit sources") }}</h1>
@@ -130,7 +131,7 @@ const projectResearchTurkish: Record<string, string> = {
           <p>{{ t("Up to six internal units may be reserved (one per selected source and one model attempt). Estimated USD ceiling is operator-price-based, not a provider charge. A failed or uncertain request is never replayed automatically.") }}</p>
           @if (!models().length || !accounts().length) { <p>{{ t("No eligible priced structured-output model and account are configured. Configure them before requesting synthesis.") }}</p> }
           @else {
-            <form (submit)="create($event)">
+            <form (submit)="create($event)" (change)="draftResearch($event)">
               <label for="research-topic">{{ t("Selected topic (up to 240 characters)") }}</label>
               <input id="research-topic" lang="" name="topic" maxlength="480" required [value]="selectedTopic()" [readOnly]="!!topicReview()" />
               <label for="research-mapping">{{ t("Current reviewed intent/page mapping (optional)") }}</label>
@@ -169,7 +170,11 @@ const projectResearchTurkish: Record<string, string> = {
               <input id="research-tokens" name="max_output_tokens" type="number" min="128" max="2048" value="512" required />
               <label for="research-cost">{{ t("Maximum estimated USD cost (greater than zero, up to 100)") }}</label>
               <input id="research-cost" name="max_cost_usd" inputmode="decimal" pattern="[0-9]{1,3}(\\.[0-9]{1,6})?" required />
-              <button type="submit" [disabled]="busy() || !!handoffError()">{{ t("Reserve work and collect sources") }}</button>
+              <div id="research-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="research_topic" [jobInput]="researchEstimateInput()" />
+              </div>
+              <button type="submit" aria-describedby="research-usage-check" [disabled]="busy() || !!handoffError()">{{ t("Reserve work and collect sources") }}</button>
             </form>
           }
         } @else { <p>{{ t("You may view research evidence but cannot launch research for this project.") }}</p> }
@@ -251,6 +256,8 @@ export class ProjectResearch implements OnInit {
   readonly history = signal<History[]>([]);
   readonly hasMore = signal(false);
   readonly job = signal<ResearchJob | null>(null);
+  /** C22.1c: the `research_topic` input the launch would queue, or `null` while the form would refuse it. */
+  readonly researchEstimateInput = signal<Record<string, unknown> | null>(null);
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi,
               private readonly destroy: DestroyRef, title: Title) {
@@ -266,7 +273,7 @@ export class ProjectResearch implements OnInit {
       this.projectName.set(''); this.canLaunch.set(false); this.models.set([]); this.accounts.set([]);
       this.languages.set([]); this.mappings.set([]); this.selectedModel.set(null); this.selectedMapping.set(null);
       this.selectedTopic.set(''); this.selectedLanguage.set(''); this.selectedSources.set(''); this.topicReview.set(null); this.handoffError.set(''); this.gapHandoff.set(null); this.history.set([]); this.hasMore.set(false);
-      this.job.set(null); this.error.set(''); this.message.set(''); this.busy.set(false);
+      this.job.set(null); this.error.set(''); this.message.set(''); this.busy.set(false); this.researchEstimateInput.set(null);
       if (Number.isSafeInteger(this.organizationId) && this.organizationId > 0 && Number.isSafeInteger(this.projectId) && this.projectId > 0) void this.load();
       else { this.loading.set(false); this.error.set('Select a current project.'); }
     });
@@ -301,6 +308,7 @@ export class ProjectResearch implements OnInit {
     this.history.set([]); this.hasMore.set(false);
     this.topicReview.set(null); this.handoffError.set(''); this.selectedSources.set(''); this.gapHandoff.set(null);
     this.selectedMapping.set(null); this.selectedTopic.set(''); this.selectedLanguage.set(''); this.mappings.set([]);
+    this.researchEstimateInput.set(null);
     try {
       const context = await this.api.projectOnboarding(this.organizationId, this.projectId);
       if (generation !== this.generation) return;
@@ -380,30 +388,49 @@ export class ProjectResearch implements OnInit {
     finally { if (generation === this.generation) this.loading.set(false); }
   }
 
-  async create(event: Event) {
-    event.preventDefault();
-    const form = event.target as HTMLFormElement;
-    if (this.busy() || !this.canLaunch() || this.handoffError() || !form.reportValidity()) return;
+  /** C22.1c: the `research_topic` input the launch sends (the job queues it without the idempotency key), or the refusal message. */
+  researchRequest(form: HTMLFormElement): Record<string, unknown> | string {
     const input = new FormData(form);
     const topic = this.topicReview()?.label ?? String(input.get('topic') || '').trim();
-    if (!topic || Array.from(topic).length > 240) { this.message.set('Choose a topic of 1–240 characters.'); return; }
+    if (!topic || Array.from(topic).length > 240) return 'Choose a topic of 1–240 characters.';
     const sources = String(input.get('source_urls') || '').split('\n').map((item) => item.trim()).filter(Boolean);
     const model = this.models().find((item) => item.id === Number(input.get('model_id')));
     const account = this.availableAccounts().find((item) => item.id === Number(input.get('account_id')));
     const tokens = Number(input.get('max_output_tokens'));
     if (!sources.length || sources.length > 5 || !model?.price_known || model.access_tier === 'unknown' || !account || account.provider_id !== model.provider_id || !Number.isSafeInteger(tokens)
         || tokens < 128 || tokens > 2048 || (model.max_output_tokens !== null && tokens > model.max_output_tokens)
-        || model.access_tier === 'free' && !input.has('allow_free')) { this.message.set('Choose up to five approved sources and a permitted model budget.'); return; }
+        || model.access_tier === 'free' && !input.has('allow_free')) return 'Choose up to five approved sources and a permitted model budget.';
+    return {
+      topic, language: this.topicReview()?.language ?? String(input.get('language') || ''),
+      mapping_id: this.topicReview() ? this.topicReview()!.intent_review_id : input.get('mapping_id') ? Number(input.get('mapping_id')) : null, source_urls: sources,
+      ...(this.topicReview() ? { topic_review_id: this.topicReview()!.id } : {}),
+      model_id: model.id, account_id: account.id, max_output_tokens: tokens,
+      max_cost_usd: String(input.get('max_cost_usd')), allow_free: model.access_tier === 'free',
+    };
+  }
+
+  /** Validity is checked without bubbles: this runs on every change, not only on submit. Read after the next render, so a
+   *  mapping choice's topic and the model's matching accounts are already in the form. */
+  draftResearch(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      const data = this.canLaunch() && !this.handoffError() && form.isConnected && form.checkValidity() ? this.researchRequest(form) : null;
+      this.researchEstimateInput.set(typeof data === 'string' ? null : data);
+    });
+  }
+
+  async create(event: Event) {
+    event.preventDefault();
+    const form = event.target as HTMLFormElement;
+    if (this.busy() || !this.canLaunch() || this.handoffError() || !form.reportValidity()) return;
+    const data = this.researchRequest(form);
+    if (typeof data === 'string') { this.message.set(data); return; }
     const generation = this.generation;
     this.busy.set(true); this.message.set('');
     try {
       const result = await this.api.queueProjectResearch(this.organizationId, this.projectId, {
-        topic, language: this.topicReview()?.language ?? String(input.get('language') || ''),
-        mapping_id: this.topicReview() ? this.topicReview()!.intent_review_id : input.get('mapping_id') ? Number(input.get('mapping_id')) : null, source_urls: sources,
-        ...(this.topicReview() ? { topic_review_id: this.topicReview()!.id } : {}),
-        model_id: model.id, account_id: account.id, max_output_tokens: tokens,
-        max_cost_usd: String(input.get('max_cost_usd')), allow_free: model.access_tier === 'free',
-        idempotency_key: crypto.randomUUID().replaceAll('-', ''),
+        ...data, idempotency_key: crypto.randomUUID().replaceAll('-', ''),
       });
       if (generation !== this.generation) return;
       const job = result.body['job'];

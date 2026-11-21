@@ -771,6 +771,13 @@ class AccountApiStub {
       requests_attempted: this.performanceHistory ? 1 : 2, sources_recorded: this.performanceHistory ? 1 : 2,
       lab: this.performanceHistory ? 'unavailable' : 'observed', field: 'observed', coverage: 'partial' };
   }
+  projectUsageEstimate(_organizationId: number, projectId: number, body: Record<string, unknown>): Promise<ApiResult> {
+    const input = body['input'] as Record<string, unknown[]>;
+    return Promise.resolve({ status: 200, body: { project_id: projectId, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00',
+      handler: body['handler'], provider: 'performance', units: input['sources'].length, fits: true, blocked_by: [],
+      commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [] }, rules: [] } } });
+  }
   startPerformanceAudit(_organizationId: number, projectId: number, target: string,
     _grain: string, _strategy: string, sources: string[], key: string): Promise<ApiResult> {
     this.performanceRequests.push({ target, sources, key });
@@ -9016,6 +9023,31 @@ describe('public/account/app route boundaries', () => {
       }
     }
     detail.mockRestore(); expect(api.cruxInspections).toEqual([]); expect(api.cruxPolicyInspections).toEqual([]);
+  });
+
+  it('C22.1c: estimates exactly the performance selection the launch sends and skips a refused one', async () => {
+    const harness = await RouterTestingHarness.create();
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.performanceKeyAvailable = true;
+    const page = await harness.navigateByUrl('/app/page-speed/7/9', ProjectOnboarding);
+    await harness.fixture.whenStable(); await page.loadPerformance(); harness.fixture.detectChanges();
+    const estimate = vi.spyOn(api, 'projectUsageEstimate'), start = vi.spyOn(api, 'startPerformanceAudit');
+    const root = harness.routeNativeElement!, form = root.querySelector<HTMLInputElement>('input[name="target"]')!.closest('form')!;
+    const change = (element: Element) => { element.dispatchEvent(new Event('change', { bubbles: true })); harness.fixture.detectChanges(); };
+    // Lighthouse lab cannot run on an origin: the launch refuses it, so nothing is estimated.
+    const lab = form.querySelector<HTMLInputElement>('input[value="psi_lab"]')!; lab.checked = true;
+    const grain = form.querySelector<HTMLSelectElement>('#performance-grain')!; grain.value = 'origin'; change(grain);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(estimate).not.toHaveBeenCalled();
+    grain.value = 'page';
+    const field = form.querySelector<HTMLInputElement>('input[value="crux_current"]')!; field.checked = true; change(field);
+    await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => { harness.fixture.detectChanges(); expect(root.querySelector('#performance-usage-check')?.textContent).toContain('This run would reserve 2 usage units'); });
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('performance-usage-check');
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable();
+    const [, , target, grainValue, strategy, sources] = start.mock.calls[0];
+    expect(estimate.mock.calls[0][2]).toEqual({ handler: 'audit_performance', input: { target, grain: grainValue, strategy, sources } });
+    expect(sources).toEqual(['psi_lab', 'crux_current']);
   });
 
   it.each(['en', 'tr'] as const)('shows key absence and separates Lighthouse lab from partial CrUX field results (%s)', async (language) => {

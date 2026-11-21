@@ -32,6 +32,11 @@ async function screen(topicReviewId?: string, preference: ApiResult | Error = { 
     intentClusters: vi.fn(async (): Promise<ApiResult> => ({ status: 200, body: { project_id: 9, clusters: [] } })),
     queueProjectResearch: vi.fn(), projectResearchJob: vi.fn(),
     projectTopicReview: vi.fn(async (): Promise<ApiResult> => ({ status: 403, body: {} })),
+    projectUsageEstimate: vi.fn(async (_o: number, _p: number, body: Record<string, unknown>): Promise<ApiResult> => ({ status: 200, body: {
+      project_id: 9, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: body['handler'], provider: 'ai',
+        units: ((body['input'] as Record<string, unknown[]>)['source_urls']).length + 1, fits: true, blocked_by: [],
+        commercial: { available: false, reason: 'trial_unavailable' },
+        internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [] }, rules: [] } } })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ organizationId: '7', projectId: '9' })),
@@ -113,6 +118,38 @@ describe('Exact project research source history', () => {
       topic.value = 'ignored form value'; await component.create({ preventDefault() {}, target: form } as unknown as Event);
       expect(api.queueProjectResearch).toHaveBeenCalledTimes(2);
       expect(api.queueProjectResearch.mock.calls[1][2]).toMatchObject({ topic: component.topicReview()!.label, topic_review_id: 90 });
+    } finally { fixture.destroy(); }
+  });
+
+  it('C22.1c: estimates exactly the research input the launch queues, only once the form is complete', async () => {
+    const { api, fixture, component } = await screen();
+    const model = { id: 3, provider_id: 5, name: 'Synthetic model', access_tier: 'standard', price_known: true,
+      max_output_tokens: null, privacy_policy_url: 'https://policy.example.invalid/' };
+    api.projectOnboarding.mockResolvedValue({ status: 200, body: { project: { id: 9, organization_id: 7, name: 'Synthetic', role: 'member' } } });
+    api.projectResearch.mockResolvedValue({ ...catalog([]), body: { ...catalog([]).body, models: [model],
+      accounts: [{ id: 4, provider_id: 5, label: 'Synthetic account', source: 'platform' }] } });
+    api.queueProjectResearch.mockResolvedValue({ status: 202, body: { project_id: 9, job: { ...detail, id: 73, status: 'queued' } } });
+    try {
+      await component.load(); fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement, form = root.querySelector('form') as HTMLFormElement;
+      const change = (element: Element) => { element.dispatchEvent(new Event('change', { bubbles: true })); fixture.detectChanges(); };
+      form.querySelector<HTMLInputElement>('#research-topic')!.value = 'Synthetic topic';
+      const language = form.querySelector<HTMLSelectElement>('#research-language')!; language.value = 'en'; change(language);
+      const modelField = form.querySelector<HTMLSelectElement>('#research-model')!; modelField.value = '3'; change(modelField);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(api.projectUsageEstimate).not.toHaveBeenCalled(); // account, sources and cost are still missing
+      const account = form.querySelector<HTMLSelectElement>('#research-account')!; account.value = '4';
+      form.querySelector<HTMLTextAreaElement>('#research-urls')!.value = `${source.url}\nhttps://source.example.invalid/other`;
+      const cost = form.querySelector<HTMLInputElement>('#research-cost')!; cost.value = '0.01'; change(cost);
+      await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(1));
+      const [organizationId, projectId, body] = api.projectUsageEstimate.mock.calls[0];
+      expect([organizationId, projectId, body['handler']]).toEqual([7, 9, 'research_topic']);
+      expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('research-usage-check');
+      await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#research-usage-check')?.textContent).toContain('This run would reserve 3 usage units'); });
+      await component.create({ preventDefault() {}, target: form } as unknown as Event);
+      const { idempotency_key: key, ...launched } = api.queueProjectResearch.mock.calls[0][2] as Record<string, unknown>;
+      expect(typeof key).toBe('string');
+      expect(body['input']).toEqual(launched);
     } finally { fixture.destroy(); }
   });
 

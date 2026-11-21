@@ -35,6 +35,13 @@ class TopicApi {
     { id: 41, set_id: 'set-1', revision: 2, project_id: 9, label: 'Synthetic prompt set', prompts: [{}, {}] }] } };
   visibilityPrompts(): Promise<ApiResult> { return this.prompts instanceof Error ? Promise.reject(this.prompts) : Promise.resolve(this.prompts); }
   discoverProjectTopics(): Promise<ApiResult> { return Promise.resolve(this.acknowledgment); }
+  projectUsageEstimate(_org: number, project: number, body: Record<string, unknown>): Promise<ApiResult> {
+    const input = body['input'] as Record<string, unknown>;
+    return Promise.resolve({ status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00',
+      handler: body['handler'], provider: 'topic_discovery', units: (input['feeds'] as unknown[]).length + Number(input['news'] !== undefined),
+      fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [] }, rules: [] } } });
+  }
   saveProjectTopic(): Promise<ApiResult> { return Promise.resolve({ status: 403, body: {} }); }
   projectTopicJob(): Promise<ApiResult> { return this.jobPending || Promise.resolve({ status: 200,
     body: { project_id: 9, job: this.detail } }); }
@@ -560,6 +567,32 @@ describe('Current project topic controls', () => {
     await component.openJob(81); expect(component.job()?.estimated_units).toBe(8);
     api.detail = { ...api.detail, steps: [...(api.detail['steps'] as unknown[]), { name: 'Read AI visibility samples', status: 'succeeded', error_category: '' }] };
     await component.openJob(81); expect(component.job()).toBeNull();
+  });
+
+  it('C22.1c: estimates exactly the discovery input the launch queues and waits for added required fields', async () => {
+    const { harness, component } = await screen();
+    const estimate = vi.spyOn(api, 'projectUsageEstimate'), queue = vi.spyOn(api, 'discoverProjectTopics');
+    const root = harness.routeNativeElement!, form = root.querySelector('form')!;
+    const change = (element: Element) => { element.dispatchEvent(new Event('change', { bubbles: true })); harness.detectChanges(); };
+    const feed = form.querySelector<HTMLInputElement>('[name="feeds"]')!; feed.checked = true; change(feed);
+    await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(1));
+    expect(estimate.mock.calls[0][2]).toEqual({ handler: 'discover_topics', input: { feeds: ['https://source.example.invalid/rss'],
+      connection_id: null, previous_import_id: null, current_import_id: null } });
+    await vi.waitFor(() => { harness.detectChanges(); expect(root.querySelector('#topic-usage-check')?.textContent).toContain('This run would reserve 1 usage units'); });
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('topic-usage-check');
+    // Including news adds two empty required selects: nothing is estimated until they are chosen.
+    const include = form.querySelector<HTMLInputElement>('#topic-news')!; include.checked = true; change(include);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(estimate).toHaveBeenCalledTimes(1); harness.detectChanges();
+    expect(root.querySelector('#topic-usage-check')?.textContent).not.toContain('usage units');
+    form.querySelector<HTMLSelectElement>('#topic-news-phrase')!.value = 'service news';
+    const publisher = form.querySelector<HTMLSelectElement>('#topic-news-publisher')!; publisher.value = 'https://source.example.invalid'; change(publisher);
+    await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(2));
+    await component.discover(command(form));
+    const { idempotency_key: key, ...launched } = (queue.mock.calls[0] as unknown[])[2] as Record<string, unknown>;
+    expect(typeof key).toBe('string');
+    expect(estimate.mock.calls[1][2]).toEqual({ handler: 'discover_topics', input: launched });
+    expect(launched['news']).toEqual({ phrase: 'service news', publisher_origin: 'https://source.example.invalid', days: 1 });
   });
 
   it('reads prompt sets only for editors, after the page is ready', async () => {

@@ -9,6 +9,7 @@ import { GscBulkImport } from './gsc-bulk-import';
 import { SearchPerformance } from './search-performance';
 import { isWholeProperty, readSourceScope, SOURCE_SCOPE_TURKISH, SourceScopeBlock, scopedEmptyText, sourceScopeNotes } from './source-scope';
 import { ProjectScopeFields, SCOPE_MODES, SCOPE_PROTOCOLS, ScopeChange, ScopeMode, ScopeProtocol, scopeSummary } from './project-scope-fields';
+import { UsageEstimateLine } from './usage-forecast';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   AccountApi,
@@ -99,7 +100,7 @@ const connectionTypes = [
 
 @Component({
   selector: 'app-project-onboarding',
-  imports: [RouterLink, NgTemplateOutlet, JsonPipe, ProjectCruxHistory, Ga4StreamMapping, SearchPerformance, GscBulkImport, ProjectScopeFields],
+  imports: [RouterLink, NgTemplateOutlet, JsonPipe, ProjectCruxHistory, Ga4StreamMapping, SearchPerformance, GscBulkImport, ProjectScopeFields, UsageEstimateLine],
   template: `
     <section class="workspace-shell" lang="en" aria-labelledby="onboarding-title">
       <header class="page-header" [attr.lang]="uiLanguage()">
@@ -753,7 +754,7 @@ const connectionTypes = [
           @else if (performanceLoaded()) {
             @if (!performanceKeyAvailable()) { <p>{{ t("A project-eligible Google performance key is not configured. An organization owner/admin or platform operator can set one in private provider settings.") }}</p> }
             @if (canReview() && performanceKeyAvailable()) {
-              <form (submit)="startPerformance($event)">
+              <form (submit)="startPerformance($event)" (change)="draftPerformance($event)">
                 <label for="performance-target">{{ t("One exact project URL or origin") }}</label>
                 <input id="performance-target" name="target" type="url" maxlength="2048" [value]="configuration()!.canonical_origin" required />
                 <label for="performance-grain">{{ t("Source grain") }}</label>
@@ -766,7 +767,11 @@ const connectionTypes = [
                   <label class="check-row"><input type="checkbox" name="source" value="crux_history" /> {{ t("CrUX field history") }}</label>
                 </fieldset>
                 <p>{{ t("One to three attempted internal units; provider quotas and trial limits can stop a partial job. No result is guaranteed.") }}</p>
-                <button type="submit" [disabled]="performanceBusy()">{{ t("Request bounded performance audit") }}</button>
+                <div id="performance-usage-check">
+                  <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                    handler="audit_performance" [jobInput]="performanceEstimateInput()" />
+                </div>
+                <button type="submit" aria-describedby="performance-usage-check" [disabled]="performanceBusy()">{{ t("Request bounded performance audit") }}</button>
               </form>
             }
             @if (!performanceJobs().length) { <p>{{ t("No performance audit has been requested for this project.") }}</p> }
@@ -1147,6 +1152,8 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
   readonly performanceSelected = signal<PerformanceJob | null>(null);
   readonly performanceObservations = signal<PerformanceObservation[]>([]);
   readonly performanceInspectionRevision = signal(0);
+  /** C22.1c: the `audit_performance` input the launch would queue, or `null` while the form would refuse it. */
+  readonly performanceEstimateInput = signal<Record<string, unknown> | null>(null);
   private performanceRequest = 0;
   private pendingPerformance = { input: '', key: '' };
   readonly coverageBusy = signal<number | null>(null);
@@ -1315,6 +1322,7 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
       this.performanceObservations.set([]);
       this.performanceRequest++;
       this.pendingPerformance = { input: '', key: '' };
+      this.performanceEstimateInput.set(null);
       this.coverageBusy.set(null);
       this.coverageSourceId.set(null);
       this.coverageLoading.set(false);
@@ -1558,6 +1566,7 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     this.performanceDetailError.set(false);
     this.performanceSelected.set(null);
     this.performanceObservations.set([]);
+    this.performanceEstimateInput.set(null);
     try {
       const response = await this.api.performanceAudits(this.organizationId, this.projectId);
       if (generation !== this.generation || requestId !== this.performanceRequest) return;
@@ -1577,19 +1586,22 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     }
   }
 
+  /** Validity is checked without bubbles: this runs on every change, not only on submit. */
+  draftPerformance(event: Event) {
+    const form = event.currentTarget as HTMLFormElement;
+    this.performanceEstimateInput.set(form.checkValidity() ? performanceSelection(form) : null);
+  }
+
   async startPerformance(event: SubmitEvent) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     if (!this.canReview() || !this.performanceKeyAvailable() || this.performanceBusy() || !form.reportValidity()) return;
-    const fields = new FormData(form);
-    const target = String(fields.get('target'));
-    const grain = String(fields.get('grain'));
-    const strategy = String(fields.get('strategy'));
-    const sources = fields.getAll('source').map(String);
-    if (!sources.length || (sources.includes('psi_lab') && (grain !== 'page' || strategy === 'tablet'))) {
+    const selection = performanceSelection(form);
+    if (!selection) {
       this.showError('Select at least one source; Lighthouse lab needs a mobile or desktop page target.');
       return;
     }
+    const { target, grain, strategy, sources } = selection;
     const input = JSON.stringify([this.organizationId, this.projectId, target, grain, strategy, sources]);
     if (this.pendingPerformance.input !== input) this.pendingPerformance = { input, key: crypto.randomUUID() };
     const generation = this.generation;
@@ -3341,6 +3353,15 @@ function isIndexationReport(value: unknown, crawlId: unknown): value is Indexati
             && result['disagreement_candidates'].every((item: unknown) => typeof item === 'string');
         });
     });
+}
+
+/** The `audit_performance` selection the launch sends (and the job queues), or `null` when the launch would refuse it. */
+function performanceSelection(form: HTMLFormElement) {
+  const fields = new FormData(form);
+  const target = String(fields.get('target') ?? ''), grain = String(fields.get('grain') ?? ''), strategy = String(fields.get('strategy') ?? '');
+  const sources = fields.getAll('source').map(String);
+  if (!target || !sources.length || (sources.includes('psi_lab') && (grain !== 'page' || strategy === 'tablet'))) return null;
+  return { target, grain, strategy, sources };
 }
 
 function readPerformanceJob(value: unknown): value is PerformanceJob {

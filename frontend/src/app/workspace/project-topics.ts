@@ -6,6 +6,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Judgment = { score: number | null; note: string };
 export type TopicReview = { id: number; project_id: number; snapshot_id: number; candidate_index: number;
@@ -173,7 +174,7 @@ const projectTopicsTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-project-topics', imports: [RouterLink, JsonPipe],
+  selector: 'app-project-topics', imports: [RouterLink, JsonPipe, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="topics-title">
       <h1 id="topics-title">{{ t("Topic discovery and human review") }}</h1>
@@ -188,7 +189,7 @@ const projectTopicsTurkish: Record<string, string> = {
           <section aria-labelledby="topic-sources-title"><h2 id="topic-sources-title">{{ t("Choose bounded discovery sources") }}</h2>
             <p>{{ t("Reserve one internal unit per feed, query comparison, selected news source and AI visibility prompt set (at most eight). Existing allowances and expiry apply.") }}
                <a [routerLink]="['/app/youtube', organizationId, projectId]">{{ t("Separate YouTube public-video search") }}</a> {{ t("uses its own key/quota and response-only lifecycle. Official Trends remains alpha with no configured supported contract; no unofficial scraping. Missing sources cannot establish zero demand.") }}</p>
-            <form (submit)="discover($event)">
+            <form (submit)="discover($event)" (change)="draftDiscovery($event)">
               <fieldset><legend>{{ t("Configured HTTPS feeds (optional)") }}</legend>
                 @for (feed of feeds(); track feed; let i = $index) {
                   <label [for]="'topic-feed-' + i"><input [id]="'topic-feed-' + i" name="feeds" type="checkbox" [value]="feed" /><span lang="">{{ feed }}</span></label>
@@ -242,7 +243,11 @@ const projectTopicsTurkish: Record<string, string> = {
                   }
                 } @else { <p>{{ t("AI visibility prompt sets unavailable; other sources can still be selected.") }}</p> }
               </fieldset>
-              <button type="submit" [disabled]="busy()">{{ t("Reserve and discover selected topics") }}</button>
+              <div id="topic-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="discover_topics" [jobInput]="discoveryEstimateInput()" />
+              </div>
+              <button type="submit" aria-describedby="topic-usage-check" [disabled]="busy()">{{ t("Reserve and discover selected topics") }}</button>
             </form>
           </section>
         } @else { <p>{{ t("Read-only topic history; your role cannot collect sources or correct reviews.") }}</p> }
@@ -376,6 +381,8 @@ export class ProjectTopics implements OnInit {
   readonly connection = signal<number | null>(null); readonly mappings = signal<Mapping[]>([]);
   readonly news = signal<{ phrases: string[]; publisher_origins: string[] } | null>(null); readonly newsEnabled = signal(false);
   readonly promptSets = signal<PromptSet[] | null>(null); readonly promptSet = signal<number | null>(null);
+  /** C22.1c: the `discover_topics` input the launch would queue, or `null` while the form would refuse it. */
+  readonly discoveryEstimateInput = signal<Record<string, unknown> | null>(null);
   readonly snapshots = signal<{ id: number; created_at: string; candidate_count: number }[]>([]);
   readonly jobs = signal<{ id: number; status: string }[]>([]); readonly job = signal<TopicJob | null>(null); readonly hasMore = signal(false);
   readonly snapshotId = signal(0); readonly candidates = signal<Candidate[]>([]); readonly candidate = signal<Candidate | null>(null);
@@ -531,7 +538,7 @@ export class ProjectTopics implements OnInit {
     this.loading.set(true); this.busy.set(false); this.error.set(''); this.saveError.set(''); this.message.set('');
     this.projectName.set(''); this.canEdit.set(false); this.feeds.set([]); this.languages.set([]); this.connections.set([]); this.imports.set([]);
     this.connection.set(null); this.mappings.set([]); this.snapshots.set([]); this.jobs.set([]); this.job.set(null); this.hasMore.set(false);
-    this.news.set(null); this.newsEnabled.set(false); this.promptSets.set(null); this.promptSet.set(null);
+    this.news.set(null); this.newsEnabled.set(false); this.promptSets.set(null); this.promptSet.set(null); this.discoveryEstimateInput.set(null);
     this.snapshotId.set(0); this.candidates.set([]); this.candidate.set(null); this.history.set([]); this.sourceCurrent.set(false); this.coverage.set(null); this.filter.set('all');
     try {
       if (![this.organizationId, this.projectId].every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error();
@@ -651,20 +658,34 @@ export class ProjectTopics implements OnInit {
     } catch { if (generation === this.generation) { this.sourceCurrent.set(false); this.saveError.set('Review unavailable or changed. Input retained; inspect current history before retrying.'); } }
     finally { if (generation === this.generation) this.busy.set(false); }
   }
+  /** C22.1c: the `discover_topics` input the launch sends (the job queues it without the idempotency key), or `null` with no source. */
+  discoveryRequest(form: HTMLFormElement): Record<string, unknown> | null {
+    const fields = new FormData(form); const feeds = fields.getAll('feeds').map(String);
+    const promptSet = this.promptSet();
+    if (!feeds.length && !this.connection() && !this.newsEnabled() && !promptSet) return null;
+    return { feeds, connection_id: this.connection(),
+      previous_import_id: this.connection() ? Number(fields.get('previous_import_id')) : null,
+      current_import_id: this.connection() ? Number(fields.get('current_import_id')) : null,
+      ...(this.newsEnabled() ? { news: { phrase: String(fields.get('news_phrase')), publisher_origin: String(fields.get('news_publisher')), days: Number(fields.get('news_days')) } } : {}),
+      ...(promptSet ? { visibility: { prompt_set_id: promptSet } } : {}) };
+  }
+  /** Validity is checked without bubbles, after the next render: choosing a query source or news adds required selects. */
+  draftDiscovery(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      this.discoveryEstimateInput.set(this.canEdit() && form.isConnected && form.checkValidity() ? this.discoveryRequest(form) : null);
+    });
+  }
   async discover(event: Event) {
     event.preventDefault(); const form = event.target as HTMLFormElement;
     if (this.busy() || !this.canEdit() || !form.reportValidity()) return;
-    const fields = new FormData(form); const feeds = fields.getAll('feeds').map(String);
-    const promptSet = this.promptSet();
-    if (!feeds.length && !this.connection() && !this.newsEnabled() && !promptSet) { this.message.set('Select a configured feed, comparable query pair, bounded news source or AI visibility prompt set.'); return; }
+    const data = this.discoveryRequest(form);
+    if (!data) { this.message.set('Select a configured feed, comparable query pair, bounded news source or AI visibility prompt set.'); return; }
     const generation = this.generation; this.busy.set(true); this.message.set('');
     try {
-      const response = await this.api.discoverProjectTopics(this.organizationId, this.projectId, { feeds, connection_id: this.connection(),
-        previous_import_id: this.connection() ? Number(fields.get('previous_import_id')) : null,
-        current_import_id: this.connection() ? Number(fields.get('current_import_id')) : null,
-        ...(this.newsEnabled() ? { news: { phrase: String(fields.get('news_phrase')), publisher_origin: String(fields.get('news_publisher')), days: Number(fields.get('news_days')) } } : {}),
-        ...(promptSet ? { visibility: { prompt_set_id: promptSet } } : {}),
-        idempotency_key: crypto.randomUUID().replaceAll('-', '') });
+      const response = await this.api.discoverProjectTopics(this.organizationId, this.projectId, {
+        ...data, idempotency_key: crypto.randomUUID().replaceAll('-', '') });
       if (generation !== this.generation) return;
       if (response.status !== 202 || response.body['project_id'] !== this.projectId || !Number.isSafeInteger(response.body['job_id'])
         || Number(response.body['job_id']) <= 0 || typeof response.body['status'] !== 'string' || !JOB_STATUSES.includes(response.body['status'])) {
