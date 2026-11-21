@@ -252,8 +252,8 @@ Low:
   - good / average / poor buckets;
   - competitors shown per grid point.
 - [x] CI-19 Provider metric badges: DataForSEO domain rank, keyword difficulty and spam score under their own names, linked to the provider's definitions.
-- [ ] CI-20 Content coverage and writing sub-scores in Briefs/Quality review:
-  - topic coverage against crawled competitor pages;
+- [x] CI-20 Content coverage and writing sub-scores in Briefs/Quality review:
+  - topic coverage against crawled competitor pages (v1, C20.1 Contract: against the research job's collected public-page excerpts, which are not necessarily competitors; SERP competitor crawling is out of scope);
   - readability (Flesch for EN, Ateşman for TR);
   - title, meta and alt checks;
   - shown separately, not as one opaque total, and with no ranking guarantee.

@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi, ApiResult } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { safeUrl, same } from './authority-links';
+import { ContentScoresPanel } from './content-scores';
 
 const POLICY = 'content-human-quality-v1';
 const positive = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
@@ -339,7 +340,7 @@ const contentLifecycleTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-content-lifecycle', imports: [RouterLink],
+  selector: 'app-content-lifecycle', imports: [RouterLink, ContentScoresPanel],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="quality-title">
       <h1 id="quality-title">{{ t("Existing-content human quality and lifecycle review") }}</h1>
@@ -374,6 +375,7 @@ const contentLifecycleTurkish: Record<string, string> = {
           <section aria-labelledby="quality-selected-title">
             <h2 id="quality-selected-title">{{ t("Exact quality revision") }} <span lang="en">{{ row.revision }}</span> · <span lang="en">{{ row.state }}</span></h2>
             <p>{{ t("Content item") }} <span lang="en">{{ row.source_evidence.content.item_id }}</span> {{ t("· exact text revision") }} <span lang="en">{{ row.content_revision_id }}</span> {{ t("· digest") }} <span lang="en">{{ row.intake.text_sha256 }}</span>.</p>
+            <app-content-scores [organizationId]="organizationId" [projectId]="projectId" [revisionId]="row.content_revision_id" [language]="uiLanguage()" />
             <p>{{ t("Responsible assignee") }} <span lang="en">{{ row.assignee_id }}</span> {{ t("· human source actor") }} <span lang="en">{{ row.source_actor_id }}</span> {{ t("· decision actor") }} <span lang="en">{{ row.actor_id }}</span> {{ t("· reviewed") }} <span lang="en">{{ row.intake.reviewed_at }}</span>.</p>
             <h3>{{ t("Exact stored native-text quote") }}</h3><pre><span [attr.lang]="row.intake.quote ? '' : uiLanguage()">{{ row.intake.quote || t("Not checked; no quote selected") }}</span></pre>
             <h3>{{ t("Substantive human judgment") }}</h3><p><span lang="en">{{ row.intake.judgment }}</span> · <span lang="en">{{ row.intake.substantive_basis }}</span></p>
@@ -450,6 +452,7 @@ const contentLifecycleTurkish: Record<string, string> = {
                   <p>{{ t("Historical manual publication") }} <span [attr.lang]="source.content.publication_url ? '' : uiLanguage()">{{ source.content.publication_url || t("Not reported") }}</span> · <span [attr.lang]="source.content.published_at ? 'en' : uiLanguage()">{{ source.content.published_at || t("Unknown date") }}</span>{{ t(". Not verified live content or publication age.") }}</p>
                   <h3>{{ t("Exact native title, body and meta description (inert text)") }}</h3>
                   <pre lang="">{{ text()!.title }}</pre><pre lang="">{{ text()!.body }}</pre><pre lang="">{{ text()!.meta_description }}</pre>
+                  <app-content-scores [organizationId]="organizationId" [projectId]="projectId" [revisionId]="source.content.revision_id" [language]="uiLanguage()" />
                   <h3>{{ t("Original dated private research provenance") }}</h3>
                   <ul>@for (original of source.sources; track original.source_index) {
                     <li>{{ t("Source") }} <span lang="en">{{ original.source_index }}</span> · <span lang="en">{{ original.method || original.state }}</span> · <span [attr.lang]="original.retrieved_at ? 'en' : uiLanguage()">{{ original.retrieved_at || t("Unavailable") }}</span> · <span [attr.lang]="original['coverage'] ? 'en' : uiLanguage()">{{ original['coverage'] || t("Unavailable") }}</span>.

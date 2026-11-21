@@ -84,6 +84,11 @@ class QualityApi {
     return this.lost || this.drop ? Promise.reject(new Error('Lost acknowledgment'))
       : Promise.resolve({ status: id ? 200 : 201, body: { organization_id: org, project_id: project, review: row } });
   }
+  scoreReads: number[][] = [];
+  contentScores(org: number, project: number, revision: number): Promise<ApiResult> {
+    this.scoreReads.push([org, project, revision]);
+    return Promise.resolve({ status: 404, body: { message: 'Content unavailable.' } });
+  }
   contentComparison(org: number, project: number, revision: number, otherOrg: number, otherProject: number, otherRevision: number): Promise<ApiResult> {
     this.pairReads.push([org, project, revision, otherOrg, otherProject, otherRevision]);
     const text = (row: typeof this.text) => ({ kind: row.kind, title: row.title, body: row.body, meta_description: row.meta_description });
@@ -147,6 +152,21 @@ describe('Private exact native-text human quality journey', () => {
     const select = harness.routeNativeElement!.querySelector('#quality-other-content') as HTMLSelectElement;
     select.value = '45'; select.dispatchEvent(new Event('change')); harness.detectChanges();
   }
+  it('C20.1c: shows the writing checks for the inspected source and the selected review revision, with unique ids', async () => {
+    const { harness, component } = await screen();
+    await inspectText(harness, component); await harness.fixture.whenStable(); harness.detectChanges();
+    expect(api.scoreReads).toEqual([[7, 9, 44]]);
+    await submit(harness, fill(harness)); await component.inspect(ID); harness.detectChanges();
+    await inspectText(harness, component); await harness.fixture.whenStable(); harness.detectChanges();
+    const root = harness.routeNativeElement!;
+    expect(root.querySelector('[aria-labelledby="quality-selected-title"] app-content-scores')).not.toBeNull();
+    expect(root.querySelectorAll('app-content-scores').length).toBe(2);
+    expect(api.scoreReads.at(-1)).toEqual([7, 9, 44]);
+    const ids = [...root.querySelectorAll('app-content-scores [id]')].map((node) => node.id);
+    expect(ids.length).toBeGreaterThan(1); expect(new Set(ids).size).toBe(ids.length);
+    expect(root.querySelector('app-content-scores [role=alert]')?.textContent).toContain('Writing checks are unavailable for this revision right now.');
+  });
+
   it('accepts full Unicode lifecycle bodies through exact inspection and both comparison sides without relaxing digests', async () => {
     const { harness, component } = await screen(); const body = '😀'.repeat(30000);
     api.text = { ...api.text, body }; api.evidence = source(api.text);

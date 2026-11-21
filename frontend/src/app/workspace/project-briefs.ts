@@ -7,6 +7,10 @@ import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
 import { BriefSuggestion, briefAngle, readBriefSuggestion } from './keyword-handoff';
+import { ContentScoresPanel } from './content-scores';
+
+/** C20.1c: the latest revision of a content item, as the content inventory lists it (no text). */
+type BriefDraft = { id: number; item_id: number; revision: number; title: string };
 
 type Brief = { id: number; project_id: number; research_job_id: number; action_review_id: number;
   created_at: string; size_bytes: number; sha256: string; review_state: string };
@@ -84,12 +88,20 @@ const projectBriefsTurkish: Record<string, string> = {
   "Brief outcome unavailable. Refresh history before creating another revision.": "İçerik özeti sonucu kullanılamıyor. Başka bir sürüm oluşturmadan önce geçmişi yenileyin.",
   "Started from the keyword cluster": "Başlangıç noktası anahtar kelime kümesi",
   ". The first title and the angle are only a starting point: edit them, choose the research and action, then save.": ". İlk başlık ve yaklaşım yalnızca bir başlangıç noktasıdır: bunları düzenleyin, araştırmayı ve eylemi seçin, sonra kaydedin.",
-  "Private brief unavailable or its integrity/permission changed.":"Özel içerik özeti kullanılamıyor veya bütünlüğü/izni değişti."
+  "Private brief unavailable or its integrity/permission changed.":"Özel içerik özeti kullanılamıyor veya bütünlüğü/izni değişti.",
+  "Writing checks for drafts from this brief": "Bu içerik özetinden yazılan taslakların metin denetimleri",
+  "Looking for saved drafts that use this brief.": "Bu içerik özetini kullanan kayıtlı taslaklar aranıyor.",
+  "Saved drafts are unavailable right now, so their writing checks cannot be shown.": "Kayıtlı taslaklar şu anda kullanılamıyor; bu nedenle metin denetimleri gösterilemiyor.",
+  "· item": "· öğe",
+  "Show writing checks": "Metin denetimlerini göster",
+  "No saved draft uses this brief yet.": "Bu içerik özetini kullanan kayıtlı taslak henüz yok.",
+  "Write one in the content studio": "İçerik stüdyosunda bir taslak yazın",
+  "Only the 20 most recent content items were checked; older drafts from this brief are not listed.": "Yalnızca en son 20 içerik öğesine bakıldı; bu içerik özetinden yazılmış daha eski taslaklar listelenmiyor."
 };
 
 @Component({
   selector: 'app-project-briefs',
-  imports: [RouterLink],
+  imports: [RouterLink, ContentScoresPanel],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="brief-title">
       <h1 id="brief-title">{{ t("Content briefs") }}</h1>
@@ -172,6 +184,23 @@ const projectBriefsTurkish: Record<string, string> = {
               </li>
             }</ol>
             <p>{{ t("No structured data is suggested without a human fact/eligibility review. No page is published by this brief.") }}</p>
+            <section class="brief-scores" aria-labelledby="brief-scores-title">
+              <h3 id="brief-scores-title">{{ t("Writing checks for drafts from this brief") }}</h3>
+              @if (draftsState() === 'loading') { <p role="status" class="is-loading">{{ t("Looking for saved drafts that use this brief.") }}</p> }
+              @else if (draftsState() === 'error') { <p role="alert" class="alert alert-warning">{{ t("Saved drafts are unavailable right now, so their writing checks cannot be shown.") }}</p> }
+              @else if (draftsState() === 'ready') {
+                @if (briefDrafts().length) {
+                  <ul class="record-list">@for (row of briefDrafts(); track row.id) {
+                    <li><span lang="">{{ row.title }}</span> {{ t("· item") }} {{ row.item_id }} {{ t("· revision") }} {{ row.revision }}
+                      <button type="button" class="button-secondary" [attr.aria-pressed]="scoredRevision() === row.id" (click)="scoredRevision.set(row.id)">{{ t("Show writing checks") }}</button></li>
+                  }</ul>
+                } @else {
+                  <p class="empty-state">{{ t("No saved draft uses this brief yet.") }} <a [routerLink]="['/app/content', organizationId, projectId]">{{ t("Write one in the content studio") }}</a>.</p>
+                }
+                @if (draftsMore()) { <p class="field-help">{{ t("Only the 20 most recent content items were checked; older drafts from this brief are not listed.") }}</p> }
+                @if (scoredRevision()) { <app-content-scores [organizationId]="organizationId" [projectId]="projectId" [revisionId]="scoredRevision()" [language]="uiLanguage()" /> }
+              }
+            </section>
           </section>
         }
         @if (message()) { <p role="status" [attr.lang]="t(message()) === message() ? 'en' : uiLanguage()">{{ t(message()) }}</p> }
@@ -200,6 +229,11 @@ export class ProjectBriefs implements OnInit {
   readonly briefs = signal<Brief[]>([]);
   readonly hasMore = signal(false);
   readonly draft = signal<Draft | null>(null);
+  /** C20.1c: saved drafts (latest revision per item, first inventory page) written from the opened brief. */
+  readonly draftsState = signal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  readonly briefDrafts = signal<BriefDraft[]>([]);
+  readonly draftsMore = signal(false);
+  readonly scoredRevision = signal(0);
   /** C13.3c: a keyword cluster the person chose to start from; it only prefills the form, nothing is saved. */
   readonly suggestion = signal<BriefSuggestion | null>(null);
   readonly angleStart = computed(() => { const start = this.suggestion(); return start ? briefAngle(start, this.productLanguage()) : ''; });
@@ -290,7 +324,7 @@ export class ProjectBriefs implements OnInit {
 
   async load() {
     const generation = ++this.generation;
-    this.loading.set(true); this.error.set(''); this.draft.set(null);
+    this.loading.set(true); this.error.set(''); this.draft.set(null); this.resetDrafts();
     this.canCreate.set(false); this.research.set([]); this.actions.set([]); this.briefs.set([]);
     this.hasMore.set(false); this.selectedBriefId.set(0);
     try {
@@ -371,7 +405,7 @@ export class ProjectBriefs implements OnInit {
     if (!Number.isSafeInteger(id) || id <= 0) return;
     const generation = this.generation;
     const opening = ++this.opening;
-    this.draft.set(null); this.selectedBriefId.set(0);
+    this.draft.set(null); this.selectedBriefId.set(0); this.resetDrafts();
     try {
       const result = await this.api.projectBrief(this.organizationId, this.projectId, id);
       if (generation !== this.generation || opening !== this.opening) return;
@@ -381,7 +415,30 @@ export class ProjectBriefs implements OnInit {
           || (result.body['brief'] as Brief).id !== id || !this.validDraft(draft, result.body['brief'] as Brief)) throw new Error();
       this.draft.set(draft);
       this.selectedBriefId.set(id);
-    } catch { if (generation === this.generation && opening === this.opening) this.message.set('Private brief unavailable or its integrity/permission changed.'); }
+    } catch { if (generation === this.generation && opening === this.opening) this.message.set('Private brief unavailable or its integrity/permission changed.'); return; }
+    await this.loadBriefDrafts(id, generation, opening);
+  }
+
+  private resetDrafts() { this.draftsState.set('idle'); this.briefDrafts.set([]); this.draftsMore.set(false); this.scoredRevision.set(0); }
+
+  /** Kept apart from the brief read: a failed inventory never hides the brief. The newest matching draft is checked first. */
+  private async loadBriefDrafts(briefId: number, generation: number, opening: number) {
+    const current = () => generation === this.generation && opening === this.opening;
+    this.draftsState.set('loading');
+    try {
+      const result = await this.api.projectContent(this.organizationId, this.projectId);
+      if (!current()) return;
+      if (result.status !== 200 || result.body['project_id'] !== this.projectId || !Array.isArray(result.body['items'])) throw new Error();
+      const rows = (result.body['items'] as Record<string, unknown>[]).filter((row) => !!row && typeof row === 'object'
+        && row['project_id'] === this.projectId && row['brief_id'] === briefId
+        && [row['id'], row['item_id'], row['revision']].every((value) => Number.isSafeInteger(value) && Number(value) > 0)
+        && typeof row['title'] === 'string' && Array.from(row['title']).length <= 480)
+        .map((row) => ({ id: row['id'], item_id: row['item_id'], revision: row['revision'], title: row['title'] }) as BriefDraft);
+      this.briefDrafts.set(rows);
+      this.draftsMore.set(result.body['next_before'] !== null && result.body['next_before'] !== undefined);
+      this.scoredRevision.set(rows[0]?.id ?? 0);
+      this.draftsState.set('ready');
+    } catch { if (current()) { this.resetDrafts(); this.draftsState.set('error'); } }
   }
 }
 

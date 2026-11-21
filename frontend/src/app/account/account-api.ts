@@ -954,6 +954,11 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/content/${itemId ? `${itemId}/` : ''}${before ? `?before=${before}` : ''}`);
   }
 
+  /** C20.1c: read-only writing sub-scores for one saved revision, computed on read (C20.1b). */
+  contentScores(organizationId: number, projectId: number, revisionId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/content/revisions/${revisionId}/scores/`);
+  }
+
   saveProjectContent(organizationId: number, projectId: number, itemId: number, data: Record<string, unknown>) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/content/${itemId ? `${itemId}/` : ''}`, 'POST', data);
   }

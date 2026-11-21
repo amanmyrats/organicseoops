@@ -36,6 +36,8 @@ async function screen(preference: ApiResult | Error = { status: 200, body: { lan
       source_current: true, source_id: 1, source_type: 'intent', affected_urls: ['https://source.example.invalid/page'] }] } })),
     projectBrief: vi.fn(async () => ({ status: 200, body: { project_id: 9, brief, draft } })),
     createProjectBrief: vi.fn(),
+    projectContent: vi.fn(async (): Promise<ApiResult> => ({ status: 200, body: { project_id: 9, items: [], next_before: null } })),
+    contentScores: vi.fn(async (): Promise<ApiResult> => ({ status: 404, body: {} })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ organizationId: '7', projectId: '9' })),
@@ -375,6 +377,36 @@ describe('Current private brief creation authority and resources', () => {
         expect(api.createProjectBrief).not.toHaveBeenCalled(); fixture.destroy();
       }
     } finally { buildEnvironment.production = production; }
+  });
+
+  it('C20.1c: lists only saved drafts from the opened brief, checks the newest one and says when none or a bounded list', async () => {
+    const { api, fixture, component } = await screen();
+    try {
+      const row = (id: number, brief_id: number, extra: Record<string, unknown> = {}) => ({ id, item_id: id + 100, project_id: 9, brief_id, revision: 2, title: `Draft ${id}`, ...extra });
+      api.projectContent.mockResolvedValueOnce({ status: 200, body: { project_id: 9, next_before: null,
+        items: [row(41, 75), row(42, 76), row(43, 75, { project_id: 10 }), row(44, 75, { id: 0 }), row(45, 75)] } });
+      await component.open(75); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+      expect(api.projectContent).toHaveBeenLastCalledWith(7, 9);
+      expect(component.briefDrafts().map((draft) => draft.id)).toEqual([41, 45]);
+      expect(component.scoredRevision()).toBe(41);
+      expect(api.contentScores).toHaveBeenLastCalledWith(7, 9, 41);
+      const panel = fixture.nativeElement.querySelector('.brief-scores') as HTMLElement;
+      expect(panel.querySelector('app-content-scores')).not.toBeNull();
+      expect(panel.textContent).toContain('Draft 45');
+      (panel.querySelectorAll('button')[1] as HTMLButtonElement).click(); fixture.detectChanges(); await fixture.whenStable();
+      expect(api.contentScores).toHaveBeenLastCalledWith(7, 9, 45);
+
+      api.projectContent.mockResolvedValueOnce({ status: 200, body: { project_id: 9, items: [row(42, 76)], next_before: 80 } });
+      await component.open(75); fixture.detectChanges();
+      const empty = (fixture.nativeElement.querySelector('.brief-scores') as HTMLElement).textContent ?? '';
+      expect(empty).toContain('No saved draft uses this brief yet.'); expect(empty).toContain('Only the 20 most recent content items were checked');
+      expect(fixture.nativeElement.querySelector('.brief-scores app-content-scores')).toBeNull();
+
+      api.projectContent.mockResolvedValueOnce({ status: 403, body: {} });
+      await component.open(75); fixture.detectChanges();
+      expect(component.draft()).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('.brief-scores [role="alert"]').textContent).toContain('Saved drafts are unavailable right now');
+    } finally { fixture.destroy(); }
   });
 
 });
