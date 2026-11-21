@@ -97,10 +97,14 @@ def project_bot_logs(request, organization_id, project_id, job_id=None):
                 content = request.read(MAX_BYTES + 1)
                 if len(content) != int(length):
                     raise ValidationError("Logfile size changed.")
+                log_format = request.headers.get("X-Log-Format", "jsonl")
+                report = {}
                 job = queue_bot_log_import(project=project, actor=request.user, content=content, origin=origin,
                     inventory_id=int(inventory), window_start=datetime.fromisoformat(request.headers.get("X-Log-Start", "")),
                     window_end=datetime.fromisoformat(request.headers.get("X-Log-End", "")), authorize_logfile=True,
-                    idempotency_key=request.headers.get("X-Log-Request", ""))
+                    idempotency_key=request.headers.get("X-Log-Request", ""), log_format=log_format, report=report)
+                if report:
+                    return _response({"project_id": project.pk, "job": job_payload(job), "adapter": report}, HTTPStatus.ACCEPTED)
             return _response({"project_id": project.pk, "job": job_payload(job)}, HTTPStatus.OK if job_id else HTTPStatus.ACCEPTED)
         if job:
             return _response({"project_id": project.pk, "job": job_payload(job)})

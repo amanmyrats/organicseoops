@@ -98,16 +98,26 @@ def validate_job(job, *, current=False):
 
 
 def queue_bot_log_import(*, project, actor, content, origin, window_start, window_end,
-                         inventory_id, authorize_logfile, idempotency_key):
+                         inventory_id, authorize_logfile, idempotency_key, log_format="jsonl", report=None):
     if authorize_logfile is not True or type(inventory_id) is not int or inventory_id < 1:
         raise ValidationError("Confirm logfile authorization and select an existing inventory.")
+    if log_format not in {"jsonl", "cloudflare_logpush"}:
+        raise ValidationError("Choose a supported log format.")
     config, urls = source_snapshot(project, actor, origin=origin, inventory_id=inventory_id)
     # C06.2c3: a new import retains only inventory URLs inside the project scope (all others stay unmatched paths
     # that are not retained); the snapshot digest above still covers the whole stored inventory.
     from tenancy.project_scope import SourceScope
     in_scope = SourceScope(project)
+    source_bytes = None
+    if log_format == "cloudflare_logpush":
+        # C15.1a: only bot rows of this origin survive the conversion; the stored hash stays that of the upload.
+        from .bot_log_cloudflare import convert
+        source_bytes = content
+        content, converted = convert(content, origin=origin)
+        if report is not None:
+            report.update(converted)
     summary = parse_bot_logs(content, origin=origin, window_start=window_start, window_end=window_end,
-                             known_urls=[url for url in urls if in_scope.keep(url)])
+                             known_urls=[url for url in urls if in_scope.keep(url)], source_bytes=source_bytes)
     # Raw content is never passed to a model, storage helper or task.
     from .services import queue_job
     with transaction.atomic():

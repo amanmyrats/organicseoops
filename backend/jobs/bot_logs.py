@@ -44,8 +44,11 @@ def _safe_text(value, limit):
         and not any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in value))
 
 
-def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), now=None):
-    """Caller must authorize current verified origin and inventory before persistence."""
+def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), now=None, source_bytes=None):
+    """Caller must authorize current verified origin and inventory before persistence.
+
+    `source_bytes` (C15.1a): the original upload when `content` is an adapter's converted copy; `source_sha256` hashes it.
+    """
     now = now or datetime.now(timezone.utc)
     if (not all(isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
                 for value in (window_start, window_end, now))
@@ -128,7 +131,7 @@ def parse_bot_logs(content, *, origin, window_start, window_end, known_urls=(), 
         group["last_seen"] = max(group["last_seen"], observed)
     if not rows:
         raise BotLogError("empty_log")
-    output = {"method": METHOD, "origin": origin, "source_sha256": sha256(content).hexdigest(),
+    output = {"method": METHOD, "origin": origin, "source_sha256": sha256(content if source_bytes is None else source_bytes).hexdigest(),
         "window": {"start": start.isoformat(), "end": end.isoformat(), "timezone": "UTC", "end_exclusive": True},
         "coverage": "partial_customer_supplied_logs", "rows_seen": rows,
         "groups": [{**row, "first_seen": row["first_seen"].isoformat(), "last_seen": row["last_seen"].isoformat()}
