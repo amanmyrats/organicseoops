@@ -71,6 +71,7 @@ from .content_brief_api import project_content_briefs, project_content_brief
 from .first_audit_api import (project_first_audit, project_first_audit_job, project_first_audit_completion,
                               project_first_audit_action_source, project_first_audit_usefulness)
 from .content_api import project_content
+from .content_scores_api import project_content_scores
 from .content_lifecycle_api import project_content_comparison, project_content_lifecycle
 from .content_generation_api import project_content_generation
 from .topic_api import project_topic_job, project_topic_review, project_topics
@@ -391,6 +392,8 @@ urlpatterns = [
          name="project-content-generation-job"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/content/", project_content, name="project-content"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/content/<int:item_id>/", project_content, name="project-content-item"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/content/revisions/<int:revision_id>/scores/",
+         project_content_scores, name="project-content-scores"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/content/<int:item_id>/download/", project_content,
          {"download": True}, name="project-content-export"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/first-audit/", project_first_audit,
