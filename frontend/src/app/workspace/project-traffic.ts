@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Scope = 'project' | 'competitor';
 type Selection = { scope: Scope; origin: string; location_code: number; language_code: string; max_cost_usd: string; acknowledge_paid_disclosure: true };
@@ -40,7 +41,7 @@ const label = (value: unknown) => typeof value === 'string' && value.length >= 1
 const language = (value: unknown): value is string => typeof value === 'string' && /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(value);
 
 @Component({
-  selector: 'app-project-traffic', imports: [RouterLink],
+  selector: 'app-project-traffic', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="traffic-title">
       <header class="page-header">
@@ -62,7 +63,7 @@ const language = (value: unknown): value is string => typeof value === 'string' 
           </ul>
           <p class="muted">{{ t('SERP, keyword, backlink and traffic estimate requests share one monthly reservation and provider slot. Accepted reservations remain consumed for the month after cancellation, failure or deletion. An unknown or excessive reported cost disables this capability pending operator review.') }}</p>
           @if (data.can_manage && data.can_collect) {
-            <form #selectionForm class="card stack" (submit)="submit($event)">
+            <form #selectionForm class="card stack" (submit)="submit($event)" (change)="draftSelection($event)">
               <h2>{{ t('Request one estimate') }}</h2>
               <label for="traffic-target">{{ t('Explicit configured hostname selection') }}</label>
               <select id="traffic-target" name="target" required aria-describedby="traffic-target-help"><option value="">{{ t('Choose a current target') }}</option>
@@ -84,7 +85,11 @@ const language = (value: unknown): value is string => typeof value === 'string' 
               <input id="traffic-cost" name="cost" type="number" min="0.000001" max="1000" step="0.000001" required [value]="capability.estimated_task_cost_usd" aria-describedby="traffic-cost-help">
               <p id="traffic-cost-help" class="field-help">{{ t('One paid request for one target, organic results only. No schedule, retry, comparison purchase or website request. Credentials and raw provider responses are not retained.') }}</p>
               <label class="check-row"><input name="acknowledge" type="checkbox" required> {{ t('I am authorized to disclose this configured hostname to DataForSEO, accept paid estimated exposure and retain the returned estimate privately, including customer export. I understand it is a modeled estimate, not measured traffic.') }}</label>
-              <div class="button-row"><button type="submit" [disabled]="busy() || loading()">{{ t('Request one traffic estimate · maximum1 internal unit') }}</button></div>
+              <div id="traffic-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="estimate_organic_traffic" [jobInput]="selectionEstimateInput()" />
+              </div>
+              <div class="button-row"><button type="submit" aria-describedby="traffic-usage-check" [disabled]="busy() || loading()">{{ t('Request one traffic estimate · maximum1 internal unit') }}</button></div>
             </form>
           } @else { <p class="alert alert-info">{{ t('New paid estimates require current manager access and an active organization allowance. Historical estimates remain available to project readers.') }}</p> }
         } @else {
@@ -152,6 +157,8 @@ export class ProjectTraffic implements OnInit {
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly selected = signal<Job | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C22.1j: the exact `estimate_organic_traffic` input the launch queues (its `estimate`); `null` while the launch would refuse. */
+  readonly selectionEstimateInput = signal<Record<string, unknown> | null>(null);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Modeled organic traffic estimates')} — OrganicSEOOps`));
   }
@@ -169,7 +176,7 @@ export class ProjectTraffic implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
   private clear() {
-    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null);
+    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.selectionEstimateInput.set(null);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.message.set('');
   }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
@@ -247,18 +254,37 @@ export class ProjectTraffic implements OnInit {
     } catch { if (this.current(generation)) this.error.set('Private traffic estimate history unavailable. Refresh current project access.'); }
     finally { if (this.current(generation)) this.loading.set(false); }
   }
+  /** The body the submit hashes and sends (without `command`/`request_key`); `null` while the page cannot collect or a
+   *  target, reviewed market or language is missing. */
+  private selection(form: HTMLFormElement) {
+    const page = this.page(), capability = page?.capabilities;
+    if (!page?.can_manage || !page.can_collect || !capability) return null;
+    const fields = new FormData(form);
+    const target = page.targets.find((row) => `${row.scope}:${row.origin}` === fields.get('target') && row.available);
+    const location = capability.locations.find((row) => String(row.code) === fields.get('location'));
+    const lang = capability.languages.find((row) => row.code === fields.get('language'));
+    if (!target || !location || !lang) return null;
+    const estimate = { scope: target.scope, origin: target.origin, location_code: location.code, language_code: lang.code,
+      max_cost_usd: String(fields.get('cost') ?? ''), acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
+    return { estimate, revision: capability.revision };
+  }
+  /** Form-level `change`: the usage check follows the queued `estimate` once the form is valid and the disclosure ticked (the
+   *  validator requires `acknowledge_paid_disclosure: true`). Never `reportValidity()`. */
+  draftSelection(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation || this.busy() || this.loading()) return;
+      const data = form.isConnected && form.checkValidity() ? this.selection(form) : null;
+      this.selectionEstimateInput.set(data?.estimate.acknowledge_paid_disclosure ? data.estimate : null);
+    });
+  }
   async submit(event: SubmitEvent) {
     event.preventDefault();
     const form = event.target as HTMLFormElement, page = this.page(), capability = page?.capabilities;
     if (this.busy() || this.loading() || document.hidden || !page?.can_manage || !page.can_collect || !capability || !form.reportValidity()) return;
-    const fields = new FormData(form), generation = this.generation;
-    const target = page.targets.find((row) => `${row.scope}:${row.origin}` === fields.get('target') && row.available);
-    const location = capability.locations.find((row) => String(row.code) === fields.get('location'));
-    const lang = capability.languages.find((row) => row.code === fields.get('language'));
-    if (!target || !location || !lang) return;
-    const estimate = { scope: target.scope, origin: target.origin, location_code: location.code, language_code: lang.code,
-      max_cost_usd: String(fields.get('cost') ?? ''), acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
-    const data = { estimate, revision: capability.revision };
+    const data = this.selection(form), generation = this.generation;
+    if (!data) return;
+    const estimate = data.estimate;
     this.busy.set(true); this.error.set(''); this.message.set(''); this.selected.set(null);
     try {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));

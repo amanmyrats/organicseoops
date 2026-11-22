@@ -34,7 +34,13 @@ async function setup(body: Record<string, unknown> = page()) {
         job: { ...job(), status: 'queued', request_key: data['request_key'] } } };
       if (jobId) return { status: 200, body: { project_id: 9, method: METHOD, job: job(evidence) } };
       return { status: 200, body };
-    }) };
+    }),
+    // C22.1j: the server sizes every discovery at 1 unit (`services._usage_request`).
+    projectUsageEstimate: vi.fn(async (_o: number, _p: number, request: Record<string, unknown>) => ({ status: 200, body: { project_id: 9, estimate: {
+      method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: request['handler'], provider: 'dataforseo_keywords', units: 1,
+      fits: false, blocked_by: ['internal_project'], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+        used_units: 10, remaining_units: 0, active_jobs: 0, active_job_limit: 5, fits_units: false, fits_active_jobs: true }] }, rules: [] } } as Record<string, unknown> })) };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
   const fixture = TestBed.createComponent(ProjectKeywords);
@@ -60,6 +66,28 @@ describe('External keyword discovery', () => {
     expect(command['acknowledge_paid_disclosure']).toBe(true);
     expect(command['command']).toBe('discover');
     expect(command['sample']).toEqual(sample);
+  });
+
+  it('C22.1j: checks usage for the exact sample the launch queues, only once the form is valid and acknowledged', async () => {
+    const { api, component, fixture, root } = await setup();
+    const form = root.querySelector('form') as HTMLFormElement, seed = form.querySelector('#keyword-seed') as HTMLInputElement;
+    const acknowledge = form.querySelector('input[name="acknowledge"]') as HTMLInputElement;
+    const change = async () => { form.dispatchEvent(new Event('change')); await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); };
+    seed.value = ' seo audit '; await change();
+    expect(component.selectionEstimateInput()).toBeNull(); // disclosure not ticked: the form is invalid
+    seed.value = '   '; acknowledge.checked = true; await change();
+    expect(component.selectionEstimateInput()).toBeNull(); // `required` accepts spaces; the launch refuses a blank seed
+    expect(api.projectUsageEstimate).not.toHaveBeenCalled();
+    seed.value = ' seo audit '; await change();
+    await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(1));
+    expect(api.projectUsageEstimate.mock.calls[0]).toEqual([7, 9, { handler: 'discover_external_keywords', input: sample }]);
+    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#keyword-usage-check')?.textContent).toContain('This run would reserve 1 usage unit, which does not fit right now'); });
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('keyword-usage-check');
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(api.keywords.mock.calls.some((call) => call[3])).toBe(true));
+    expect((api.keywords.mock.calls.find((call) => call[3])![3] as Record<string, unknown>)['sample']).toEqual(api.projectUsageEstimate.mock.calls[0][2]['input']);
+    await vi.waitFor(() => expect(api.keywordPendingRequests.size).toBe(0));
+    expect(component.selectionEstimateInput()).toBeNull(); // the post-launch reload clears the check with the form
   });
 
   it('inspects estimates in a labeled table and rejects malformed difficulty', async () => {

@@ -46,7 +46,13 @@ async function setup(body: Record<string, unknown> = page()) {
         job: { ...job(), status: 'queued', request_key: data['request_key'] } } };
       if (jobId) return { status: 200, body: { project_id: 9, method: METHOD, job: job(evidence) } };
       return { status: 200, body };
-    }) };
+    }),
+    // C22.1j: the server sizes every backlink snapshot at 1 unit (`services._usage_request`).
+    projectUsageEstimate: vi.fn(async (_o: number, _p: number, request: Record<string, unknown>) => ({ status: 200, body: { project_id: 9, estimate: {
+      method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: request['handler'], provider: 'dataforseo_backlinks', units: 1,
+      fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+        used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } as Record<string, unknown> })) };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
   const fixture = TestBed.createComponent(ProjectBacklinks);
@@ -76,6 +82,28 @@ describe('External backlink index observations', () => {
     // No paid collection form (the sample compare's own picker form stays).
     expect(root.querySelector('#backlink-target')).toBeNull();
     expect(root.textContent).toContain('Backlink collection is disabled until the operator separately reviews');
+  });
+
+  it('C22.1j: checks usage for the exact sample the launch queues, only once a target is chosen and the disclosure ticked', async () => {
+    const { api, component, fixture, root } = await setup();
+    const form = root.querySelector('form') as HTMLFormElement, target = form.querySelector('#backlink-target') as HTMLSelectElement;
+    const change = async () => { form.dispatchEvent(new Event('change')); await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); };
+    (form.querySelector('input[name="acknowledge"]') as HTMLInputElement).checked = true; await change();
+    expect(component.selectionEstimateInput()).toBeNull(); // no target chosen: the form is invalid
+    target.value = 'project:https://example.com';
+    (form.querySelector('input[name="acknowledge"]') as HTMLInputElement).checked = false; await change();
+    expect(component.selectionEstimateInput()).toBeNull(); // the validator requires `acknowledge_paid_disclosure: true`
+    expect(api.projectUsageEstimate).not.toHaveBeenCalled();
+    (form.querySelector('input[name="acknowledge"]') as HTMLInputElement).checked = true; await change();
+    await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(1));
+    expect(api.projectUsageEstimate.mock.calls[0]).toEqual([7, 9, { handler: 'collect_backlink_index', input: sample }]);
+    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#backlink-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits the current allowance and ceilings.'); });
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('backlink-usage-check');
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(api.backlinks.mock.calls.some((call) => call[3])).toBe(true));
+    expect((api.backlinks.mock.calls.find((call) => call[3])![3] as Record<string, unknown>)['sample']).toEqual(api.projectUsageEstimate.mock.calls[0][2]['input']);
+    await vi.waitFor(() => expect(api.backlinkPendingRequests.size).toBe(0));
+    expect(component.selectionEstimateInput()).toBeNull(); // the post-launch reload clears the check with the form
   });
 
   it('submits one exact sample and clears its pending key', async () => {

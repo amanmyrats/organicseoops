@@ -9,6 +9,7 @@ import { BacklinkAnchors } from './backlink-anchors';
 import { BacklinkBroken } from './backlink-broken';
 import { BacklinkFeed } from './backlink-feed';
 import { DomainMetrics } from './domain-metrics';
+import { UsageEstimateLine } from './usage-forecast';
 import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkCompare, BacklinkSnapshotOption, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty } from './backlink-compare';
 
 type Scope = 'project' | 'competitor';
@@ -56,7 +57,7 @@ const safeUrl = (value: unknown): value is string => {
 };
 
 @Component({
-  selector: 'app-project-backlinks', imports: [RouterLink, BacklinkCompare, BacklinkFeed, BacklinkBroken, BacklinkAnchors, DomainMetrics],
+  selector: 'app-project-backlinks', imports: [RouterLink, BacklinkCompare, BacklinkFeed, BacklinkBroken, BacklinkAnchors, DomainMetrics, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="backlinks-title">
       <h1 id="backlinks-title">{{ t('External backlink index observations') }}</h1>
@@ -73,7 +74,7 @@ const safeUrl = (value: unknown): value is string => {
           <p>{{ t('Estimated exposure per first20-record request, USD:') }} {{ capability.estimated_task_cost_usd }}{{ t('. Review expires:') }} {{ capability.reviewed_until }}.
             {{ t('SERP, keyword and backlink requests share one monthly reservation and provider slot. Estimates are not provider-enforced charge caps. Accepted reservations remain consumed for the month after cancellation, failure or deletion. Unknown cost disables this capability pending operator review.') }}</p>
           @if (data.can_manage && data.can_collect) {
-            <form #selectionForm (submit)="submit($event)">
+            <form #selectionForm (submit)="submit($event)" (change)="draftSelection($event)">
               <label for="backlink-target">{{ t('Explicit configured hostname selection') }}</label>
               <select id="backlink-target" name="target" required><option value="">{{ t('Choose a current target') }}</option>
                 @for (target of data.targets; track target.scope + ':' + target.origin) {
@@ -86,7 +87,11 @@ const safeUrl = (value: unknown): value is string => {
               <input id="backlink-cost" name="cost" type="number" min="0.000001" max="1000" step="0.000001" required [value]="capability.estimated_task_cost_usd">
               <p>{{ t('One paid request, first20 index records ordered by last seen, including provider-reported live/lost records. No pagination, extra summary/anchor purchase, schedule, retry or website request. Credentials, snippets, images, raw provider responses and URLs with credentials/query/fragment are not retained. Unsupported and out-of-scope records remain coverage gaps; an empty retained sample does not mean no backlinks.') }}</p>
               <label><input name="acknowledge" type="checkbox" required> {{ t('I am authorized to select and disclose this configured hostname to DataForSEO, accept paid estimated exposure and am authorized to retain its returned URL/anchor observations privately, including customer export. I understand the index and target coverage limits.') }}</label>
-              <button type="submit" [disabled]="busy() || loading()">{{ t('Request one backlink snapshot · maximum1 internal unit') }}</button>
+              <div id="backlink-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="collect_backlink_index" [jobInput]="selectionEstimateInput()" />
+              </div>
+              <button type="submit" aria-describedby="backlink-usage-check" [disabled]="busy() || loading()">{{ t('Request one backlink snapshot · maximum1 internal unit') }}</button>
             </form>
           } @else { <p>{{ t('New paid collection requires current manager access and an active organization allowance. Historical evidence remains available to project readers.') }}</p> }
         } @else { <p>{{ t('Backlink collection is disabled until the operator separately reviews index entitlement, exact-host coverage, first20-record pricing and URL/anchor retention/export terms in protected staff configuration. Other DataForSEO capabilities do not enable it.') }}</p> }
@@ -164,6 +169,8 @@ export class ProjectBacklinks implements OnInit {
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly selected = signal<Job | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C22.1j: the exact `collect_backlink_index` input the launch queues (its `sample`); `null` while the launch would refuse. */
+  readonly selectionEstimateInput = signal<Record<string, unknown> | null>(null);
   /** C04.2d: only succeeded snapshots whose target source is still current can be compared (the server answers 404 otherwise). */
   readonly compareSnapshots = computed<BacklinkSnapshotOption[]>(() => (this.page()?.jobs ?? [])
     .filter((job) => job.status === 'succeeded' && job.source_current)
@@ -185,7 +192,7 @@ export class ProjectBacklinks implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
   private clear() {
-    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null);
+    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.selectionEstimateInput.set(null);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.message.set('');
   }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
@@ -262,15 +269,33 @@ export class ProjectBacklinks implements OnInit {
     } catch { if (this.current(generation)) this.error.set('Private backlink history unavailable. Refresh current project access.'); }
     finally { if (this.current(generation)) this.loading.set(false); }
   }
+  /** The body the submit hashes and sends (without `command`/`request_key`); `null` while the page cannot collect or no available target is chosen. */
+  private selection(form: HTMLFormElement) {
+    const page = this.page(), capability = page?.capabilities;
+    if (!page?.can_manage || !page.can_collect || !capability) return null;
+    const fields = new FormData(form);
+    const target = page.targets.find((row) => `${row.scope}:${row.origin}` === fields.get('target') && row.available);
+    if (!target) return null;
+    const sample = { scope: target.scope, origin: target.origin, max_cost_usd: String(fields.get('cost') ?? ''), acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
+    return { sample, revision: capability.revision };
+  }
+  /** Form-level `change`: the usage check follows the queued `sample` once the form is valid and the disclosure ticked (the
+   *  validator requires `acknowledge_paid_disclosure: true`). Never `reportValidity()`. */
+  draftSelection(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation || this.busy() || this.loading()) return;
+      const data = form.isConnected && form.checkValidity() ? this.selection(form) : null;
+      this.selectionEstimateInput.set(data?.sample.acknowledge_paid_disclosure ? data.sample : null);
+    });
+  }
   async submit(event: SubmitEvent) {
     event.preventDefault();
     const form = event.target as HTMLFormElement, page = this.page(), capability = page?.capabilities;
     if (this.busy() || this.loading() || document.hidden || !page?.can_manage || !page.can_collect || !capability || !form.reportValidity()) return;
-    const fields = new FormData(form), generation = this.generation;
-    const target = page.targets.find((row) => `${row.scope}:${row.origin}` === fields.get('target') && row.available);
-    if (!target) return;
-    const sample = { scope: target.scope, origin: target.origin, max_cost_usd: String(fields.get('cost') ?? ''), acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
-    const data = { sample, revision: capability.revision };
+    const data = this.selection(form), generation = this.generation;
+    if (!data) return;
+    const sample = data.sample;
     this.busy.set(true); this.error.set(''); this.message.set(''); this.selected.set(null);
     try {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));

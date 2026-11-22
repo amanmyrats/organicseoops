@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ProviderMetric } from './provider-metric';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Sample = { engine: string; seed: string; location_code: number; language_code: string; origin: string; max_cost_usd: string };
 type Month = { year: number; month: number; search_volume: number | null };
@@ -35,7 +36,7 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
   && Object.entries(value).every(([key, label]) => key.length > 0 && key.length <= 20 && typeof label === 'string' && label.length > 0 && label.length <= 100);
 
 @Component({
-  selector: 'app-project-keywords', imports: [RouterLink, ProviderMetric],
+  selector: 'app-project-keywords', imports: [RouterLink, ProviderMetric, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="keywords-title">
       <h1 id="keywords-title">{{ t('External keyword discovery and estimates') }}</h1>
@@ -51,7 +52,7 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
           <p>{{ t('Estimated exposure per first20-row request, USD:') }} {{ capability.estimated_task_cost_usd }}{{ t('. Review expires:') }} {{ capability.reviewed_until }}.
             {{ t('The shared DataForSEO monthly reservation includes SERP. Estimates are not provider-enforced charge caps; actual charges can differ. Accepted reservations remain consumed for the month even after cancellation, failure or customer deletion. Unknown cost disables keyword collection pending operator review.') }}</p>
           @if (data.can_manage && data.can_collect) {
-            <form #selectionForm (submit)="submit($event)">
+            <form #selectionForm (submit)="submit($event)" (change)="draftSelection($event)">
               <label for="keyword-seed">{{ t('One plain seed keyword (up to80 characters/240 UTF8 bytes)') }}</label>
               <input lang="" id="keyword-seed" name="seed" maxlength="80" required autocomplete="off">
               <label for="keyword-origin">{{ t('Exact project origin for this snapshot') }}</label>
@@ -64,7 +65,11 @@ const labels = (value: unknown): value is Record<string, string> => !!value && t
               <input id="keyword-cost" name="cost" type="number" min="0.000001" max="1000" step="0.000001" required [value]="capability.estimated_task_cost_usd">
               <p>{{ t('One paid request, up to20 suggestions ordered by estimated volume. No automatic next page, extra SERP/clickstream purchase, repeat or retry. Only monthly estimates already returned by this response are retained, up to12 months per keyword; missing months and values remain unknown. Collection time is separate from provider dataset update time.') }}</p>
               <label><input name="acknowledge" type="checkbox" required> {{ t('I authorize disclosing this seed and selected market/language to DataForSEO, accept estimated paid exposure and am authorized to retain and export the returned data privately for this project.') }}</label>
-              <button type="submit" [disabled]="busy() || loading()">{{ t('Request one keyword snapshot · maximum1 internal unit') }}</button>
+              <div id="keyword-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="discover_external_keywords" [jobInput]="selectionEstimateInput()" />
+              </div>
+              <button type="submit" aria-describedby="keyword-usage-check" [disabled]="busy() || loading()">{{ t('Request one keyword snapshot · maximum1 internal unit') }}</button>
             </form>
           } @else { <p>{{ t('New paid collection requires current manager access and an active organization allowance. Historical snapshots remain available to project readers.') }}</p> }
         } @else { <p>{{ t('Keyword collection is disabled until the operator separately reviews Labs access, market/language codes, first20-row pricing and retention/export terms in protected staff configuration. SERP availability does not enable this capability.') }}</p> }
@@ -124,6 +129,8 @@ export class ProjectKeywords implements OnInit {
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly selected = signal<Job | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C22.1j: the exact `discover_external_keywords` input the launch queues (its `sample`); `null` while the launch would refuse. */
+  readonly selectionEstimateInput = signal<Record<string, unknown> | null>(null);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('External keyword discovery and estimates')} — OrganicSEOOps`));
   }
@@ -141,7 +148,7 @@ export class ProjectKeywords implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
   private clear() {
-    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null);
+    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.selectionEstimateInput.set(null);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.message.set('');
   }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
@@ -204,14 +211,32 @@ export class ProjectKeywords implements OnInit {
     } catch { if (this.current(generation)) this.error.set('Private keyword history unavailable. Refresh current project access.'); }
     finally { if (this.current(generation)) this.loading.set(false); }
   }
+  /** The body the submit hashes and sends (without `command`/`request_key`); `null` while the page cannot collect. */
+  private selection(form: HTMLFormElement) {
+    const page = this.page(), capability = page?.capabilities;
+    if (!page?.can_manage || !page.can_collect || !capability) return null;
+    const fields = new FormData(form);
+    const sample = { engine: 'google', seed: String(fields.get('seed') ?? '').trim(), origin: String(fields.get('origin') ?? ''),
+      location_code: Number(fields.get('location')), language_code: String(fields.get('language') ?? ''), max_cost_usd: String(fields.get('cost') ?? '') };
+    return { sample, revision: capability.revision, acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
+  }
+  /** Form-level `change`: the usage check follows the queued `sample` once the form is valid, disclosure included, and the
+   *  trimmed seed is not blank (`required` accepts spaces; the launch refuses them). Never `reportValidity()`. */
+  draftSelection(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation || this.busy() || this.loading()) return;
+      const data = form.isConnected && form.checkValidity() ? this.selection(form) : null;
+      this.selectionEstimateInput.set(data?.acknowledge_paid_disclosure && data.sample.seed ? data.sample : null);
+    });
+  }
   async submit(event: SubmitEvent) {
     event.preventDefault();
     const form = event.target as HTMLFormElement, page = this.page(), capability = page?.capabilities;
     if (this.busy() || this.loading() || document.hidden || !page?.can_manage || !page.can_collect || !capability || !form.reportValidity()) return;
-    const fields = new FormData(form), generation = this.generation;
-    const sample = { engine: 'google', seed: String(fields.get('seed') ?? '').trim(), origin: String(fields.get('origin') ?? ''),
-      location_code: Number(fields.get('location')), language_code: String(fields.get('language') ?? ''), max_cost_usd: String(fields.get('cost') ?? '') };
-    const data = { sample, revision: capability.revision, acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
+    const data = this.selection(form), generation = this.generation;
+    if (!data) return;
+    const sample = data.sample;
     this.busy.set(true); this.error.set(''); this.message.set(''); this.selected.set(null);
     try {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
