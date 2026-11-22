@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ModelUse, modelRecommendation } from '../model-recommendations';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Grant = { id: number; revision: number; repository: string; repository_id: number; commit_sha: string; expires_at: string; source_current: boolean };
 type Dependency = { manifest: string; ecosystem: string; group: string; name: string; constraint: string };
@@ -70,7 +71,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
   && value.split('/').length <= 6 && value.split('/').every((part) => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,59}$/.test(part));
 
 @Component({
-  selector: 'app-project-repository-analysis', imports: [RouterLink],
+  selector: 'app-project-repository-analysis', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="repository-analysis-title">
       <h1 id="repository-analysis-title">{{ t("Repository observations and check evidence") }}</h1>
@@ -84,7 +85,7 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
       @if (page(); as data) {
         @if (!data.available) { <p>{{ t("Collection is disabled until the operator configures the reviewed isolated controller.") }}</p> }
         @if (data.available && data.can_manage && data.can_collect) {
-          <form #selectionForm (submit)="submit($event)">
+          <form #selectionForm (submit)="submit($event)" (change)="draftAnalysis($event)">
             <label for="analysis-operation">{{ t("Collection choice") }}</label>
             <select id="analysis-operation" name="operation" (change)="chooseOperation($event)">
               <option value="root_dependency_inventory">{{ t("Root dependency inventory only") }}</option>
@@ -145,7 +146,11 @@ const sourcePath = (value: unknown): value is string => text(value) && value.len
               <p>{{ t("Send up to50 unique supported exact package names, ecosystems and versions to Google's public OSV service. Package names may identify your organization and private technology choices. Only filtered package ecosystem/name/version fields are sent, with no separate repository identity/commit fields, raw file or platform access credential. Unsupported declarations/lock records and versions are excluded. Returned advisory identifiers can overlap; they are not unique CVE counts or proof of exploitability.") }}</p>
               <label><input name="disclose" type="checkbox" required> {{ t("I am authorized to disclose these package names/versions to OSV and request this bounded advisory lookup.") }}</label>
             }
-            <button type="submit" [disabled]="busy() || loading()">{{ t("Collect selected analysis") }}</button>
+            <div id="analysis-usage-check">
+              <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                handler="analyze_repository" [jobInput]="analysisEstimateInput()" />
+            </div>
+            <button type="submit" aria-describedby="analysis-usage-check" [disabled]="busy() || loading()">{{ t("Collect selected analysis") }}</button>
           </form>
         } @else if (!data.can_collect) { <p>{{ t("New collection requires current manager access and an active organization allowance. History remains available to project readers.") }}</p> }
         <p>{{ t("Consent and provider access are rechecked before collection and delivery. Source status shown here is from the last refresh. Expired or revoked consent withholds results; renew consent and explicitly collect again when needed.") }}</p>
@@ -288,6 +293,8 @@ export class ProjectRepositoryAnalysis implements OnInit {
   readonly operation = signal('root_dependency_inventory');
   readonly models = signal<Model[]>([]); readonly accounts = signal<Account[]>([]); readonly selectedModel = signal<number | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C22.1d: the `analyze_repository` input the launch would queue, or `null` while the form would refuse it. */
+  readonly analysisEstimateInput = signal<Record<string, unknown> | null>(null);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Repository observations and check evidence')} — OrganicSEOOps`));
   }
@@ -307,7 +314,7 @@ export class ProjectRepositoryAnalysis implements OnInit {
   private clear() {
     ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.errorValue.set(undefined); this.message.set(''); this.operation.set('root_dependency_inventory');
-    this.models.set([]); this.accounts.set([]); this.selectedModel.set(null);
+    this.models.set([]); this.accounts.set([]); this.selectedModel.set(null); this.analysisEstimateInput.set(null);
   }
   private current(generation: number) { return generation === this.generation && !document.hidden && !this.destroy.destroyed; }
   private denied(status: number) {
@@ -539,28 +546,52 @@ export class ProjectRepositoryAnalysis implements OnInit {
     finally { if (this.current(generation)) this.loading.set(false); }
   }
   async find(key: string) { if (!this.busy()) await this.load(null, null, key); }
-  async submit(event: Event) {
-    event.preventDefault();
+  /** C22.1d: the `analyze_repository` input the launch queues (the view drops `command` and `request_key`), `'path'` for a
+   *  rejected Python path, or `null` while the launch would refuse it silently. Acknowledgements are sent only when ticked. */
+  analysisRequest(element: HTMLFormElement): { input: Record<string, unknown>; grant: Grant; operation: string; path: string | null;
+    extra: Record<string, unknown> } | 'path' | null {
     const data = this.page();
-    if (this.busy() || !data?.available || !data.can_manage || !data.can_collect || document.hidden) return;
-    const form = new FormData(event.target as HTMLFormElement);
+    if (!data?.available || !data.can_manage || !data.can_collect) return null;
+    const form = new FormData(element);
     const grant = data.grants.find((row) => row.id === Number(form.get('grant')));
-    if (!grant?.source_current || form.get('acknowledge') !== 'on') return;
+    if (!grant?.source_current || form.get('acknowledge') !== 'on') return null;
     const operation = String(form.get('operation'));
     if (!['root_dependency_inventory', ...SOURCE_OPERATIONS, ...ADVISORY_OPERATIONS].includes(operation)
-      || ADVISORY_OPERATIONS.includes(operation) && (!data.advisories_available || form.get('disclose') !== 'on')) return;
+      || ADVISORY_OPERATIONS.includes(operation) && (!data.advisories_available || form.get('disclose') !== 'on')) return null;
     const patch = operation === PATCH_OPERATION;
     const path = SOURCE_OPERATIONS.includes(operation) ? String(form.get('source_path') ?? '') : null;
-    if (path !== null && !sourcePath(path)) { this.error.set('Select a relative .py path with at most six ASCII path segments and240 characters.'); return; }
+    if (path !== null && !sourcePath(path)) return 'path';
     const extra: Record<string, unknown> = {};
     if (patch) {
       const model = this.models().find((row) => row.id === Number(form.get('model_id')));
       const account = this.availableAccounts().find((row) => row.id === Number(form.get('account_id')));
-      if (!data.patch_available || !model || !account || ['share_source', 'retain_generated', 'unrun'].some((name) => form.get(name) !== 'on')) return;
+      if (!data.patch_available || !model || !account || ['share_source', 'retain_generated', 'unrun'].some((name) => form.get(name) !== 'on')) return null;
       Object.assign(extra, { finding_id: Number(form.get('finding_id')), instruction: String(form.get('instruction') ?? ''),
         model_id: model.id, account_id: account.id, max_output_tokens: Number(form.get('max_output_tokens')), max_cost_usd: String(form.get('max_cost_usd') ?? ''),
         acknowledge_source_disclosure: true, acknowledge_retained_diff: true, acknowledge_unrun_checks: true });
     }
+    const input: Record<string, unknown> = { grant_id: grant.id, grant_revision: grant.revision, operation, acknowledge_read_only_analysis: true, ...extra };
+    if (ADVISORY_OPERATIONS.includes(operation)) input['acknowledge_package_disclosure'] = true;
+    if (path !== null) input['source_path'] = path;
+    return { input, grant, operation, path, extra };
+  }
+  /** Runs on every change without bubbles (`checkValidity()`), after the next render so the operation's own fields and the
+   *  boxes `chooseOperation`/`chooseModel` untick are already in the form. */
+  draftAnalysis(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (!this.current(generation)) return;
+      const request = form.isConnected && form.checkValidity() ? this.analysisRequest(form) : null;
+      this.analysisEstimateInput.set(request && request !== 'path' ? request.input : null);
+    });
+  }
+  async submit(event: Event) {
+    event.preventDefault();
+    if (this.busy() || document.hidden) return;
+    const request = this.analysisRequest(event.target as HTMLFormElement);
+    if (request === 'path') { this.error.set('Select a relative .py path with at most six ASCII path segments and240 characters.'); return; }
+    if (request === null) return;
+    const { input, grant, operation, path, extra } = request, patch = operation === PATCH_OPERATION;
     const generation = this.generation; this.busy.set(true); this.selected.set(null); this.error.set(''); this.errorValue.set(undefined);
     let key = '';
     try {
@@ -573,10 +604,7 @@ export class ProjectRepositoryAnalysis implements OnInit {
       const scope = `${this.organizationId}:${this.projectId}:${grant.id}:${grant.revision}:${operation}${suffix}`;
       key = this.api.repositoryPendingRequests.get(scope) ?? crypto.randomUUID();
       this.api.repositoryPendingRequests.set(scope, key);
-      const body: Record<string, unknown> = { command: 'analyze', grant_id: grant.id, grant_revision: grant.revision,
-        operation, acknowledge_read_only_analysis: true, request_key: key, ...extra };
-      if (ADVISORY_OPERATIONS.includes(operation)) body['acknowledge_package_disclosure'] = true;
-      if (path !== null) body['source_path'] = path;
+      const body: Record<string, unknown> = { command: 'analyze', ...input, request_key: key };
       const response = await this.api.repositoryAnalysis(this.organizationId, this.projectId, 0, body);
       if (!this.current(generation)) return;
       if (this.denied(response.status)) return;
