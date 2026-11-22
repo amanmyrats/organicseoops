@@ -141,6 +141,8 @@ SECRETS = {
     "providers.OrganizationPerformanceKey": "organization_id",
     # C11.1b: the address can carry a token and the signing secret is encrypted; never in customer exports.
     "jobs.SendToWebhook": "project__organization_id",
+    # C11.2a: a person's sealed Jira/Trello credentials; never in customer exports.
+    "jobs.SendToTaskTool": "project__organization_id",
 }
 
 # These resources have no one-organization ownership: never infer tenancy from a

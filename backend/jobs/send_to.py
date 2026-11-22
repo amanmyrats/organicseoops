@@ -125,14 +125,126 @@ def issue_message(message):
     from integrations.repository_transport import issue_payload_valid
     source, body = message["source"], message["body"]
     fence = "`" * max(3, max((len(run) for run in _BACKTICKS.findall(body)), default=0) + 1)
-    kind = "finding" if source["type"] == "finding" else "action"
-    header = (f"Sent from OrganicSEOOps by a project manager (SEO {kind} {clean_text(source['id'], 64)}). "
-              "The approved message is quoted below as plain text and may contain text from crawled pages.")
+    header = _task_note(source)
     rendered = {"schema": ISSUE_SCHEMA, "source": dict(source), "title": issue_title(message["title"]),
                 "body": f"{header}\n\n{fence}text\n{body}\n{fence}\n"}
     if not issue_payload_valid({"title": rendered["title"], "body": rendered["body"]}):
         raise ValidationError("This message can't be shown as a GitHub issue.")
     return rendered
+
+
+TRELLO_SCHEMA = "organicseoops.send-to.trello-card.v1"
+JIRA_SCHEMA = "organicseoops.send-to.jira-issue.v1"
+TASK_TITLE_LIMIT = 200
+_JIRA_SITE = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)\.atlassian\.net")
+_JIRA_PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
+_DIGITS = re.compile(r"[0-9]{1,20}")
+_TRELLO_ID = re.compile(r"[A-Za-z0-9]{8,64}")
+# Credentials are bounded by length and charset only (their formats are the provider's to change). Header-safe:
+# Trello values sit inside a quoted header parameter, so they are plain letters and digits.
+_TRELLO_SECRET = re.compile(r"[A-Za-z0-9]{16,256}")
+_HEADER_TOKEN = re.compile(r"[\x21-\x7e]{8,512}")
+_EMAIL = re.compile(r"[\x21-\x39\x3b-\x3f\x41-\x7e]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")  # no `:` (Basic auth)
+
+
+def task_tool_target(kind, *, site="", project_key="", issue_type_id="", list_id=""):
+    """The checked target of a Jira Cloud project (site, key, issue type) or a Trello list; nothing else is stored."""
+    values = (site, project_key, issue_type_id, list_id)
+    if any(type(value) is not str for value in values):
+        raise ValidationError("Enter the destination as plain text.")
+    if kind == "jira":
+        site = site.strip().lower().rstrip(".")
+        project_key, issue_type_id = project_key.strip(), issue_type_id.strip()
+        if not _JIRA_SITE.fullmatch(site):
+            raise ValidationError("Use your Jira Cloud site name, like your-team.atlassian.net.")
+        if not _JIRA_PROJECT_KEY.fullmatch(project_key):
+            raise ValidationError("Use the Jira project key in capital letters, like SEO.")
+        if not _DIGITS.fullmatch(issue_type_id):
+            raise ValidationError("Use the numeric id of the Jira issue type.")
+        if list_id:
+            raise ValidationError("A Jira destination has no Trello list.")
+        return {"site": site, "project_key": project_key, "issue_type_id": issue_type_id, "list_id": ""}
+    if kind == "trello":
+        list_id = list_id.strip()
+        if site or project_key or issue_type_id:
+            raise ValidationError("A Trello destination is only a list.")
+        if not _TRELLO_ID.fullmatch(list_id):
+            raise ValidationError("Use the id of the Trello list.")
+        return {"site": "", "project_key": "", "issue_type_id": "", "list_id": list_id}
+    raise ValidationError("Choose Jira or Trello.")
+
+
+def task_tool_credentials(kind, credentials):
+    """The exact credential fields a kind takes, checked for shape only; no network call proves them here."""
+    expected = {"jira": {"email", "api_token"}, "trello": {"api_key", "token"}}.get(kind)
+    if (expected is None or type(credentials) is not dict or set(credentials) != expected
+            or any(type(value) is not str for value in credentials.values())):
+        raise ValidationError("Enter the credentials this destination needs.")
+    if kind == "jira":
+        email, token = credentials["email"].strip(), credentials["api_token"].strip()
+        if len(email) > 254 or not _EMAIL.fullmatch(email):
+            raise ValidationError("Enter the email address of your Atlassian account.")
+        if not _HEADER_TOKEN.fullmatch(token):
+            raise ValidationError("Enter the Atlassian API token as shown when you created it.")
+        return {"email": email, "api_token": token}
+    key, token = credentials["api_key"].strip(), credentials["token"].strip()
+    if not _TRELLO_SECRET.fullmatch(key) or not _TRELLO_SECRET.fullmatch(token):
+        raise ValidationError("Enter the Trello API key and token as letters and digits only.")
+    return {"api_key": key, "token": token}
+
+
+def _task_title(text):
+    """One line; `@` and `#` become visible full-width signs, as in GitHub titles."""
+    title = " ".join(clean_text(text, TASK_TITLE_LIMIT).split()).replace("@", "＠").replace("#", "＃")
+    return title[:TASK_TITLE_LIMIT].rstrip()
+
+
+def _task_note(source):
+    kind = "finding" if source["type"] == "finding" else "action"
+    return (f"Sent from OrganicSEOOps by a project manager (SEO {kind} {clean_text(source['id'], 64)}). "
+            "The approved message is quoted below as plain text and may contain text from crawled pages.")
+
+
+def trello_card_message(message):
+    """The exact Trello card (name, description) a person approves (C11.2): its hash is what is approved and sent.
+
+    How Trello's markdown treats fences was not read, so the body is fenced and its `@`/`#` are neutralised as well.
+    """
+    source = message["source"]
+    body = message["body"].replace("@", "＠").replace("#", "＃")
+    fence = "`" * max(3, max((len(run) for run in _BACKTICKS.findall(body)), default=0) + 1)
+    title = _task_title(message["title"])
+    if not title:
+        raise ValidationError("This message has no title to use as a Trello card name.")
+    return {"schema": TRELLO_SCHEMA, "source": dict(source), "title": title,
+            "body": f"{_task_note(source)}\n\n{fence}\n{body}\n{fence}\n"}
+
+
+def jira_issue_message(message):
+    """The exact Jira issue (summary, platform note, body text) a person approves (C11.2).
+
+    Title and body stay strings; `jira_document` wraps them into the same Atlassian Document every time.
+    """
+    source = message["source"]
+    title = _task_title(message["title"])
+    if not title:
+        raise ValidationError("This message has no title to use as a Jira summary.")
+    return {"schema": JIRA_SCHEMA, "source": dict(source), "title": title, "note": _task_note(source),
+            "body": message["body"]}
+
+
+def jira_document(rendered):
+    """Atlassian Document Format for an approved Jira message: the note as a paragraph, the body as a code block.
+
+    A code block holds only text without marks, so the body can't carry links, mentions or formatting.
+    """
+    if rendered.get("schema") != JIRA_SCHEMA or type(rendered.get("note")) is not str \
+            or type(rendered.get("body")) is not str or not rendered["body"]:
+        raise ValidationError("Only an approved Jira message can be sent to Jira.")
+    return {"type": "doc", "version": 1, "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": rendered["note"]}]},
+        {"type": "codeBlock", "content": [{"type": "text", "text": rendered["body"]}]},
+    ]}
 
 
 def canonical_body(message):

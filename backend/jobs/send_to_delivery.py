@@ -11,6 +11,7 @@ issue (``send_to.issue_message``); the stored title/body are sent exactly once.
 """
 from datetime import timedelta
 from hashlib import sha256
+import json
 import secrets
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -28,7 +29,7 @@ from tenancy.services import Action, require_project_action
 
 from .models import ActionReview, Finding, Opportunity
 from .send_to import action_message, canonical_body, delivery_key, finding_message, issue_message
-from .send_to_models import SendToDelivery, SendToWebhook
+from .send_to_models import SendToDelivery, SendToTaskTool, SendToWebhook
 from .send_to_transport import SendToError, post_webhook
 
 MAX_ACTIVE_WEBHOOKS = 10
@@ -105,21 +106,73 @@ def disable_webhook(*, project, actor, webhook_id):
         return webhook
 
 
-def _disable(webhook, *, actor, reason):
+def _disable(destination, *, actor, reason):
+    """A webhook endpoint or a task tool: queued sends to it are dropped, then it is disabled for good."""
     now = timezone.now()
-    SendToDelivery.objects.filter(webhook=webhook, state="queued").update(
+    field = "task_tool" if isinstance(destination, SendToTaskTool) else "webhook"
+    SendToDelivery.objects.filter(**{field: destination}, state="queued").update(
         state="failed", error_category=reason, completed_at=now, updated_at=now)
-    webhook.state, webhook.disabled_by, webhook.disabled_at = "disabled", actor, now
-    webhook.revision += 1
-    webhook.save()
+    destination.state, destination.disabled_by, destination.disabled_at = "disabled", actor, now
+    destination.revision += 1
+    destination.save()
+
+
+MAX_ACTIVE_TASK_TOOLS = 10
+
+
+@sensitive_variables("credentials", "checked")
+def create_task_tool(*, project, actor, kind, name, credentials, site="", project_key="", issue_type_id="", list_id=""):
+    """C11.2: a Jira Cloud project or Trello list with the actor's own sealed credentials; nothing is called here."""
+    from .send_to import task_tool_credentials, task_tool_target
+    if type(name) is not str:
+        raise ValidationError("Name the destination.")
+    target = task_tool_target(kind, site=site, project_key=project_key, issue_type_id=issue_type_id, list_id=list_id)
+    checked = task_tool_credentials(kind, credentials)
+    sealed = seal(json.dumps(checked, sort_keys=True, separators=(",", ":")))
+    with transaction.atomic():
+        project = Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
+        require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
+        if SendToTaskTool.objects.filter(project=project, state="active").count() >= MAX_ACTIVE_TASK_TOOLS:
+            raise ValidationError("Disable a Jira or Trello destination before adding another one.")
+        return SendToTaskTool.objects.create(project=project, kind=kind, name=name.strip(), **target,
+                                             encrypted_credentials=sealed, created_by=actor)
+
+
+def disable_task_tool(*, project, actor, task_tool_id):
+    """Disabled for good; approved sends that have not started are dropped."""
+    with transaction.atomic():
+        Organization.objects.select_for_update().get(pk=project.organization_id)
+        project = Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
+        require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
+        tool = SendToTaskTool.objects.select_for_update().filter(pk=task_tool_id, project=project).first() \
+            if type(task_tool_id) is int else None
+        if tool is None:
+            raise PermissionDenied
+        if tool.state == "active":
+            _disable(tool, actor=actor, reason="destination_disabled")
+        return tool
+
+
+@sensitive_variables()
+def unseal_task_tool(tool):
+    """The tool's credentials for its sender only; never logged, returned or exported."""
+    value = tool.encrypted_credentials
+    if type(value) is not str or not value.startswith("v1:"):
+        raise PermissionDenied
+    try:
+        return json.loads(_cipher().decrypt(value[3:].encode()).decode())
+    except (InvalidToken, ValueError, TypeError, UnicodeError):
+        raise PermissionDenied from None
 
 
 def close_organization_deliveries(organization):
-    """Closure (no network): every endpoint is disabled and unstarted approvals are dropped."""
+    """Closure (no network): every endpoint and task tool is disabled and unstarted approvals are dropped."""
     for webhook in SendToWebhook.objects.select_for_update().filter(project__organization=organization, state="active"):
         _disable(webhook, actor=None, reason="organization_closed")
+    for tool in SendToTaskTool.objects.select_for_update().filter(project__organization=organization, state="active"):
+        _disable(tool, actor=None, reason="organization_closed")
     now = timezone.now()
-    SendToDelivery.objects.filter(project__organization=organization, state="queued", github_grant__isnull=False).update(
+    SendToDelivery.objects.filter(project__organization=organization, state="queued").update(
         state="failed", error_category="organization_closed", completed_at=now, updated_at=now)
 
 
@@ -288,10 +341,16 @@ def _finish(delivery_id, *, state, status_class="", error="", issue=None):
 
 
 def execute_delivery(delivery_id):
-    destination = SendToDelivery.objects.filter(pk=delivery_id).values_list("github_grant_id", flat=True).first()
-    if destination is not None:
+    row = SendToDelivery.objects.filter(pk=delivery_id).values("webhook_id", "github_grant_id", "task_tool_id").first()
+    if row is None:
+        return False
+    if row["github_grant_id"] is not None:
         return _execute_issue(delivery_id)
-    return _execute_webhook(delivery_id)
+    if row["webhook_id"] is not None:
+        return _execute_webhook(delivery_id)
+    # C11.2a: no Jira/Trello sender exists yet, so such a row is never sent; it is dropped before any request.
+    _finish(delivery_id, state="failed", error="destination_unavailable")
+    return False
 
 
 @sensitive_variables("token")
@@ -446,7 +505,9 @@ class SendAuthority:
     def can_send(self, delivery):
         if delivery.github_grant_id is not None:
             return self.can_send_with(delivery.github_grant)
-        return self.can_manage and delivery.webhook.state == "active"
+        if delivery.webhook_id is not None:
+            return self.can_manage and delivery.webhook.state == "active"
+        return False  # C11.2a: Jira/Trello rows have no sender yet
 
 
 ISSUE_GRANT_LIMIT = 20
@@ -468,6 +529,9 @@ def delivery_payload(row, authority):
         destination = {"destination_type": "github_issue", "webhook_id": None, "webhook_name": None,
                        "host": "github.com", "github_grant_id": row.github_grant_id,
                        "repository": row.github_grant.repository}
+    elif row.task_tool_id is not None:  # C11.2a: same keys; C11.2d adds the task tool's own fields
+        destination = {"destination_type": f"{row.task_tool.kind}_task", "webhook_id": None, "webhook_name": None,
+                       "host": row.task_tool.host, "github_grant_id": None, "repository": None}
     else:
         destination = {"destination_type": "webhook", "webhook_id": row.webhook_id, "webhook_name": row.webhook.name,
                        "host": row.webhook.host, "github_grant_id": None, "repository": None}

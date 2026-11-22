@@ -2847,7 +2847,7 @@ class ProjectReportShare(models.Model):
         return super().save(*args, **kwargs)
 
 
-from .send_to_models import SendToDelivery, SendToWebhook  # noqa: E402,F401
+from .send_to_models import SendToDelivery, SendToTaskTool, SendToWebhook  # noqa: E402,F401
 from .report_branding_models import OrganizationReportBranding, OrganizationReportLogo  # noqa: E402,F401
 from .report_live_models import ProjectReportLiveShare  # noqa: E402,F401
 from .bot_log_ingest_models import BotLogIngestCredential  # noqa: E402,F401
