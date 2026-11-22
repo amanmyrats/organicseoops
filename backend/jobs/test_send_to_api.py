@@ -10,10 +10,12 @@ from tenancy.models import MembershipRole, OrganizationMembership
 from tenancy.services import create_organization, create_project
 
 from . import test_send_to_delivery as base
-from .models import SendToDelivery, SendToWebhook
-from .send_to_delivery import create_webhook
+from .models import SendToDelivery, SendToTaskTool, SendToWebhook
+from .send_to_delivery import create_task_tool, create_webhook
+from .test_send_to_task_tools import JIRA, TRELLO
 
 HOOK = base.HOOK
+SECRETS = ("jira-token-123456", "pm@example.com", "k" * 32, "T" * 64)
 
 
 @override_settings(STORAGES=TEST_STORAGES, SEND_TO_ENCRYPTION_KEYS=(Fernet.generate_key().decode(),),
@@ -119,3 +121,81 @@ class SendToApiTests(TransactionTestCase):
         self.assertEqual(self.post(owner, "deliveries/", {**body, "extra": 1}).status_code, 400)
         log = owner.get(self.base).json()
         self.assertEqual(([row["id"] for row in log["deliveries"]], log["has_more"]), ([queued], False))
+
+    def assertNoSecret(self, response):
+        for secret in SECRETS:
+            self.assertNotIn(secret, response.content.decode())
+
+    def test_task_tools_are_added_by_managers_write_only_and_only_their_creator_sends(self):
+        owner = self.client_for(self.owner)
+        added = [self.post(owner, "task-tools/", body) for body in (JIRA, TRELLO)]
+        self.assertEqual([row.status_code for row in added], [201, 201], added[0].content)
+        for row in added:
+            self.assertNoSecret(row)
+        jira, trello = (row.json()["task_tool"] for row in added)
+        self.assertEqual((jira["kind"], jira["host"], jira["project_key"], jira["issue_type_id"], jira["list_id"],
+                          jira["state"], jira["connected_by_you"], jira["can_send"]),
+                         ("jira", "team-one.atlassian.net", "SEO", "10001", "", "active", True, True))
+        self.assertEqual((trello["host"], trello["list_id"], trello["can_send"]), ("trello.com", "a" * 24, True))
+        # Hostile or incomplete input is a clean 400 and stores nothing.
+        self.assertEqual([self.post(owner, "task-tools/", body).status_code for body in (
+            {**TRELLO, "name": "\ud800"}, {"kind": "trello", "name": "x", "list_id": "a" * 24},
+            {**TRELLO, "url": "https://x.example"}, {**JIRA, "credentials": "jira-token-123456"})], [400, 400, 400, 400])
+        self.assertEqual(SendToTaskTool.objects.count(), 2)
+
+        viewer, admin = base.make_user("send-api-tool-viewer@example.com"), base.make_user("send-api-tool-admin@example.com")
+        OrganizationMembership.objects.create(organization=self.organization, user=viewer, role=MembershipRole.VIEWER)
+        OrganizationMembership.objects.create(organization=self.organization, user=admin, role=MembershipRole.ADMIN)
+        reader, other_manager = self.client_for(viewer), self.client_for(admin)
+        seen = reader.get(self.base)
+        self.assertNoSecret(seen)
+        self.assertEqual([(row["id"], row["connected_by_you"], row["can_send"]) for row in seen.json()["task_tools"]],
+                         [(trello["id"], False, False), (jira["id"], False, False)])
+        shown = self.post(reader, "preview/", {"source_type": "finding", "source_id": self.finding.pk,
+                                               "task_tool_id": trello["id"]})
+        self.assertEqual((shown.status_code, shown.json()["task"]["kind"]), (200, "trello"))
+        send = {"source_type": "finding", "source_id": self.finding.pk, "task_tool_id": trello["id"],
+                "message_sha256": shown.json()["message_sha256"]}
+        self.assertEqual([self.post(reader, path, body).status_code for path, body in (
+            ("task-tools/", TRELLO), (f"task-tools/{trello['id']}/disable/", {}), ("deliveries/", send))], [403, 403, 403])
+        # Another manager may not send with the owner's token.
+        self.assertEqual([row["can_send"] for row in other_manager.get(self.base).json()["task_tools"]], [False, False])
+        refused = self.post(other_manager, "deliveries/", send)
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("Only the person who added this destination", refused.content.decode())
+        self.assertEqual(self.post(owner, "deliveries/", {**send, "webhook_id": 1}).status_code, 400)
+        self.assertFalse(SendToDelivery.objects.exists())
+
+        accepted = self.post(owner, "deliveries/", send)
+        self.assertEqual(accepted.status_code, 202, accepted.content)
+        row = accepted.json()["delivery"]
+        self.assertEqual((row["destination_type"], row["host"], row["task_tool_id"], row["task_tool_name"],
+                          row["webhook_id"], row["github_grant_id"], row["item_key"], row["item_url"], row["state"]),
+                         ("trello_task", "trello.com", trello["id"], "Fix list", None, None, None, None, "queued"))
+        self.assertEqual(self.dispatch.call_count, 1)
+        log = owner.get(self.base)
+        self.assertNoSecret(log)
+        self.assertEqual([item["task_tool_id"] for item in log.json()["deliveries"]], [trello["id"]])
+        disabled = self.post(owner, f"task-tools/{jira['id']}/disable/", {})
+        self.assertEqual((disabled.status_code, disabled.json()["task_tool"]["state"],
+                          disabled.json()["task_tool"]["can_send"]), (200, "disabled", False))
+        self.assertEqual([row["state"] for row in owner.get(self.base).json()["task_tools"]], ["active", "disabled"])
+
+    def test_other_projects_task_tools_are_not_found_or_listed(self):
+        stranger = base.make_user("send-api-tool-stranger@example.com")
+        other_org = create_organization(user=stranger, name="Other tool API org")
+        other = create_project(organization=other_org, user=stranger, name="Other tool API project",
+                               canonical_origin="https://other-tool-api.example.com")
+        theirs = create_task_tool(project=other, actor=stranger, **TRELLO)
+        owner = self.client_for(self.owner)
+        foreign = f"/api/organizations/{other_org.pk}/projects/{other.pk}/send-to/"
+        self.assertEqual(owner.post(foreign + "task-tools/", data=json.dumps(TRELLO), content_type="application/json",
+                                    HTTP_X_CSRFTOKEN=owner.cookies["csrftoken"].value).status_code, 404)
+        self.assertEqual(owner.get(self.base).json()["task_tools"], [])
+        self.assertEqual(self.post(owner, f"task-tools/{theirs.pk}/disable/", {}).status_code, 404)
+        self.assertEqual(self.post(owner, "preview/", {"source_type": "finding", "source_id": self.finding.pk,
+                                                       "task_tool_id": theirs.pk}).status_code, 404)
+        self.assertEqual(self.post(owner, "deliveries/", {"source_type": "finding", "source_id": self.finding.pk,
+                         "task_tool_id": theirs.pk, "message_sha256": "0" * 64}).status_code, 404)
+        self.assertEqual((SendToTaskTool.objects.get(pk=theirs.pk).state, SendToTaskTool.objects.count(),
+                          SendToDelivery.objects.count()), ("active", 1, 0))

@@ -65,6 +65,7 @@ from .report_summary_api import project_report_summaries, project_report_summary
 from .report_schedule_api import (project_report_pending_approve, project_report_pending_dismiss,
                                   project_report_schedule_enabled, project_report_schedules)
 from .send_to_api import (project_send_to, project_send_to_deliveries, project_send_to_preview,
+                          project_send_to_task_tool_disable, project_send_to_task_tools,
                           project_send_to_webhook_disable, project_send_to_webhooks)
 from .research_api import project_research, project_research_job
 from .content_brief_api import project_content_briefs, project_content_brief
@@ -454,6 +455,10 @@ urlpatterns = [
          project_send_to_webhooks, name="project-send-to-webhooks"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/webhooks/<int:webhook_id>/disable/",
          project_send_to_webhook_disable, name="project-send-to-webhook-disable"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/task-tools/",
+         project_send_to_task_tools, name="project-send-to-task-tools"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/task-tools/<int:task_tool_id>/disable/",
+         project_send_to_task_tool_disable, name="project-send-to-task-tool-disable"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/preview/",
          project_send_to_preview, name="project-send-to-preview"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/send-to/deliveries/",

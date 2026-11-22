@@ -3,7 +3,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/route
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
-import { ProjectSendTo, readSendToDelivery, readSendToGrant, safeIssueUrl, SendToDelivery } from './project-send-to';
+import { ProjectSendTo, readSendToDelivery, readSendToGrant, safeIssueUrl, safeItemUrl, SendToDelivery } from './project-send-to';
 
 type Result = { status: number; body: Record<string, unknown> };
 
@@ -14,13 +14,20 @@ const hook = (id: number, overrides: Record<string, unknown> = {}) => ({ id, nam
 const grant = (id: number, overrides: Record<string, unknown> = {}) => ({ id, repository: 'acme/site', repository_id: 55,
   expires_at: '2026-11-21T16:00:00+00:00', source_current: true, connected_by_you: true, can_send: true, ...overrides });
 const delivery = (id: number, overrides: Record<string, unknown> = {}) => ({ id, destination_type: 'webhook', webhook_id: 3,
-  webhook_name: 'Team tracker', host: 'hooks.example.com', github_grant_id: null, repository: null, source_type: 'finding', source_id: 12,
+  webhook_name: 'Team tracker', host: 'hooks.example.com', github_grant_id: null, repository: null, task_tool_id: null, task_tool_name: null,
+  item_key: null, item_url: null, source_type: 'finding', source_id: 12,
   title: 'SEO finding: <b>title</b>', message_sha256: SHA, attempt: 1, retry_of: null, state: 'sent', status_class: '2xx', error_category: '',
   issue_number: null, issue_url: null, created_at: '2026-11-20T09:00:00+00:00', sent_at: '2026-11-20T09:00:01+00:00',
   completed_at: '2026-11-20T09:00:02+00:00', can_resend: false, ...overrides });
 const issueRow = (id: number, overrides: Record<string, unknown> = {}) => delivery(id, { destination_type: 'github_issue', webhook_id: null,
   webhook_name: null, host: 'github.com', github_grant_id: 4, repository: 'acme/site', status_class: '', issue_number: 17,
   issue_url: 'https://github.com/acme/site/issues/17', ...overrides });
+const jiraRow = (id: number, overrides: Record<string, unknown> = {}) => delivery(id, { destination_type: 'jira_task', webhook_id: null,
+  webhook_name: null, host: 'team-one.atlassian.net', task_tool_id: 5, task_tool_name: 'SEO board', item_key: 'SEO-24',
+  item_url: 'https://team-one.atlassian.net/browse/SEO-24', ...overrides });
+const trelloRow = (id: number, overrides: Record<string, unknown> = {}) => delivery(id, { destination_type: 'trello_task', webhook_id: null,
+  webhook_name: null, host: 'trello.com', task_tool_id: 6, task_tool_name: 'Fix list', item_key: '5abbe4b7ddc1b351ef961414',
+  item_url: 'https://trello.com/c/H0TZyzbK', ...overrides });
 const overview = (overrides: Record<string, unknown> = {}): Result => ({ status: 200, body: { webhooks: [hook(3)], issues_configured: true,
   issue_grants: [grant(4)], issue_grants_has_more: false, deliveries: [delivery(20)], has_more: false, can_manage: true, ...overrides } });
 const message = (overrides: Record<string, unknown> = {}) => ({ schema: 'organicseoops.send-to.v1', source: { type: 'finding', id: '12', project_id: 9 },
@@ -96,6 +103,33 @@ describe('ProjectSendTo', () => {
     expect(safeIssueUrl(issueRow(1) as unknown as SendToDelivery)).toBe('https://github.com/acme/site/issues/17');
     expect(safeIssueUrl(issueRow(1, { issue_url: 'https://github.com/other/repo/issues/17' }) as unknown as SendToDelivery)).toBeNull();
     expect(safeIssueUrl(issueRow(1, { issue_url: 'javascript:alert(1)' }) as unknown as SendToDelivery)).toBeNull();
+  });
+
+  it('reads Jira and Trello delivery rows strictly and links only to their own receipts', async () => {
+    expect(readSendToDelivery(jiraRow(1))).not.toBeNull();
+    expect(readSendToDelivery(trelloRow(1))).not.toBeNull();
+    expect(readSendToDelivery(trelloRow(1, { state: 'queued', item_key: null, item_url: null }))).not.toBeNull();
+    expect(readSendToDelivery(trelloRow(1, { state: 'unknown' }))).toBeNull();
+    expect(readSendToDelivery(trelloRow(1, { host: 'evil.example' }))).toBeNull();
+    expect(readSendToDelivery(jiraRow(1, { host: 'team.atlassian.net.evil.com' }))).toBeNull();
+    expect(readSendToDelivery(jiraRow(1, { webhook_id: 3 }))).toBeNull();
+    expect(readSendToDelivery(jiraRow(1, { task_tool_id: null }))).toBeNull();
+    expect(readSendToDelivery(delivery(1, { task_tool_id: 5 }))).toBeNull();
+    expect(readSendToDelivery(issueRow(1, { item_key: 'SEO-1' }))).toBeNull();
+    expect(safeItemUrl(jiraRow(1) as unknown as SendToDelivery)).toBe('https://team-one.atlassian.net/browse/SEO-24');
+    expect(safeItemUrl(jiraRow(1, { item_url: 'https://other.atlassian.net/browse/SEO-24' }) as unknown as SendToDelivery)).toBeNull();
+    expect(safeItemUrl(trelloRow(1) as unknown as SendToDelivery)).toBe('https://trello.com/c/H0TZyzbK');
+    expect(safeItemUrl(trelloRow(1, { item_url: 'https://trello.com/c/H0TZyzbK/4-crawled-text' }) as unknown as SendToDelivery)).toBeNull();
+
+    // The overview with task-tool rows loads; their rows are named and linked, and are not offered for re-send yet.
+    const mock = api(overview({ task_tools: [], task_tools_has_more: false, deliveries: [jiraRow(30),
+      trelloRow(31, { state: 'failed', status_class: '4xx', error_category: 'request_refused', item_key: null, item_url: null, can_resend: true })] }));
+    const { root } = await render(mock);
+    expect(text(root)).toContain('Jira issue in SEO board (team-one.atlassian.net)');
+    expect(text(root)).toContain('Trello card in Fix list');
+    expect(root.querySelector('a[href="https://team-one.atlassian.net/browse/SEO-24"]')?.textContent).toBe('SEO-24');
+    expect(buttons(root, 'Re-send…').length).toBe(0);
+    expect(alertText(root)).not.toContain('could not');
   });
 
   it('lets a viewer read the log and preview the plain message, without setup or send controls', async () => {

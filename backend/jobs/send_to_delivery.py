@@ -659,18 +659,40 @@ def issue_grants(project, authority):
             for row in rows[:ISSUE_GRANT_LIMIT]], len(rows) > ISSUE_GRANT_LIMIT
 
 
+TASK_TOOL_LIMIT = 50
+
+
+def task_tool_payload(row, authority):
+    """C11.2d: the target and who may send with it; the credentials (and the creator's email) never leave the row."""
+    return {"id": row.pk, "kind": row.kind, "name": row.name, "host": row.host, "project_key": row.project_key,
+            "issue_type_id": row.issue_type_id, "list_id": row.list_id, "state": row.state, "revision": row.revision,
+            "created_at": row.created_at.isoformat(),
+            "disabled_at": row.disabled_at.isoformat() if row.disabled_at else None,
+            "connected_by_you": row.created_by_id == authority.user.pk,
+            "can_send": authority.can_send_with_tool(row)}
+
+
+def task_tools(project, authority):
+    """This project's Jira/Trello destinations, active first, newest first and bounded."""
+    rows = list(SendToTaskTool.objects.filter(project=project).order_by("state", "-pk")[:TASK_TOOL_LIMIT + 1])
+    return [task_tool_payload(row, authority) for row in rows[:TASK_TOOL_LIMIT]], len(rows) > TASK_TOOL_LIMIT
+
+
 def delivery_payload(row, authority):
-    """`can_resend` is for the person asking (`authority`): a re-send is a new send by them."""
+    """`can_resend` is for the person asking (`authority`): a re-send is a new send by them. Every row has the same
+    keys; the destination's own ones are null on the other kinds."""
+    none = {"webhook_id": None, "webhook_name": None, "github_grant_id": None, "repository": None,
+            "task_tool_id": None, "task_tool_name": None, "item_key": None, "item_url": None}
     if row.github_grant_id is not None:
-        destination = {"destination_type": "github_issue", "webhook_id": None, "webhook_name": None,
-                       "host": "github.com", "github_grant_id": row.github_grant_id,
-                       "repository": row.github_grant.repository}
-    elif row.task_tool_id is not None:  # C11.2a: same keys; C11.2d adds the task tool's own fields
-        destination = {"destination_type": f"{row.task_tool.kind}_task", "webhook_id": None, "webhook_name": None,
-                       "host": row.task_tool.host, "github_grant_id": None, "repository": None}
+        destination = {**none, "destination_type": "github_issue", "host": "github.com",
+                       "github_grant_id": row.github_grant_id, "repository": row.github_grant.repository}
+    elif row.task_tool_id is not None:
+        destination = {**none, "destination_type": f"{row.task_tool.kind}_task", "host": row.task_tool.host,
+                       "task_tool_id": row.task_tool_id, "task_tool_name": row.task_tool.name,
+                       "item_key": row.item_key or None, "item_url": row.item_url or None}
     else:
-        destination = {"destination_type": "webhook", "webhook_id": row.webhook_id, "webhook_name": row.webhook.name,
-                       "host": row.webhook.host, "github_grant_id": None, "repository": None}
+        destination = {**none, "destination_type": "webhook", "webhook_id": row.webhook_id,
+                       "webhook_name": row.webhook.name, "host": row.webhook.host}
     return {"id": row.pk, **destination,
             "source_type": row.source_type, "source_id": row.source_id, "title": row.message.get("title", ""),
             "message_sha256": row.message_sha256, "attempt": row.attempt, "retry_of": row.retry_of,

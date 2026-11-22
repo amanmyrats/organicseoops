@@ -20,8 +20,9 @@ export type SendToWebhook = { id: number; name: string; host: string; state: 'ac
 export type SendToGrant = { id: number; repository: string; repository_id: number; expires_at: string; source_current: boolean;
   connected_by_you: boolean; can_send: boolean };
 export type SendToDelivery = {
-  id: number; destination_type: 'webhook' | 'github_issue'; webhook_id: number | null; webhook_name: string | null; host: string;
-  github_grant_id: number | null; repository: string | null; source_type: SourceType; source_id: number; title: string;
+  id: number; destination_type: 'webhook' | 'github_issue' | 'jira_task' | 'trello_task'; webhook_id: number | null; webhook_name: string | null; host: string;
+  github_grant_id: number | null; repository: string | null; task_tool_id: number | null; task_tool_name: string | null;
+  item_key: string | null; item_url: string | null; source_type: SourceType; source_id: number; title: string;
   message_sha256: string; attempt: number; retry_of: number | null; state: (typeof DELIVERY_STATES)[number]; status_class: string;
   error_category: string; issue_number: number | null; issue_url: string | null; created_at: string; sent_at: string | null;
   completed_at: string | null; can_resend: boolean;
@@ -60,7 +61,10 @@ export function readSendToGrant(value: unknown, manager: boolean): SendToGrant |
   return value as unknown as SendToGrant;
 }
 
-/** Strict reading of one delivery row; a webhook row names its endpoint, an issue row its repository, never both. */
+const TASK_FIELDS = ['task_tool_id', 'task_tool_name', 'item_key', 'item_url'] as const;
+const isTaskRow = (row: SendToDelivery) => row.destination_type === 'jira_task' || row.destination_type === 'trello_task';
+
+/** Strict reading of one delivery row: it names its endpoint, its repository or its Jira/Trello destination, only one. */
 export function readSendToDelivery(value: unknown): SendToDelivery | null {
   if (!isRecord(value) || !isId(value['id']) || !(SOURCE_TYPES as readonly unknown[]).includes(value['source_type'])
       || !isId(value['source_id']) || !isText(value['title'], 300) || !isSha(value['message_sha256']) || !isId(value['attempt'])
@@ -68,12 +72,20 @@ export function readSendToDelivery(value: unknown): SendToDelivery | null {
       || !['', '2xx', '3xx', '4xx', '5xx'].includes(value['status_class'] as string) || !isText(value['error_category'], 48)
       || !isTime(value['created_at']) || !isOptionalTime(value['sent_at']) || !isOptionalTime(value['completed_at'])
       || typeof value['can_resend'] !== 'boolean' || !isText(value['host'], 253)) return null;
+  const noTask = TASK_FIELDS.every((key) => value[key] === null);
   if (value['destination_type'] === 'webhook') {
     if (!isId(value['webhook_id']) || !isText(value['webhook_name'], 80) || value['github_grant_id'] !== null
-        || value['repository'] !== null) return null;
+        || value['repository'] !== null || !noTask) return null;
   } else if (value['destination_type'] === 'github_issue') {
     if (value['webhook_id'] !== null || value['webhook_name'] !== null || !isId(value['github_grant_id'])
-        || !isText(value['repository'], 200) || value['host'] !== 'github.com') return null;
+        || !isText(value['repository'], 200) || value['host'] !== 'github.com' || !noTask) return null;
+  } else if (value['destination_type'] === 'jira_task' || value['destination_type'] === 'trello_task') {
+    const trello = value['destination_type'] === 'trello_task', receipt = value['item_key'] !== null || value['item_url'] !== null;
+    if (value['webhook_id'] !== null || value['webhook_name'] !== null || value['github_grant_id'] !== null
+        || value['repository'] !== null || !isId(value['task_tool_id']) || !isText(value['task_tool_name'], 80) || !value['task_tool_name']
+        || (trello ? value['host'] !== 'trello.com' : !/^[a-z0-9-]+\.atlassian\.net$/.test(value['host'] as string))
+        || value['issue_number'] !== null || value['issue_url'] !== null) return null;
+    if (receipt && (value['state'] !== 'sent' || !isText(value['item_key'], 64) || !value['item_key'] || !isText(value['item_url'], 300))) return null;
   } else return null;
   if ((value['issue_number'] !== null && !isId(value['issue_number'])) || (value['issue_url'] !== null && !isText(value['issue_url'], 512))) return null;
   if (value['state'] !== 'sent' && (value['issue_number'] !== null || value['issue_url'] !== null)) return null;
@@ -86,6 +98,14 @@ export function safeIssueUrl(row: SendToDelivery): string | null {
   const url = row.issue_url, repository = row.repository;
   if (!url || !repository || !isId(row.issue_number)) return null;
   return url.toLowerCase() === `https://github.com/${repository}/issues/${row.issue_number}`.toLowerCase() ? url : null;
+}
+
+/** A Jira link only as `https://<the tool's site>/browse/<key>`, a Trello link only as a `https://trello.com/c/<id>` short link. */
+export function safeItemUrl(row: SendToDelivery): string | null {
+  const url = row.item_url, key = row.item_key;
+  if (!url || !key || !isTaskRow(row)) return null;
+  if (row.destination_type === 'trello_task') return /^https:\/\/trello\.com\/c\/[A-Za-z0-9]{1,32}$/.test(url) ? url : null;
+  return /^[A-Z][A-Z0-9_]{0,31}-[1-9]\d{0,15}$/.test(key) && url === `https://${row.host}/browse/${key}` ? url : null;
 }
 
 const STATE_LABELS: Readonly<Record<string, string>> = {
@@ -236,7 +256,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
                     <span class="st-meta">{{ deliveryDestination(row) }} · {{ sourceLabel(row.source_type, row.source_id) }} · {{ t("attempt") }} {{ row.attempt }} · {{ when(row.created_at) }}</span>
                     <span><span [class]="'status-pill ' + stateClass(row.state)">{{ t(stateLabel(row.state)) }}</span>
                       @if (row.state === 'sent' && row.status_class) { <span class="st-meta"> HTTP {{ row.status_class }}</span> }
-                      @if (row.state === 'sent' && safeIssue(row); as url) { · <a [href]="url" target="_blank" rel="noopener noreferrer">{{ t("Issue") }} #{{ row.issue_number }}</a> }</span>
+                      @if (row.state === 'sent' && safeIssue(row); as url) { · <a [href]="url" target="_blank" rel="noopener noreferrer">{{ t("Issue") }} #{{ row.issue_number }}</a> }
+                      @if (row.state === 'sent' && safeItem(row); as url) { · <a [href]="url" target="_blank" rel="noopener noreferrer">{{ row.destination_type === 'jira_task' ? row.item_key : t("Card") }}</a> }</span>
                     @if (row.state === 'failed' && row.error_category) {
                       <span class="st-meta" [attr.lang]="knownReason(row.error_category) ? null : ''">{{ reason(row.error_category) }}</span>
                     }
@@ -244,7 +265,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
                       <span class="st-meta">{{ t(unknownText(row)) }}</span>
                     }
                   </div>
-                  @if (row.can_resend && canManage()) {
+                  @if (canResend(row)) {
                     <button type="button" class="secondary-button" [disabled]="busy()" (click)="prepareResend(row)">{{ t("Re-send…") }}</button>
                   }
                   @if (shown()?.resendOf === row.id) { <div class="st-inline"><ng-container [ngTemplateOutlet]="previewBlock" /></div> }
@@ -451,14 +472,20 @@ export class ProjectSendTo implements OnInit {
   knownReason(code: string) { return Object.hasOwn(FAILURE_REASONS, code); }
   reason(code: string) { return this.knownReason(code) ? this.t(FAILURE_REASONS[code]) : code; }
   safeIssue(row: SendToDelivery) { return safeIssueUrl(row); }
+  safeItem(row: SendToDelivery) { return safeItemUrl(row); }
   unknownText(row: SendToDelivery) {
+    if (isTaskRow(row)) return 'It may have been created. Check the Jira project or Trello list before re-sending; a re-send can create a duplicate.';
     return row.destination_type === 'github_issue'
       ? 'It may have been opened. Check the repository\'s issues before re-sending; a re-send can open a second issue.'
       : 'It may have arrived. Check the receiving tool before re-sending; a re-send can make a duplicate.';
   }
   deliveryDestination(row: SendToDelivery) {
+    if (row.destination_type === 'jira_task') return `${this.t('Jira issue in')} ${row.task_tool_name} (${row.host})`;
+    if (row.destination_type === 'trello_task') return `${this.t('Trello card in')} ${row.task_tool_name}`;
     return row.destination_type === 'github_issue' ? `${this.t('GitHub issue in')} ${row.repository}` : `${this.t('Webhook')}: ${row.webhook_name} (${row.host})`;
   }
+  /** Re-sending to Jira or Trello comes with their destination choice (C11.2e); until then their rows only show. */
+  canResend(row: SendToDelivery) { return row.can_resend && this.canManage() && !isTaskRow(row); }
   destinationText(value: Destination | null) {
     if (!value) return this.t('no destination chosen (plain message)');
     if (value.kind === 'github') {
@@ -552,7 +579,7 @@ export class ProjectSendTo implements OnInit {
 
   /** A re-send previews the row's own source for its own destination and is offered only when the message is unchanged. */
   async prepareResend(row: SendToDelivery) {
-    if (this.busy() || !row.can_resend || !this.canManage()) return;
+    if (this.busy() || !this.canResend(row)) return;
     const destination: Destination = row.destination_type === 'github_issue' ? { kind: 'github', id: row.github_grant_id! } : { kind: 'webhook', id: row.webhook_id! };
     await this.previewFor({ type: row.source_type, id: row.source_id }, destination, row.id, row.message_sha256);
   }
@@ -736,6 +763,9 @@ export const sendToTurkish: Readonly<Record<string, string>> = {
   'Connect one on the repository connections page.': 'Depo bağlantıları sayfasından bir depo bağlayın.', 'connection expires': 'bağlantının süresi doluyor',
   'Only the newest 20 repositories are listed.': 'Yalnızca en yeni 20 depo listelenir.',
   'Webhook': 'Webhook', 'GitHub issue in': 'GitHub sorunu:', 'GitHub issue': 'GitHub sorunu',
+  'Jira issue in': 'Jira sorunu:', 'Trello card in': 'Trello kartı:', 'Card': 'Kart',
+  'It may have been created. Check the Jira project or Trello list before re-sending; a re-send can create a duplicate.':
+    'Oluşturulmuş olabilir. Yeniden göndermeden önce Jira projesini veya Trello listesini kontrol edin; yeniden gönderim bir kopya oluşturabilir.',
   'no destination chosen (plain message)': 'hedef seçilmedi (düz mesaj)',
   'You can open issues here.': 'Burada sorun açabilirsiniz.',
   'Reconnect this repository for issues: the connection expired or changed.': 'Bu depoyu sorunlar için yeniden bağlayın: bağlantının süresi doldu veya bağlantı değişti.',

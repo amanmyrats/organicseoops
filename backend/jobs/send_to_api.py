@@ -7,25 +7,31 @@ create response; the endpoint address never leaves the endpoint row.
 C11.1c2b: the other destination is a repository connected for issues (`github_grant_id`). Only the person who
 connected it can send with it (GitHub shows them as the author); the overview says per grant whether it is current
 and whether the person asking can send, from the database only.
+
+C11.2d: the third destination is a Jira Cloud project or Trello list (`task_tool_id`). A manager adds one with their
+own credentials, which are write-only: never returned, logged or exported. Only that person sends with it.
 """
 from http import HTTPStatus
 import json
 
 from allauth.core import ratelimit
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST
 
 from integrations.repository_models import RepositoryApplication
 from tenancy.services import Action, require_project_action
 
 from .findings_api import _error, _project, _response
-from .send_to_delivery import (SendAuthority, create_webhook, delivery_payload, disable_webhook, issue_grants,
-                               preview, queue_delivery, webhook_payload)
+from .send_to_delivery import (SendAuthority, create_task_tool, create_webhook, delivery_payload, disable_task_tool,
+                               disable_webhook, issue_grants, preview, queue_delivery, task_tool_payload, task_tools,
+                               webhook_payload)
 from .send_to_models import SendToDelivery, SendToWebhook
 
 LOG_LIMIT = 50
-DESTINATIONS = ("webhook_id", "github_grant_id")
-DELIVERY_JOINS = ("webhook", "github_grant__application", "github_grant__consent", "github_grant__actor")
+DESTINATIONS = ("webhook_id", "github_grant_id", "task_tool_id")
+DELIVERY_JOINS = ("webhook", "github_grant__application", "github_grant__consent", "github_grant__actor", "task_tool")
+TASK_TOOL_TARGET = frozenset({"site", "project_key", "issue_type_id", "list_id"})
 
 
 def _access(request, organization_id, project_id, *, manage=False):
@@ -67,8 +73,8 @@ def _destination(body, *, required):
     chosen = [key for key in DESTINATIONS if key in body]
     if (len(chosen) > 1 or required and not chosen
             or any(type(body[key]) is not int or body[key] < 1 for key in chosen)):
-        raise ValidationError("Choose exactly one destination: an endpoint or a repository connected for issues."
-                              if required else "Choose at most one destination.")
+        raise ValidationError("Choose exactly one destination: an endpoint, a repository connected for issues, "
+                              "or a Jira or Trello destination." if required else "Choose at most one destination.")
     return {key: body[key] for key in chosen}
 
 
@@ -80,11 +86,13 @@ def project_send_to(request, organization_id, project_id):
     authority = SendAuthority(project, request.user)
     webhooks = SendToWebhook.objects.filter(project=project).order_by("-pk")
     grants, more_grants = issue_grants(project, authority)
+    tools, more_tools = task_tools(project, authority)
     deliveries = list(SendToDelivery.objects.filter(project=project).select_related(*DELIVERY_JOINS)
                       .order_by("-pk")[:LOG_LIMIT + 1])
     return _response({"webhooks": [webhook_payload(row) for row in webhooks],
                       "issues_configured": RepositoryApplication.objects.filter(key="issues").exists(),
                       "issue_grants": grants, "issue_grants_has_more": more_grants,
+                      "task_tools": tools, "task_tools_has_more": more_tools,
                       "deliveries": [delivery_payload(row, authority) for row in deliveries[:LOG_LIMIT]],
                       "has_more": len(deliveries) > LOG_LIMIT, "can_manage": authority.can_manage})
 
@@ -120,6 +128,40 @@ def project_send_to_webhook_disable(request, organization_id, project_id, webhoo
     return _response({"webhook": webhook_payload(webhook)})
 
 
+@sensitive_post_parameters()
+@sensitive_variables()
+@require_POST
+def project_send_to_task_tools(request, organization_id, project_id):
+    """Adds a Jira Cloud project or Trello list with the manager's own credentials; nothing is called here."""
+    project, error = _access(request, organization_id, project_id, manage=True)
+    if error:
+        return error
+    try:
+        body = _body(request, {"kind", "name", "credentials"}, TASK_TOOL_TARGET)
+        tool = create_task_tool(project=project, actor=request.user, kind=body["kind"], name=body["name"],
+                                credentials=body["credentials"], **{key: body[key] for key in TASK_TOOL_TARGET & set(body)})
+    except (PermissionDenied, ObjectDoesNotExist):
+        return _error("Project not found.", HTTPStatus.NOT_FOUND)
+    except ValidationError as invalid:
+        return _invalid(invalid)
+    return _response({"task_tool": task_tool_payload(tool, SendAuthority(project, request.user))}, HTTPStatus.CREATED)
+
+
+@require_POST
+def project_send_to_task_tool_disable(request, organization_id, project_id, task_tool_id):
+    project, error = _access(request, organization_id, project_id, manage=True)
+    if error:
+        return error
+    try:
+        _body(request, set())
+        tool = disable_task_tool(project=project, actor=request.user, task_tool_id=task_tool_id)
+    except (PermissionDenied, ObjectDoesNotExist):
+        return _error("Destination not found.", HTTPStatus.NOT_FOUND)
+    except ValidationError as invalid:
+        return _invalid(invalid)
+    return _response({"task_tool": task_tool_payload(tool, SendAuthority(project, request.user))})
+
+
 @require_POST
 def project_send_to_preview(request, organization_id, project_id):
     project, error = _access(request, organization_id, project_id)
@@ -136,7 +178,8 @@ def project_send_to_preview(request, organization_id, project_id):
                 pk=destination["webhook_id"], project=project).exists():
             raise PermissionDenied
         shown = preview(project=project, actor=request.user, source_type=body["source_type"],
-                        source_id=body["source_id"], github_grant_id=destination.get("github_grant_id"))
+                        source_id=body["source_id"], github_grant_id=destination.get("github_grant_id"),
+                        task_tool_id=destination.get("task_tool_id"))
     except (PermissionDenied, ObjectDoesNotExist):
         return _error("Destination, finding or action not found.", HTTPStatus.NOT_FOUND)
     except ValidationError as invalid:
