@@ -22,7 +22,7 @@ from .google_tokens import GoogleTokenError, revoke_google_tokens, SCOPE
 from .models import GoogleOAuthGrant, IntegrationConnection, SearchConsoleBackfill, verified_domain_origins
 from .oauth import OAuthStateError, begin_google_oauth_intent, configured_redirect_uri, consume_google_oauth_intent
 from .search_console_transport import SearchConsoleTransportError
-from .search_console_sync import queue_search_console_sync
+from .search_console_sync import active_sync_grant, queue_search_console_sync
 from .search_console_backfill import queue_search_console_backfill
 from .search_console_schedule import create_search_console_schedule, set_search_console_schedule_enabled
 from .search_console_coverage_job import queue_search_console_coverage
@@ -336,8 +336,7 @@ def google_sync_start(request, organization_id, project_id, connection_id):
         if not ratelimit.consume(request, action="search_console_sync", user=request.user):
             return _error("Search Console sync requests are temporarily limited.", HTTPStatus.TOO_MANY_REQUESTS)
         payload = _payload(request, {"day", "dimensions", "idempotency_key"})
-        grant = GoogleOAuthGrant.objects.filter(project=project, credential_reference=connection.credential_reference,
-                                                 state=GoogleOAuthGrant.State.ACTIVE).first() if connection.credential_reference else None
+        grant = active_sync_grant(project=project, connection=connection)
         if grant is None:
             raise ValidationError("Google authorization is unavailable.")
         job = queue_search_console_sync(project=project, actor=request.user, connection=connection, grant=grant,

@@ -25,7 +25,7 @@ from .models import GA4OAuthGrant, IntegrationConnection, property_matches_proje
 from .oauth import OAuthStateError
 from .oauth_views import _origin_matches_callback, _redirect, _return_to_project
 from .search_console_transport import SearchConsoleTransportError
-from .ga4_sync import GA4OriginAttributionUnavailable, queue_ga4_landing_sync
+from .ga4_sync import GA4OriginAttributionUnavailable, active_ga4_sync_grant, queue_ga4_landing_sync
 from .ga4_quality import record_ga4_measurement_review
 from .models import GA4MeasurementReview
 
@@ -252,9 +252,7 @@ def ga4_sync_start(request, organization_id, project_id, connection_id):
         day = date.fromisoformat(data["day"])
         if day.isoformat() != data["day"]:
             raise ValidationError("Choose one exact GA4 reporting day.")
-        grant = GA4OAuthGrant.objects.filter(project=project, organization=project.organization,
-            credential_reference=connection.credential_reference, property_id=connection.external_property_id,
-            state=GA4OAuthGrant.State.ACTIVE).first() if connection.credential_reference else None
+        grant = active_ga4_sync_grant(project=project, connection=connection)
         if grant is None:
             raise ValidationError("Analytics grant is unavailable.")
         job = queue_ga4_landing_sync(project=project, actor=request.user, connection=connection,

@@ -80,13 +80,43 @@ def _source(*, project, organization, data, config):
     return connection, grant
 
 
-def queue_search_console_sync(*, project, actor, connection, grant, day, dimensions, idempotency_key,
-                              schedule=None, scheduled_for=None, report=None, expected_grant_revision=None):
+def active_sync_grant(*, project, connection):
+    """The active grant the launch view syncs a source with (matched by credential reference), or `None`."""
+    if not connection.credential_reference:
+        return None
+    return GoogleOAuthGrant.objects.filter(project=project, credential_reference=connection.credential_reference,
+                                           state=GoogleOAuthGrant.State.ACTIVE).first()
+
+
+def _sync_input(*, connection, grant, day, dimensions, report=None):
     data = {"connection_id": connection.pk, "grant_id": grant.pk,
             "day": day.isoformat() if type(day) is date else day, "dimensions": dimensions}
     if report is not None:
         data["report"] = report
-    validate_sync_input(data)
+    return validate_sync_input(data)
+
+
+def _sync_config(*, project, connection, grant, data):
+    config = {"grant_revision": grant.revision, "property_id": connection.external_property_id}
+    if data.get("report") == "query_page":
+        config["report_method"] = "gsc-query-page-parse-v1"
+    if connection.external_property_id.startswith("sc-domain:"):
+        config.update({"approved_origins": sorted(set(grant.selected_origins) & set(verified_domain_origins(
+            project, connection.external_property_id))), "scope_strategy": "domain-page-v1"})
+    return config
+
+
+def sync_estimate_request(*, project, connection, grant, day, dimensions):
+    """C22.1f: the manual launch's exact input and config, checked like the launch; no lock, no write."""
+    data = _sync_input(connection=connection, grant=grant, day=day, dimensions=dimensions)
+    config = _sync_config(project=project, connection=connection, grant=grant, data=data)
+    _source(project=project, organization=project.organization, data=data, config=config)
+    return data, config
+
+
+def queue_search_console_sync(*, project, actor, connection, grant, day, dimensions, idempotency_key,
+                              schedule=None, scheduled_for=None, report=None, expected_grant_revision=None):
+    data = _sync_input(connection=connection, grant=grant, day=day, dimensions=dimensions, report=report)
     google_oauth_client(require_redirect=False)
     with transaction.atomic():
         organization = Organization.objects.select_for_update().get(pk=project.organization_id)
@@ -98,14 +128,9 @@ def queue_search_console_sync(*, project, actor, connection, grant, day, dimensi
         if expected_grant_revision is not None and (type(expected_grant_revision) is not int
                 or expected_grant_revision < 0 or expected_grant_revision != grant.revision):
             raise ValidationError("The selected source grant revision changed before queueing.")
-        config = {"grant_revision": grant.revision, "property_id": connection.external_property_id}
-        if data.get("report") == "query_page":
-            if schedule is not None or scheduled_for is not None:
-                raise ValidationError("Paired reports require deliberate manual selection.")
-            config["report_method"] = "gsc-query-page-parse-v1"
-        if connection.external_property_id.startswith("sc-domain:"):
-            config.update({"approved_origins": sorted(set(grant.selected_origins) & set(verified_domain_origins(
-                project, connection.external_property_id))), "scope_strategy": "domain-page-v1"})
+        if data.get("report") == "query_page" and (schedule is not None or scheduled_for is not None):
+            raise ValidationError("Paired reports require deliberate manual selection.")
+        config = _sync_config(project=project, connection=connection, grant=grant, data=data)
         _source(project=project, organization=organization, data=data, config=config)
         cursor = SyncCursor.objects.select_for_update().filter(connection=connection, project=project).first()
         if cursor and cursor.retry_after and cursor.retry_after > timezone.now():

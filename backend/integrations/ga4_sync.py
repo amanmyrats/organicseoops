@@ -79,6 +79,42 @@ def _source(*, project, organization, data, config):
     return connection, grant
 
 
+def active_ga4_sync_grant(*, project, connection):
+    """The active grant the launch view syncs a GA4 source with (credential reference and property), or `None`."""
+    if not connection.credential_reference:
+        return None
+    return GA4OAuthGrant.objects.filter(project=project, organization=project.organization,
+        credential_reference=connection.credential_reference, property_id=connection.external_property_id,
+        state=GA4OAuthGrant.State.ACTIVE).first()
+
+
+def _ga4_request(*, project, organization, connection, grant, day, report_kind):
+    """The launch's input and config, checked by `_source`; reads only, so the estimate can share it."""
+    if len(grant.selected_origins) != 1:
+        raise PermissionDenied
+    origin = grant.selected_origins[0]
+    data = validate_ga4_sync_input({"connection_id": connection.pk, "grant_id": grant.pk,
+                                    "hostname": urlsplit(origin).hostname, "day": day.isoformat(),
+                                    "report_kind": report_kind})
+    today = timezone.now().astimezone(ZoneInfo(connection.timezone)).date()
+    if not today - timedelta(days=90) <= day <= today - timedelta(days=3):
+        raise ValidationError("Choose one aged GA4 reporting day within 90 days.")
+    from .ga4_mapping import mapping_reference
+    config = {"grant_revision": grant.revision, "property_id": connection.external_property_id,
+              "origin": origin, "currency": connection.currency, "timezone": connection.timezone,
+              "stream_mapping": mapping_reference(_require_stream_mapping(connection, origin, None))}
+    _source(project=project, organization=organization, data=data, config=config)
+    return data, config
+
+
+def ga4_estimate_request(*, project, connection, grant, day, report_kind):
+    """C22.1f: the launch's exact input and config without a lock or a write."""
+    if type(day) is not date:
+        raise ValidationError("Choose one GA4 property reporting day.")
+    return _ga4_request(project=project, organization=project.organization, connection=connection, grant=grant,
+                        day=day, report_kind=report_kind)
+
+
 def queue_ga4_landing_sync(*, project, actor, connection, grant, day, idempotency_key,
                           report_kind="all_channels"):
     if type(day) is not date:
@@ -90,20 +126,8 @@ def queue_ga4_landing_sync(*, project, actor, connection, grant, day, idempotenc
         require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
         connection = IntegrationConnection.objects.select_for_update().get(pk=connection.pk, project=project)
         grant = GA4OAuthGrant.objects.select_for_update().get(pk=grant.pk, project=project, organization=organization)
-        if len(grant.selected_origins) != 1:
-            raise PermissionDenied
-        origin = grant.selected_origins[0]
-        data = validate_ga4_sync_input({"connection_id": connection.pk, "grant_id": grant.pk,
-                                        "hostname": urlsplit(origin).hostname, "day": day.isoformat(),
-                                        "report_kind": report_kind})
-        today = timezone.now().astimezone(ZoneInfo(connection.timezone)).date()
-        if not today - timedelta(days=90) <= day <= today - timedelta(days=3):
-            raise ValidationError("Choose one aged GA4 reporting day within 90 days.")
-        from .ga4_mapping import mapping_reference
-        config = {"grant_revision": grant.revision, "property_id": connection.external_property_id,
-                  "origin": origin, "currency": connection.currency, "timezone": connection.timezone,
-                  "stream_mapping": mapping_reference(_require_stream_mapping(connection, origin, None))}
-        _source(project=project, organization=organization, data=data, config=config)
+        data, config = _ga4_request(project=project, organization=organization, connection=connection, grant=grant,
+                                    day=day, report_kind=report_kind)
         cursor = SyncCursor.objects.select_for_update().filter(connection=connection, project=project).first()
         if cursor and cursor.retry_after and cursor.retry_after > timezone.now():
             raise ValidationError("This GA4 source is temporarily rate limited.")
