@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Source = { commit_sha: string; source_path: string; source_sha256: string; source_lines: number };
 type Base = { id: number; actor_id: number; method: string; reason: string; checks: string; created_at: string };
@@ -22,7 +23,7 @@ const sha256 = (value: unknown): value is string => typeof value === 'string' &&
 const decisions = ['approved_for_manual_handoff', 'rejected'];
 
 @Component({
-  selector: 'app-project-repository-patches', imports: [RouterLink],
+  selector: 'app-project-repository-patches', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="patch-title">
       <h1 id="patch-title">{{ t("Repository patch review") }}</h1>
@@ -78,7 +79,7 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
         } @else { <p>{{ t("Awaiting human review.") }}</p> }
         <button type="button" [disabled]="busy()" (click)="download(selected.draft.id)">{{ t("Refresh source authority and download diff") }}</button>
         @if (page()?.can_manage && page()?.execution_available && selected.review?.decision === 'approved_for_manual_handoff' && selected.review.reviewer_current) {
-          <form #checkForm (submit)="runChecks($event)">
+          <form #checkForm (submit)="runChecks($event)" (change)="draftCheck($event)">
             <h3>{{ t("Explicitly run this repository's Python check script") }}</h3>
             <label for="repository-check-entry">{{ t("Exact repository Python check-script path") }}</label>
             <input lang="" id="repository-check-entry" name="check_path" maxlength="240" required autocomplete="off" placeholder="checks.py">
@@ -87,14 +88,18 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
             <p>{{ t("The selected source, this check entry and listed support files are read at the original commit. The exact diff is matched and applied only in a temporary copy. Python runs the chosen check script with the temporary repository root on its import path. No dependencies are installed and no network, credentials or GitHub write permission are supplied. The script can change its temporary files and start child processes within the sandbox limits. Only Python files are supported: at most8 files,64KiB each/256KiB total,6 path segments each;8 CPU seconds per process, one CPU,25 second controller deadline and256MiB memory. Missing fixtures or dependencies cause a failing/unavailable check. No baseline or full-suite coverage is implied.") }}</p>
             <p>{{ t("Reserve9 plus each selected path's segment count plus one internal request unit (at most65). Actual GitHub attempts consume units even on failure. Retain command/exit and original/candidate/diff fingerprints; raw untrusted output is discarded, with at most a bounded log-snapshot fingerprint.") }}</p>
             <label><input name="execute" type="checkbox" required> {{ t("I am authorized to execute these repository files as untrusted code in the reviewed disposable sandbox for this exact diff and human decision. I have removed secrets.") }}</label>
-            <button type="submit" [disabled]="busy()">{{ t("Request isolated repository check execution") }}</button>
+            <div id="check-usage-check">
+              <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                handler="analyze_repository" [jobInput]="checkEstimateInput()" />
+            </div>
+            <button type="submit" aria-describedby="check-usage-check" [disabled]="busy()">{{ t("Request isolated repository check execution") }}</button>
           </form>
         } @else if (page()?.can_manage && !page()?.execution_available) {
           <p>{{ t("Repository check execution is disabled until the operator configures its separately reviewed sandbox image and execution gate.") }}</p>
         }
         <p><a [routerLink]="['/app/repository-analysis', organizationId, projectId]">{{ t("Inspect separate check-job outcomes and source fingerprints in repository history") }}</a>{{ t(". Original draft/review records retain their historical checks-unrun acknowledgement.") }}</p>
         @if (page()?.can_review && page()?.publication_available && selected.review?.decision === 'approved_for_manual_handoff' && selected.review.reviewer_current) {
-          <form #publicationForm (submit)="publish($event)">
+          <form #publicationForm (submit)="publish($event)" (change)="draftPublication($event)">
             <h3>{{ t("Create one fresh branch and draft pull request") }}</h3>
             <label for="publication-check-job">{{ t("Completed exact-diff repository check job ID") }}</label>
             <input id="publication-check-job" name="check_job_id" type="number" min="1" step="1" required>
@@ -112,7 +117,13 @@ const decisions = ['approved_for_manual_handoff', 'rejected'];
             <label><input name="publish" type="checkbox" required> {{ t("I inspected this exact diff, latest human decision and check evidence. I authorize publishing this source change on one new branch and draft PR in the selected repository.") }}</label>
             <label><input name="automation" type="checkbox" required> {{ t("I reviewed and authorize repository automation triggered by branch/PR creation, including any costs. It will not perform deployment or other operations outside my authority. Otherwise I will use manual patch handoff.") }}</label>
             <p>{{ t("No merge or deployment operation is provided. CI skip text is advisory and cannot prevent every workflow. Publication can remain partial or uncertain after an interrupted response; inspect the original receipt in GitHub and never blindly resubmit. Remote branch/PR removal is a separate owner action.") }}</p>
-            <button type="submit" [disabled]="busy()">{{ t("Request one reviewed branch and draft PR") }}</button>
+            @if (page()?.can_manage) {
+              <div id="publication-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="analyze_repository" [jobInput]="publicationEstimateInput()" />
+              </div>
+            }
+            <button type="submit" [attr.aria-describedby]="page()?.can_manage ? 'publication-usage-check' : null" [disabled]="busy()">{{ t("Request one reviewed branch and draft PR") }}</button>
           </form>
         } @else if (page()?.can_review && !page()?.publication_available) {
           <p>{{ t("Branch/PR publication is disabled pending separate operator configuration and acceptance.") }}</p>
@@ -160,6 +171,9 @@ export class ProjectRepositoryPatches implements OnInit {
   readonly selected = signal<{ draft: Draft; review: Review | null } | null>(null);
   readonly nextBefore = signal<number | null>(null);
   readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C22.1i: the `analyze_repository` inputs the check-script and publication launches would queue, `null` until valid. */
+  readonly checkEstimateInput = signal<Record<string, unknown> | null>(null);
+  readonly publicationEstimateInput = signal<Record<string, unknown> | null>(null);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Private repository patch review')} — OrganicSEOOps`));
   }
@@ -180,7 +194,7 @@ export class ProjectRepositoryPatches implements OnInit {
   }
   private clear() {
     this.generation++; this.draftForm?.nativeElement.reset(); this.reviewForm?.nativeElement.reset(); this.checkForm?.nativeElement.reset();
-    this.publicationForm?.nativeElement.reset();
+    this.publicationForm?.nativeElement.reset(); this.checkEstimateInput.set(null); this.publicationEstimateInput.set(null);
     this.page.set(null); this.events.set([]); this.selected.set(null); this.nextBefore.set(null);
     this.error.set(''); this.message.set(''); this.noticeValue.set(undefined); this.busy.set(false);
   }
@@ -252,7 +266,8 @@ export class ProjectRepositoryPatches implements OnInit {
   }
   async inspect(id: number, download = false) {
     if (this.busy() || document.hidden) return;
-    const generation = this.generation; this.checkForm?.nativeElement.reset(); this.publicationForm?.nativeElement.reset(); this.selected.set(null); this.error.set(''); this.busy.set(true);
+    const generation = this.generation; this.checkForm?.nativeElement.reset(); this.publicationForm?.nativeElement.reset();
+    this.checkEstimateInput.set(null); this.publicationEstimateInput.set(null); this.selected.set(null); this.error.set(''); this.busy.set(true);
     try {
       const value = await this.detail(id);
       if (!this.current(generation)) return;
@@ -266,16 +281,46 @@ export class ProjectRepositoryPatches implements OnInit {
     finally { if (this.current(generation)) this.busy.set(false); }
   }
   download(id: number) { return this.inspect(id, true); }
-  async runChecks(event: SubmitEvent) {
-    event.preventDefault();
-    const form = event.target as HTMLFormElement, selected = this.selected(), page = this.page();
-    if (this.busy() || document.hidden || !selected?.review || !page?.execution_available || !page.can_manage || !form.reportValidity()) return;
-    const fields = new FormData(form), generation = this.generation;
-    const data = { operation: 'reviewed_python_patch_checks', grant_id: page.grant_id, grant_revision: page.grant_revision,
+  /** C22.1i: the check-script `analyze_repository` input the launch queues (the view drops `command` and `request_key`), or `null`
+   *  while the launch would refuse it silently. Key order feeds the pending-request scope hash; keep it. */
+  checkRequest(form: HTMLFormElement) {
+    const selected = this.selected(), page = this.page();
+    if (!selected?.review || !page?.execution_available || !page.can_manage) return null;
+    const fields = new FormData(form);
+    return { operation: 'reviewed_python_patch_checks', grant_id: page.grant_id, grant_revision: page.grant_revision,
       analysis_job_id: this.jobId, draft_id: selected.draft.id, review_id: selected.review.id, source_path: selected.draft.source_path,
       check_path: String(fields.get('check_path') ?? '').trim(),
       support_paths: String(fields.get('support_paths') ?? '').split('\n').map((path) => path.trim()).filter(Boolean).sort(),
       acknowledge_read_only_analysis: true, acknowledge_isolated_execution: fields.get('execute') === 'on' };
+  }
+  /** C22.1i: the publication input the launch queues, or `null` (no current write connection chosen, or not allowed). */
+  publicationRequest(form: HTMLFormElement) {
+    const selected = this.selected(), page = this.page();
+    if (!selected?.review || !page?.publication_available || !page.can_review) return null;
+    const fields = new FormData(form);
+    const writer = page.write_grants.find((row) => row.id === Number(fields.get('write_grant')) && row.source_current);
+    if (!writer) return null;
+    return { operation: 'reviewed_python_patch_publication', grant_id: page.grant_id, grant_revision: page.grant_revision,
+      analysis_job_id: this.jobId, draft_id: selected.draft.id, review_id: selected.review.id, source_path: selected.draft.source_path,
+      check_job_id: Number(fields.get('check_job_id')), write_grant_id: writer.id, write_grant_revision: writer.revision,
+      base_branch: String(fields.get('base_branch') ?? '').trim(), acknowledge_read_only_analysis: true,
+      acknowledge_publish_exact_diff: fields.get('publish') === 'on', acknowledge_repository_automation: fields.get('automation') === 'on' };
+  }
+  /** Form-level `(change)` drafts: `checkValidity()` (never `reportValidity()`), so the line appears only once the launch would send. */
+  draftCheck(event: Event) {
+    const form = event.currentTarget as HTMLFormElement;
+    this.checkEstimateInput.set(form.checkValidity() ? this.checkRequest(form) : null);
+  }
+  /** The launch needs `MANAGE_PROJECT`, while the form also shows to reviewers; they get no line rather than a refused check. */
+  draftPublication(event: Event) {
+    const form = event.currentTarget as HTMLFormElement;
+    this.publicationEstimateInput.set(this.page()?.can_manage && form.checkValidity() ? this.publicationRequest(form) : null);
+  }
+  async runChecks(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.target as HTMLFormElement, data = this.checkRequest(form);
+    if (this.busy() || document.hidden || !data || !form.reportValidity()) return;
+    const generation = this.generation;
     this.busy.set(true); this.error.set(''); this.message.set(''); this.noticeValue.set(undefined);
     try {
       const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
@@ -292,7 +337,7 @@ export class ProjectRepositoryPatches implements OnInit {
       const job = response.body['job'] as Record<string, unknown> | undefined;
       if (response.status !== 202 || !job || !positive(job['id']) || job['project_id'] !== this.projectId
         || job['operation'] !== data.operation || job['request_key'] !== key) throw new Error();
-      this.api.repositoryPendingRequests.delete(scope); form.reset();
+      this.api.repositoryPendingRequests.delete(scope); form.reset(); this.checkEstimateInput.set(null);
       this.noticeValue.set(String(job['id']));
       this.message.set('Check request {value} recorded. Explicitly refresh repository history to inspect its command outcome; this receipt is not a passing check.');
     } catch { if (this.current(generation)) this.error.set('Check request unconfirmed. Look up the original key before changing or resubmitting it.'); }
@@ -325,14 +370,8 @@ export class ProjectRepositoryPatches implements OnInit {
     event.preventDefault();
     const form = event.target as HTMLFormElement, selected = this.selected(), page = this.page();
     if (this.busy() || document.hidden || !selected?.review || !page?.publication_available || !page.can_review || !form.reportValidity()) return;
-    const fields = new FormData(form), generation = this.generation;
-    const writer = page.write_grants.find((row) => row.id === Number(fields.get('write_grant')) && row.source_current);
-    if (!writer) return;
-    const data = { operation: 'reviewed_python_patch_publication', grant_id: page.grant_id, grant_revision: page.grant_revision,
-      analysis_job_id: this.jobId, draft_id: selected.draft.id, review_id: selected.review.id, source_path: selected.draft.source_path,
-      check_job_id: Number(fields.get('check_job_id')), write_grant_id: writer.id, write_grant_revision: writer.revision,
-      base_branch: String(fields.get('base_branch') ?? '').trim(), acknowledge_read_only_analysis: true,
-      acknowledge_publish_exact_diff: fields.get('publish') === 'on', acknowledge_repository_automation: fields.get('automation') === 'on' };
+    const data = this.publicationRequest(form), generation = this.generation;
+    if (!data) return;
     this.busy.set(true); this.error.set(''); this.message.set(''); this.noticeValue.set(undefined);
     try {
       const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
@@ -349,7 +388,7 @@ export class ProjectRepositoryPatches implements OnInit {
       const job = response.body['job'] as Record<string, unknown> | undefined;
       if (response.status !== 202 || !job || !positive(job['id']) || job['project_id'] !== this.projectId
         || job['operation'] !== data.operation || job['request_key'] !== key) throw new Error();
-      this.api.repositoryPendingRequests.delete(scope); form.reset();
+      this.api.repositoryPendingRequests.delete(scope); form.reset(); this.publicationEstimateInput.set(null);
       this.noticeValue.set(String(job['id']));
       this.message.set('Publication request {value} recorded. Explicitly inspect original receipts in repository history; this is not confirmation that a branch or PR exists.');
     } catch { if (this.current(generation)) this.error.set('Publication request unconfirmed. Look up the original key and remote receipts before changing or resubmitting it.'); }
