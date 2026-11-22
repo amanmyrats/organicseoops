@@ -238,6 +238,7 @@ export class UsageForecast extends UsageText {
     <div class="ue">
       <div class="ue-status" role="status">
         @if (loading()) { <p class="is-loading">{{ t("Checking the usage this would reserve.") }}</p> }
+        @else if (refused()) { <p class="ue-quiet">{{ t("This source, day or report would be refused as entered, so there is no usage to show. Check them before syncing.") }}</p> }
         @else if (failed()) { <p class="ue-quiet">{{ t("The usage check is unavailable right now; the launch still checks the allowance.") }}</p> }
         @else if (estimate(); as e) {
           <p [class.ue-fit]="e.fits" [class.ue-block]="!e.fits">
@@ -256,6 +257,7 @@ export class UsageForecast extends UsageText {
         }
       </div>
       @if (!loading() && !failed() && estimate(); as e) {
+        @if (connectionId() !== null) { <p class="ue-quiet">{{ t("This checks usage units only: the sync can still be refused, for example while Google access is not set up or the source is waiting for its retry time.") }}</p> }
         <details class="ue-detail">
           <summary>{{ t("Usage check details") }}</summary>
           <ul>
@@ -286,12 +288,16 @@ export class UsageEstimateLine extends UsageText {
   /** The job input the launch would send; `null` means "not valid yet", so nothing is asked. */
   readonly jobInput = input<Record<string, unknown> | null>(null);
   readonly repeat = input<Repeat | null>(null);
+  /** C22.1h source mode: `jobInput` is the whole `usage/estimate/sources/<id>/` body; the server builds the grant and config. No repeat. */
+  readonly connectionId = input<number | null>(null);
   readonly loading = signal(false);
   readonly failed = signal(false);
+  /** Source mode only: a 400 means the launch would refuse this source, day or report. */
+  readonly refused = signal(false);
   readonly estimate = signal<UsageEstimate | null>(null);
   private readonly request = computed(() => {
     const data = this.jobInput();
-    return data ? JSON.stringify([this.organizationId(), this.projectId(), this.handler(), data, this.repeat()]) : '';
+    return data ? JSON.stringify([this.organizationId(), this.projectId(), this.handler(), data, this.repeat(), this.connectionId()]) : '';
   });
   private generation = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -303,7 +309,7 @@ export class UsageEstimateLine extends UsageText {
       const key = this.request();
       untracked(() => {
         clearTimeout(this.timer); ++this.generation;
-        this.estimate.set(null); this.failed.set(false); this.loading.set(false);
+        this.estimate.set(null); this.failed.set(false); this.refused.set(false); this.loading.set(false);
         if (key) this.timer = setTimeout(() => void this.load(), 400);
       });
     });
@@ -311,14 +317,18 @@ export class UsageEstimateLine extends UsageText {
   }
 
   async load() {
-    const generation = ++this.generation, project = this.projectId(), handler = this.handler(), repeat = this.repeat(), data = this.jobInput();
+    const generation = ++this.generation, project = this.projectId(), handler = this.handler(), data = this.jobInput();
+    const connection = this.connectionId(), repeat = connection === null ? this.repeat() : null;
     if (!data) return;
-    this.loading.set(true); this.failed.set(false);
+    this.loading.set(true); this.failed.set(false); this.refused.set(false);
     try {
-      const body: Record<string, unknown> = { handler, input: data, ...(repeat ? { repeat } : {}) };
-      const result = await this.api.projectUsageEstimate(this.organizationId(), project, body);
+      const result = connection === null
+        ? await this.api.projectUsageEstimate(this.organizationId(), project, { handler, input: data, ...(repeat ? { repeat } : {}) })
+        : await this.api.projectSourceUsageEstimate(this.organizationId(), project, connection, data);
       if (generation !== this.generation || this.destroy.destroyed) return;
-      const estimate = result.status === 200 ? readUsageEstimate(result.body, project, handler, repeat) : null;
+      if (connection !== null && result.status === 400) { this.refused.set(true); return; }
+      const estimate = result.status === 200 && (connection === null || result.body['connection_id'] === connection)
+        ? readUsageEstimate(result.body, project, handler, repeat) : null;
       if (!estimate) throw new Error();
       this.estimate.set(estimate);
     } catch {
@@ -380,6 +390,8 @@ export const usageForecastTurkish: Readonly<Record<string, string>> = {
   '{occurrences} runs would reserve {total} units in all.': '{occurrences} çalıştırma toplam {total} birim ayırır.',
   'The first run that would not fit is due {date}.': 'Sığmayacak ilk çalıştırmanın zamanı: {date}.',
   'Usage check details': 'Kullanım kontrolü ayrıntıları',
+  'This source, day or report would be refused as entered, so there is no usage to show. Check them before syncing.': 'Bu kaynak, gün veya rapor girildiği hâliyle reddedilir; bu yüzden gösterilecek kullanım yok. Eşitlemeden önce bunları kontrol edin.',
+  'This checks usage units only: the sync can still be refused, for example while Google access is not set up or the source is waiting for its retry time.': 'Bu yalnızca kullanım birimlerini kontrol eder: eşitleme yine de reddedilebilir; örneğin Google erişimi kurulmamışken veya kaynak yeniden deneme zamanını beklerken.',
   '{remaining} of {limit} left, until {end}': '{limit} birimden {remaining} kaldı, {end} tarihine kadar',
   '{remaining} of {limit} left this month; {active} of {slots} active-job slots in use': 'Bu ay {limit} birimden {remaining} kaldı; {slots} etkin iş yerinden {active} kullanımda',
   'the organization allowance': 'kuruluş kullanım hakkı',

@@ -1724,6 +1724,11 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/estimate/`, 'POST', body);
   }
 
+  /** C22.1h: no-write estimate of one Search Console (`{day, dimensions}`) or GA4 (`{day, report_kind}`) sync; the server builds the grant and config. */
+  projectSourceUsageEstimate(organizationId: number, projectId: number, connectionId: number, body: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/estimate/sources/${connectionId}/`, 'POST', body);
+  }
+
   /** C22.1: owner/admin quota run-out forecast (organization-wide numbers); the read takes no parameters. */
   projectUsageForecast(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/forecast/`);

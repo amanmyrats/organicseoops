@@ -182,3 +182,45 @@ describe('C22.1 usage estimate line', () => {
     expect(text(root.querySelector('[role="status"]'))).toBe('');
   });
 });
+
+@Component({
+  imports: [UsageEstimateLine],
+  template: `<app-usage-estimate [organizationId]="7" [projectId]="9" [language]="language()" handler="sync_search_console"
+    [connectionId]="connection()" [jobInput]="data()" />`,
+})
+class SourceEstimateHost {
+  readonly data = signal<Record<string, unknown> | null>({ day: '2026-09-20', dimensions: ['page'] });
+  readonly connection = signal(8);
+  readonly language = signal<'en' | 'tr'>('en');
+}
+
+describe('C22.1h source estimate line', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('posts the body as is to the source, checks the source id, says a 400 is a refusal and never promises the sync', async () => {
+    TestBed.resetTestingModule();
+    vi.useFakeTimers();
+    const sourceBody = (connection: number) => ({ ...estimateBody({ handler: 'sync_search_console', provider: 'google_search_console', units: 3 }), connection_id: connection });
+    const results: ApiResult[] = [{ status: 200, body: sourceBody(8) }, { status: 200, body: sourceBody(8) },
+      { status: 400, body: {} }, { status: 200, body: sourceBody(8) }];
+    const api = { projectUsageEstimate: vi.fn(), projectSourceUsageEstimate: vi.fn(async () => results.shift()!) };
+    TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
+    const fixture = TestBed.createComponent(SourceEstimateHost); fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement, host = fixture.componentInstance;
+    const flush = async () => { await vi.advanceTimersByTimeAsync(450); fixture.detectChanges(); };
+    await flush();
+    expect(api.projectUsageEstimate).not.toHaveBeenCalled();
+    expect(api.projectSourceUsageEstimate).toHaveBeenCalledWith(7, 9, 8, { day: '2026-09-20', dimensions: ['page'] });
+    expect(text(root.querySelector('[role="status"]'))).toBe('This run would reserve 3 usage units and fits the current allowance and ceilings.');
+    expect(text(root)).toContain('This checks usage units only: the sync can still be refused');
+    // An answer for another source is not this line's estimate.
+    host.connection.set(12); fixture.detectChanges(); await flush();
+    expect(text(root.querySelector('[role="status"]'))).toBe('The usage check is unavailable right now; the launch still checks the allowance.');
+    expect(text(root)).not.toContain('usage units only');
+    host.data.set({ day: '2026-09-21', dimensions: ['query'] }); fixture.detectChanges(); await flush();
+    expect(text(root.querySelector('[role="status"]'))).toBe('This source, day or report would be refused as entered, so there is no usage to show. Check them before syncing.');
+    host.connection.set(8); host.language.set('tr'); fixture.detectChanges(); await flush();
+    expect(text(root)).toContain('Bu yalnızca kullanım birimlerini kontrol eder');
+    expect(api.projectSourceUsageEstimate).toHaveBeenCalledTimes(4);
+  });
+});

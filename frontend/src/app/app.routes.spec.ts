@@ -778,6 +778,13 @@ class AccountApiStub {
       commercial: { available: false, reason: 'trial_unavailable' },
       internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [] }, rules: [] } } });
   }
+  projectSourceUsageEstimate(_organizationId: number, projectId: number, connectionId: number, body: Record<string, unknown>): Promise<ApiResult> {
+    const ga4 = 'report_kind' in body;
+    return Promise.resolve({ status: 200, body: { project_id: projectId, connection_id: connectionId, estimate: { method: 'usage-forecast-v1',
+      as_of: '2026-11-20T12:00:00+00:00', handler: ga4 ? 'sync_ga4_landing' : 'sync_search_console', provider: ga4 ? 'google_analytics_4' : 'google_search_console',
+      units: ga4 ? 5 : 3, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [] }, rules: [] } } });
+  }
   startPerformanceAudit(_organizationId: number, projectId: number, target: string,
     _grain: string, _strategy: string, sources: string[], key: string): Promise<ApiResult> {
     this.performanceRequests.push({ target, sources, key });
@@ -9127,6 +9134,68 @@ describe('public/account/app route boundaries', () => {
     const [, , target, grainValue, strategy, sources] = start.mock.calls[0];
     expect(estimate.mock.calls[0][2]).toEqual({ handler: 'audit_performance', input: { target, grain: grainValue, strategy, sources } });
     expect(sources).toEqual(['psi_lab', 'crux_current']);
+  });
+
+  it('C22.1h: estimates exactly the Search Console sync the launch sends, one line per source', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    const source = { state: 'active', scope_current: true, oauth_available: true, api_sync_available: true,
+      credential_status: 'reference_reserved', sync: null, latest_import: null };
+    api.sourcesHandler = (_org, projectId) => Promise.resolve({ status: 200, body: { project_id: projectId, has_more: false, sources: [
+      { ...source, id: 8, provider: 'google_search_console', property: 'https://onboarding.example', csv_import_supported: true },
+      { ...source, id: 31, provider: 'google_search_console', property: 'sc-domain:onboarding.example', scope_kind: 'verified_domain_page_only',
+        approved_origins: ['https://onboarding.example'], available_api_dimensions: ['page'], csv_import_supported: false }] } });
+    const harness = await RouterTestingHarness.create('/app/search-console/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const component = harness.routeDebugElement!.componentInstance as ProjectOnboarding, root = harness.routeNativeElement!;
+    const estimate = vi.spyOn(api, 'projectSourceUsageEstimate'), start = vi.spyOn(api, 'startSearchConsoleSync');
+    const change = (element: Element) => { element.dispatchEvent(new Event('change', { bubbles: true })); harness.fixture.detectChanges(); };
+    const form = root.querySelector('#sync-day-8')!.closest('form')!, grain = form.querySelector<HTMLSelectElement>('#sync-grain-8')!;
+    // No day yet: the launch refuses the form, so nothing is estimated.
+    grain.value = 'page'; change(grain);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(estimate).not.toHaveBeenCalled(); expect(component.syncEstimateInputs()).toEqual({});
+    const day = form.querySelector<HTMLInputElement>('#sync-day-8')!; day.value = '2026-09-20'; change(day);
+    await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => { harness.fixture.detectChanges(); expect(root.querySelector('#sync-usage-check-8')?.textContent).toContain('This run would reserve 3 usage units'); });
+    expect(root.querySelector('#sync-usage-check-8')?.textContent).toContain('This checks usage units only');
+    expect(root.querySelector('#sync-usage-check-31')?.textContent?.trim()).toBe('');
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('sync-usage-check-8');
+    // The domain property's own draft leaves the first source's line in place.
+    const domainDay = root.querySelector<HTMLInputElement>('#sync-day-31')!; domainDay.value = '2026-09-21'; change(domainDay);
+    expect(component.syncEstimateInputs()).toEqual({ 8: { day: '2026-09-20', dimensions: ['page'] }, 31: { day: '2026-09-21', dimensions: ['page'] } });
+    await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(2));
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable();
+    const [, , connectionId, sentDay, dimensions] = start.mock.calls[0];
+    expect(estimate.mock.calls[0].slice(2)).toEqual([connectionId, { day: sentDay, dimensions }]);
+    expect(estimate.mock.calls[1].slice(2)).toEqual([31, { day: '2026-09-21', dimensions: ['page'] }]);
+    // The launch's status refresh reloads the sources, which re-creates the forms blank: no line keeps a day the form no longer holds.
+    expect(component.syncEstimateInputs()).toEqual({});
+  });
+
+  it('C22.1h: estimates exactly the Analytics sync the launch sends and says when the source would be refused', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.sourcesHandler = (_org, projectId) => Promise.resolve({ status: 200, body: { project_id: projectId, has_more: false,
+      sources: [{ id: 91, provider: 'google_analytics_4', property: '12345', state: 'active', scope_current: true,
+        scope_kind: 'ga4_hostname_only', approved_origins: ['https://onboarding.example'], available_api_dimensions: [],
+        csv_import_supported: false, oauth_available: true, api_sync_available: true, coverage_available: false,
+        credential_status: 'reference_reserved', sync: null, latest_import: null }] } });
+    const harness = await RouterTestingHarness.create('/app/analytics/7/9'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const root = harness.routeNativeElement!, line = () => root.querySelector('#ga4-usage-check-91')?.textContent ?? '';
+    const estimate = vi.spyOn(api, 'projectSourceUsageEstimate'), queue = vi.spyOn(api, 'queueGA4Sync');
+    const change = (element: Element) => { element.dispatchEvent(new Event('change', { bubbles: true })); harness.fixture.detectChanges(); };
+    const form = root.querySelector('#ga4-day-91')!.closest('form')!, day = form.querySelector<HTMLInputElement>('#ga4-day-91')!;
+    // A 400 means the launch would refuse this source or day: said plainly, never as an outage or a unit count.
+    estimate.mockResolvedValueOnce({ status: 400, body: { detail: 'Estimate unavailable: check the source, day and report.' } });
+    day.value = '2026-09-20'; change(day);
+    await vi.waitFor(() => { harness.fixture.detectChanges(); expect(line()).toContain('would be refused as entered'); });
+    expect(line()).not.toContain('usage units only');
+    const kind = form.querySelector<HTMLSelectElement>('#ga4-kind-91')!; kind.value = 'organic_search'; change(kind);
+    await vi.waitFor(() => { harness.fixture.detectChanges(); expect(line()).toContain('This run would reserve 5 usage units'); });
+    expect(line()).toContain('This checks usage units only'); expect(line()).not.toContain('refused as entered');
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('ga4-usage-check-91');
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable();
+    const [, , connectionId, sentDay, reportKind] = queue.mock.calls[0];
+    expect(estimate.mock.calls.at(-1)!.slice(2)).toEqual([connectionId, { day: sentDay, report_kind: reportKind }]);
+    expect(reportKind).toBe('organic_search');
   });
 
   it.each(['en', 'tr'] as const)('shows key absence and separates Lighthouse lab from partial CrUX field results (%s)', async (language) => {

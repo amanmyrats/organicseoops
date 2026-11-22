@@ -198,7 +198,7 @@ const connectionTypes = [
                       <app-ga4-stream-mapping [organizationId]="organizationId" [projectId]="projectId" [connectionId]="source.id"
                         [origins]="source.approved_origins ?? []" [canManage]="canManage()" [language]="uiLanguage()" [scopeNarrows]="scopeNarrows()" (changed)="reloadAfterMapping()" />
                       @if (canManage() && source.api_sync_available) {
-                        <form [attr.lang]="uiLanguage()" (submit)="startGA4Sync($event, source.id)">
+                        <form [attr.lang]="uiLanguage()" (submit)="startGA4Sync($event, source.id)" (change)="draftGA4Sync($event, source.id)">
                           <label [for]="'ga4-day-' + source.id">{{ t("Analytics property-local reporting day") }}</label>
                           <input [id]="'ga4-day-' + source.id" name="day" type="date" required />
                           <label [for]="'ga4-kind-' + source.id">{{ t("Analytics report grain") }}</label>
@@ -207,7 +207,11 @@ const connectionTypes = [
                             <option value="organic_search">{{ t("GA4 Organic Search session channel only") }}</option>
                           </select>
                           <p [attr.lang]="uiLanguage()">{{ t("One day aged 3–90 days, one selected hostname. Up to five attempted internal units: property, web streams, compatibility and up to two 100-row report pages. Data API sampling, thresholds, other rows and collection gaps remain visible.") }}</p>
-                          <button [attr.lang]="uiLanguage()" type="submit" [disabled]="ga4SyncBusy() !== null">{{ t("Request bounded Analytics report") }}</button>
+                          <div [id]="'ga4-usage-check-' + source.id">
+                            <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                              handler="sync_ga4_landing" [connectionId]="source.id" [jobInput]="ga4SyncEstimateInputs()[source.id] ?? null" />
+                          </div>
+                          <button [attr.lang]="uiLanguage()" type="submit" [attr.aria-describedby]="'ga4-usage-check-' + source.id" [disabled]="ga4SyncBusy() !== null">{{ t("Request bounded Analytics report") }}</button>
                         </form>
                       }
                       <button [attr.lang]="uiLanguage()" type="button" class="secondary-button" (click)="refreshGA4Sync(source.id)" [disabled]="ga4SyncBusy() !== null">{{ t("Refresh Analytics report status") }}</button>
@@ -300,7 +304,7 @@ const connectionTypes = [
                      </p>
                    } @else { <p [attr.lang]="uiLanguage()">{{ t("No API sync recorded for this property.") }}</p> }
                    @if (canManage() && source.api_sync_available) {
-                     <form [attr.lang]="uiLanguage()" (submit)="startSync($event, source.id)">
+                     <form [attr.lang]="uiLanguage()" (submit)="startSync($event, source.id)" (change)="draftSync($event, source.id)">
                        <label [for]="'sync-day-' + source.id">{{ t("Finalized Search Console date (Pacific Time)") }}</label>
                        <input [id]="'sync-day-' + source.id" name="day" type="date" required />
                        <label [for]="'sync-grain-' + source.id">{{ t("Independent report dimension") }}</label>
@@ -312,7 +316,11 @@ const connectionTypes = [
                           }
                        </select>
                         <p [attr.lang]="uiLanguage()">{{ t('At most') }} {{ t(source.scope_kind === 'verified_domain_page_only' ? 'two API requests (property check plus one report page)' : 'three API requests (property check plus two report pages)') }} {{ t('for one date, aged 3–90 days. Google supplies top rows only; omitted rows are unknown. Internal usage: up to') }} {{ source.scope_kind === 'verified_domain_page_only' ? 2 : 3 }} {{ t('request units.') }}</p>
-                       <button [attr.lang]="uiLanguage()" type="submit" [disabled]="syncBusy() !== null || !!source.sync?.retry_after">{{ t("Sync this property") }}</button>
+                       <div [id]="'sync-usage-check-' + source.id">
+                         <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                           handler="sync_search_console" [connectionId]="source.id" [jobInput]="syncEstimateInputs()[source.id] ?? null" />
+                       </div>
+                       <button [attr.lang]="uiLanguage()" type="submit" [attr.aria-describedby]="'sync-usage-check-' + source.id" [disabled]="syncBusy() !== null || !!source.sync?.retry_after">{{ t("Sync this property") }}</button>
                      </form>
                      <button [attr.lang]="uiLanguage()" type="button" class="secondary-button" [disabled]="syncBusy() !== null" (click)="refreshSync(source.id)">{{ t("Refresh sync status") }}</button>
                    }
@@ -1157,6 +1165,9 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
   readonly performanceInspectionRevision = signal(0);
   /** C22.1c: the `audit_performance` input the launch would queue, or `null` while the form would refuse it. */
   readonly performanceEstimateInput = signal<Record<string, unknown> | null>(null);
+  /** C22.1h: per source id, the `usage/estimate/sources/<id>/` body the sync form would launch; absent while it would refuse. */
+  readonly syncEstimateInputs = signal<Readonly<Record<number, Record<string, unknown>>>>({});
+  readonly ga4SyncEstimateInputs = signal<Readonly<Record<number, Record<string, unknown>>>>({});
   private performanceRequest = 0;
   private pendingPerformance = { input: '', key: '' };
   readonly coverageBusy = signal<number | null>(null);
@@ -1326,6 +1337,8 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
       this.performanceRequest++;
       this.pendingPerformance = { input: '', key: '' };
       this.performanceEstimateInput.set(null);
+      this.syncEstimateInputs.set({});
+      this.ga4SyncEstimateInputs.set({});
       this.coverageBusy.set(null);
       this.coverageSourceId.set(null);
       this.coverageLoading.set(false);
@@ -1831,15 +1844,25 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     }
   }
 
+  /** C22.1h: the GA4 sync estimate body, from the same builder the launch uses; `null` while the launch would refuse. */
+  draftGA4Sync(event: Event, connectionId: number) {
+    const form = event.currentTarget as HTMLFormElement;
+    const source = this.sources().find((item) => item.id === connectionId);
+    const selection = this.canManage() && source?.provider === 'google_analytics_4' && source.api_sync_available
+      && form.checkValidity() ? ga4SyncSelection(form) : null;
+    this.ga4SyncEstimateInputs.update((inputs) => withSourceInput(inputs, connectionId,
+      selection && { day: selection.day, report_kind: selection.reportKind }));
+  }
+
   async startGA4Sync(event: SubmitEvent, connectionId: number) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const source = this.sources().find((item) => item.id === connectionId);
     if (!this.canManage() || source?.provider !== 'google_analytics_4' || !source.api_sync_available
       || !form.reportValidity() || this.ga4SyncBusy() !== null) return;
-    const day = String(new FormData(form).get('day'));
-    const reportKind = String(new FormData(form).get('report_kind'));
-    if (reportKind !== 'all_channels' && reportKind !== 'organic_search') return;
+    const selection = ga4SyncSelection(form);
+    if (!selection) return;
+    const { day, reportKind } = selection;
     const input = JSON.stringify([this.organizationId, this.projectId, connectionId, day, reportKind]);
     if (this.pendingGA4Sync.input !== input) this.pendingGA4Sync = { input, key: crypto.randomUUID() };
     const generation = this.generation;
@@ -2000,17 +2023,26 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
       grant.id, grant.revision), 'Local Google access disabled. Check whether remote revocation is still pending.');
   }
 
+  /** C22.1h: the Search Console sync estimate body; `null` while the launch would refuse or the source waits for its retry time. */
+  draftSync(event: Event, connectionId: number) {
+    const form = event.currentTarget as HTMLFormElement;
+    const source = this.sources().find((item) => item.id === connectionId);
+    const selection = this.canManage() && source?.api_sync_available && !source.sync?.retry_after
+      && form.checkValidity() ? searchConsoleSyncSelection(form, source) : null;
+    this.syncEstimateInputs.update((inputs) => withSourceInput(inputs, connectionId,
+      selection && { day: selection.day, dimensions: [selection.dimension] }));
+  }
+
   async startSync(event: SubmitEvent, connectionId: number) {
     event.preventDefault();
     const source = this.sources().find((item) => item.id === connectionId);
     const form = event.currentTarget as HTMLFormElement;
     if (!this.canManage() || !source?.api_sync_available || !form.reportValidity() || this.syncBusy() !== null) return;
-    const fields = new FormData(form);
-    const day = String(fields.get('day'));
-    const dimension = String(fields.get('dimension'));
-    if (source.scope_kind === 'verified_domain_page_only' && dimension !== 'page') {
+    const selection = searchConsoleSyncSelection(form, source);
+    if (!selection) {
       this.showError('Domain properties only support verified-origin page reports.'); return;
     }
+    const { day, dimension } = selection;
     const input = JSON.stringify([this.organizationId, this.projectId, connectionId, day, dimension]);
     if (this.pendingSync.input !== input) this.pendingSync = { input, key: crypto.randomUUID() };
     const generation = this.generation;
@@ -2986,6 +3018,8 @@ export class ProjectOnboarding implements OnInit, OnDestroy {
     if (generation !== this.generation) return;
     const request = ++this.sourcesRequest;
     this.sources.set([]); this.sourcesTruncated.set(false);
+    // The sync forms are re-created blank with the list, so their estimate lines start empty too (C22.1h).
+    this.syncEstimateInputs.set({}); this.ga4SyncEstimateInputs.set({});
     this.sourceLoading.set(true);
     this.sourceError.set(false);
     try {
@@ -3365,6 +3399,28 @@ function performanceSelection(form: HTMLFormElement) {
   const sources = fields.getAll('source').map(String);
   if (!target || !sources.length || (sources.includes('psi_lab') && (grain !== 'page' || strategy === 'tablet'))) return null;
   return { target, grain, strategy, sources };
+}
+
+/** C22.1h: the Search Console sync day and dimension the launch sends, or `null` (a domain property takes pages only). */
+function searchConsoleSyncSelection(form: HTMLFormElement, source: ProjectSourceInfo) {
+  const fields = new FormData(form);
+  const day = String(fields.get('day') ?? ''), dimension = String(fields.get('dimension') ?? '');
+  if (!day || (source.scope_kind === 'verified_domain_page_only' && dimension !== 'page')) return null;
+  return { day, dimension };
+}
+
+/** C22.1h: the GA4 sync day and report kind the launch sends, or `null` for an unknown report kind. */
+function ga4SyncSelection(form: HTMLFormElement) {
+  const fields = new FormData(form);
+  const day = String(fields.get('day') ?? ''), reportKind = String(fields.get('report_kind') ?? '');
+  if (!day || (reportKind !== 'all_channels' && reportKind !== 'organic_search')) return null;
+  return { day, reportKind: reportKind as 'all_channels' | 'organic_search' };
+}
+
+/** One source's estimate body set or withdrawn, leaving the other sources' lines alone. */
+function withSourceInput(inputs: Readonly<Record<number, Record<string, unknown>>>, id: number, body: Record<string, unknown> | null) {
+  const { [id]: _previous, ...rest } = inputs;
+  return body ? { ...rest, [id]: body } : rest;
 }
 
 function readPerformanceJob(value: unknown): value is PerformanceJob {
