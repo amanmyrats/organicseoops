@@ -2,6 +2,7 @@ import { reviewedText } from '../translation-review';
 import { Component, HostListener, Input, OnChanges, OnDestroy, SimpleChanges, signal } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage } from '../product-language';
+import { syncWindowInput, UsageEstimateLine } from './usage-forecast';
 
 export type YandexSyncGrant = { id: number; origin: string; revision: number; state: string; refresh_unknown: boolean;
   suggested_start: string; suggested_end: string; cursor: { status: string; error_category: string; quota_state: string;
@@ -15,7 +16,7 @@ type Sync = { id: number; project_id: number; grant_id: number; status: string; 
 type History = { project_id: number; method: string; jobs: Sync[]; next_before: number | null };
 
 @Component({
-  selector: 'app-project-yandex-sync',
+  selector: 'app-project-yandex-sync', imports: [UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" aria-labelledby="yandex-sync-title">
       <h2 id="yandex-sync-title">{{ t("Yandex aggregate API history") }}</h2>
@@ -32,13 +33,17 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
                 {{ cursor.anchor_start ?? t("unavailable") }} {{ t("through") }} {{ cursor.contiguous_reported_through ?? t("unavailable") }}{{ t(". Next requested start") }} {{ cursor.next_start ?? t("unavailable") }}{{ t(". This records returned daily show/click counts; positions may be unavailable. Provider finality is not established.") }}</p>
               @if (cursor.error_category) { <p>{{ t("Last attempt:") }} {{ cursor.error_category }}{{ t(". Retry no earlier than") }} {{ cursor.retry_after ?? t("the source throttle interval") }}.</p> }
             }
-            <form (submit)="start($event, grant)">
+            <form (submit)="start($event, grant)" (change)="draftSync($event, grant)">
               <label [for]="'yandex-sync-start-' + grant.id">{{ t("Inclusive source-calendar start") }}</label>
               <input [id]="'yandex-sync-start-' + grant.id" name="start" type="date" required [value]="grant.suggested_start">
               <label [for]="'yandex-sync-end-' + grant.id">{{ t("Inclusive source-calendar end") }}</label>
               <input [id]="'yandex-sync-end-' + grant.id" name="end" type="date" required [value]="grant.suggested_end">
               <p>{{ t("At most31 days per request within the local90-day bound. Provider history availability is not guaranteed. Submit successive windows to backfill; gaps or partial windows do not advance the contiguous cursor.") }}</p>
-              <button type="submit" [disabled]="busy() || loading()">{{ t("Request one bounded sync · maximum1 internal unit") }}</button>
+              <div [id]="'yandex-sync-usage-check-' + grant.id">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="sync_yandex_webmaster" [jobInput]="syncEstimateInput(grant)" />
+              </div>
+              <button type="submit" [disabled]="busy() || loading()" [attr.aria-describedby]="'yandex-sync-usage-check-' + grant.id">{{ t("Request one bounded sync · maximum1 internal unit") }}</button>
             </form>
           }
         }
@@ -86,13 +91,29 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
   readonly history = signal<History | null>(null); readonly selected = signal<Evidence | null>(null);
   readonly busy = signal(false); readonly loading = signal(false); readonly error = signal(''); readonly message = signal('');
   before: number | null = null; private generation = 0; private destroyed = false;
+  /** C22.1n: per grant, the last valid `{grant_id, date_start, date_end}` drafted from that grant's form; cleared by `clear()`. */
+  private readonly syncDrafts = signal<Readonly<Record<number, Record<string, unknown>>>>({});
   constructor(private readonly api: AccountApi) {}
+  syncEstimateInput(grant: YandexSyncGrant) {
+    return this.canManage && grant.state === 'active' && !grant.refresh_unknown && !this.busy() ? this.syncDrafts()[grant.id] ?? null : null;
+  }
+  /** The dates `start()` sends from this grant's form. */
+  private formWindow(form: HTMLFormElement) {
+    const data = new FormData(form); return { start: String(data.get('start') ?? ''), end: String(data.get('end') ?? '') };
+  }
+  /** Form-level `change`: `checkValidity()` only, never `reportValidity()`; `null` where the launch's own checks or the validator refuse. */
+  draftSync(event: Event, grant: YandexSyncGrant) {
+    const form = event.currentTarget as HTMLFormElement, { start, end } = this.formWindow(form);
+    const input = !this.busy() && this.canManage && grant.state === 'active' && !grant.refresh_unknown && form.checkValidity()
+      ? syncWindowInput(grant.id, start, end) : null;
+    this.syncDrafts.update(({ [grant.id]: _previous, ...rest }) => input ? { ...rest, [grant.id]: input } : rest);
+  }
   ngOnChanges(changes?: SimpleChanges) {
     if (changes && Object.keys(changes).every((key) => key === 'language')) return;
     this.clear(); void this.load();
   }
   ngOnDestroy() { this.destroyed = true; this.clear(); }
-  private clear() { ++this.generation; this.history.set(null); this.selected.set(null); this.busy.set(false); this.loading.set(false); this.error.set(''); this.message.set(''); }
+  private clear() { ++this.generation; this.history.set(null); this.selected.set(null); this.busy.set(false); this.loading.set(false); this.error.set(''); this.message.set(''); this.syncDrafts.set({}); }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
   private current(generation: number) { return generation === this.generation && !this.destroyed && !document.hidden; }
   private validJob(value: unknown): value is Sync {
@@ -127,8 +148,7 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
   async start(event: Event, grant: YandexSyncGrant) {
     event.preventDefault();
     if (this.busy() || document.hidden || !this.canManage || grant.refresh_unknown || grant.state !== 'active') return;
-    const data = new FormData(event.target as HTMLFormElement);
-    const start = String(data.get('start') ?? ''); const end = String(data.get('end') ?? '');
+    const { start, end } = this.formWindow(event.target as HTMLFormElement);
     const fingerprint = JSON.stringify([this.organizationId, this.projectId, grant.id, start, end]);
     let key = this.requestKeys.get(fingerprint);
     if (!key) { key = crypto.randomUUID(); this.requestKeys.set(fingerprint, key); }

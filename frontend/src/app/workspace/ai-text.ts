@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ModelUse, modelRecommendation } from '../model-recommendations';
 import { AccountApi, AIRoutingPolicyInfo, readAIRoutingPolicy } from '../account/account-api';
+import { UsageEstimateLine } from './usage-forecast';
 
 type ModelChoice = { id: number; provider_id: number; name: string; identifier: string; max_output_tokens: number | null;
   access_tier: 'unknown' | 'standard' | 'free'; price_known: boolean; privacy_policy_url: string };
@@ -130,7 +131,7 @@ const aiTextTurkish: Record<string, string> = {
 
 @Component({
   selector: 'app-ai-text',
-  imports: [RouterLink],
+  imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-shell" aria-labelledby="ai-text-title">
       <p class="eyebrow">{{ t("AI text") }}</p>
@@ -152,7 +153,7 @@ const aiTextTurkish: Record<string, string> = {
           @if (!models().length || !accounts().length) {
             <p>{{ t("No enabled text model and provider account are configured for this project.") }}</p>
           } @else {
-            <form (submit)="submit($event)">
+            <form (submit)="submit($event)" (change)="draftText($event)">
               <label for="ai-model">{{ t("Model") }}</label>
               <select id="ai-model" name="model_id" required aria-describedby="ai-model-help" (change)="selectModel($event)">
                 <option value="">{{ t("Choose a model") }}</option>
@@ -184,7 +185,11 @@ const aiTextTurkish: Record<string, string> = {
                 <label for="ai-free-consent"><input id="ai-free-consent" name="allow_free" type="checkbox" required />
                   {{ t("I explicitly opt in to this free-tier data use for this request.") }}</label>
               }
-              <button type="submit" [disabled]="busy()">{{ t("Reserve one unit and request text") }}</button>
+              <div id="ai-text-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="ai_text" [jobInput]="textEstimateInput()" />
+              </div>
+              <button type="submit" [disabled]="busy()" aria-describedby="ai-text-usage-check">{{ t("Reserve one unit and request text") }}</button>
             </form>
           }
         } @else { <p>{{ t("You may view this project but cannot launch AI work.") }}</p> }
@@ -297,6 +302,9 @@ export class AIText implements OnInit {
   readonly policyModelId = signal<number | null>(null);
   readonly confirmRemovePolicy = signal(false);
   readonly selectedModel = signal<number | null>(null);
+  /** C22.1n: the last valid explicit-model draft from `draftText`; shown only while the launch is allowed and idle. */
+  private readonly textDraft = signal<Record<string, unknown> | null>(null);
+  readonly textEstimateInput = computed(() => this.canLaunch() && !this.busy() ? this.textDraft() : null);
   readonly job = signal<AIJob | null>(null);
   readonly history = signal<AIHistoryRow[]>([]);
   readonly historyFailed = signal(false);
@@ -322,7 +330,7 @@ export class AIText implements OnInit {
       this.historyRequest++;
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
-      this.projectName.set(''); this.models.set([]); this.accounts.set([]); this.selectedModel.set(null);
+      this.projectName.set(''); this.models.set([]); this.accounts.set([]); this.selectedModel.set(null); this.textDraft.set(null);
       this.projectPolicy.set(null); this.effectivePolicy.set(null); this.policyModelId.set(null);
       this.confirmRemovePolicy.set(false);
       this.job.set(null); this.message.set(''); this.error.set(''); this.busy.set(false);
@@ -402,22 +410,41 @@ export class AIText implements OnInit {
     finally { if (generation === this.generation) this.loading.set(false); }
   }
 
-  async submit(event: SubmitEvent) {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    if (!form.reportValidity() || !this.canLaunch() || this.busy()) return;
+  /** C22.1n: `submit()`'s model/account checks and the exact body it sends (before its `idempotency_key`); `null` where it refuses. */
+  private textRequest(form: HTMLFormElement) {
     const fields = new FormData(form);
     const useDefault = fields.get('model_id') === 'default';
     const modelId = useDefault ? null : Number(fields.get('model_id'));
     const accountId = useDefault ? null : Number(fields.get('account_id'));
     const selected = this.models().find((row) => row.id === modelId);
     if (useDefault ? !this.effectivePolicy() : (modelId !== this.selectedModel() || !selected?.price_known
-      || selected.access_tier === 'unknown' || !this.availableAccounts().some((row) => row.id === accountId))) {
-      this.error.set('Choose a matching model and credential account.'); return;
-    }
+      || selected.access_tier === 'unknown' || !this.availableAccounts().some((row) => row.id === accountId))) return null;
     const data = { model_id: modelId, account_id: accountId, prompt: String(fields.get('prompt')),
       max_output_tokens: Number(fields.get('max_output_tokens')), max_cost_usd: String(fields.get('max_cost_usd')),
       allow_free: !useDefault && selected?.access_tier === 'free' && fields.has('allow_free') };
+    return { useDefault, free: selected?.access_tier === 'free', data };
+  }
+  /** Form-level `change`, read after the next render (a model change re-renders the accounts and the free-tier tick);
+   *  `checkValidity()` only. `null` on the default route (the server picks the model, which `HANDLERS["ai_text"]` refuses),
+   *  without the free-tier tick, and for a cost ceiling outside the validator's 0 < USD ≤ 100. */
+  draftText(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      const request = !this.busy() && form.isConnected && this.canLaunch() && form.checkValidity() ? this.textRequest(form) : null;
+      const cost = Number(request?.data.max_cost_usd);
+      this.textDraft.set(request && !request.useDefault && (!request.free || request.data.allow_free) && cost > 0 && cost <= 100
+        && request.data.max_output_tokens >= 1 && request.data.max_output_tokens <= 256 ? request.data : null);
+    });
+  }
+
+  async submit(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    if (!form.reportValidity() || !this.canLaunch() || this.busy()) return;
+    const request = this.textRequest(form);
+    if (!request) { this.error.set('Choose a matching model and credential account.'); return; }
+    const { data } = request;
     const input = JSON.stringify([this.organizationId, this.projectId, data]);
     if (this.pending.input !== input) this.pending = { input, key: crypto.randomUUID() };
     const generation = this.generation;
@@ -430,7 +457,7 @@ export class AIText implements OnInit {
       if (result.status !== 202 || !job || job.project_id !== this.projectId) throw new Error();
       this.job.set(job); this.pending = { input: '', key: '' };
       this.message.set('Job queued. Refresh its status; no provider call runs inside this browser request.');
-      form.reset(); this.selectedModel.set(null);
+      form.reset(); this.selectedModel.set(null); this.textDraft.set(null);
       void this.loadHistory();
     } catch { if (generation === this.generation) this.error.set('Job could not be confirmed. Retry unchanged inputs to avoid duplicate work.'); }
     finally { if (generation === this.generation) this.busy.set(false); }

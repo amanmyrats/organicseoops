@@ -20,6 +20,19 @@ export type UsageEstimate = { method: string; as_of: string; handler: string; pr
   blocked_by: string[]; commercial: EstimateCommercial; internal_month: { starts_on: string; ends_at: string; scopes: EstimateScope[] };
   rules: string[]; repeat?: Repeat & { first_at: string; last_at: string; units_per_run: number; total_units: number; runs_out_at: string | null } };
 
+/** C22.1n: the `sync_yandex_webmaster`/`sync_bing_webmaster` job input, or `null` where their shared `validate_input` refuses it
+ *  (real ISO days, 0 ≤ end − start < 31). The local history bound and "before today" use the server's date and stay launch-only. */
+export function syncWindowInput(grantId: number, start: unknown, end: unknown) {
+  const day = (value: unknown) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const time = Date.parse(`${value}T00:00:00Z`);
+    return Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== value ? null : time;
+  };
+  const from = day(start), to = day(end), span = from === null || to === null ? -1 : (to - from) / 86_400_000;
+  return Number.isSafeInteger(grantId) && grantId > 0 && span >= 0 && span < 31
+    ? { grant_id: grantId, date_start: start as string, date_end: end as string } : null;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';

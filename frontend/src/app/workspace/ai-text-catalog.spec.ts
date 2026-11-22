@@ -80,6 +80,65 @@ describe('Exact project AI catalog tier and account source', () => {
     }
     expect(api.createAIText).not.toHaveBeenCalled();
   });
+  it('C22.1n checks the exact explicit-model AI text input and stays quiet on the default route and outside the validator', async () => {
+    const estimateCalls: Record<string, unknown>[] = [];
+    const policy = { id: 2, project_id: 9, model_id: 3, account_id: 4, fallback_model_ids: [], max_output_tokens: 100,
+      max_cost_usd: '1.00', timeout_seconds: 30, revision: 1 };
+    const api = {
+      productLanguage: vi.fn(async () => ({ status: 401, body: {} })),
+      projects: vi.fn(async () => ({ status: 200, body: { projects: [{ id: 9, organization_id: 7, name: 'Synthetic project', role: 'member' }] } })),
+      projectAITextCatalog: vi.fn(async () => ({ status: 200, body: {
+        models: [{ id: 3, provider_id: 5, name: 'Synthetic model', identifier: 'fixture', max_output_tokens: 200,
+          access_tier: 'standard', price_known: true, privacy_policy_url: '' }],
+        accounts: [{ id: 4, provider_id: 5, label: 'Synthetic account', source: 'organization' }], cost_status: 'unknown' } })),
+      projectAIRouting: vi.fn(async () => ({ status: 200, body: { policy, effective: policy } })),
+      aiTextHistory: vi.fn(async () => ({ status: 200, body: { jobs: [], has_more: false } })),
+      createAIText: vi.fn(async () => ({ status: 202, body: { job: { id: 11, project_id: 9, status: 'queued', error_category: '', text: '',
+        attempted_units: 0, cancel_requested: false, updated_at: '2026-11-23T10:00:00+00:00', estimated_max_cost_usd: '0.01',
+        routing_source: 'explicit', fallback_index: 0, usage: null } } })),
+      projectUsageEstimate: vi.fn(async (_org: number, project: number, request: Record<string, unknown>) => {
+        estimateCalls.push(structuredClone(request));
+        return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00',
+          handler: request['handler'], provider: 'ai', units: 1, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+          internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+            used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } };
+      }),
+    };
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
+      { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ organizationId: '7', projectId: '9' })) } }] });
+    const fixture = TestBed.createComponent(AIText); fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false)); fixture.detectChanges();
+    const component = fixture.componentInstance, native = fixture.nativeElement as HTMLElement;
+    const form = native.querySelector('form') as HTMLFormElement, model = form.querySelector('#ai-model') as HTMLSelectElement;
+    const field = <T extends HTMLElement>(id: string) => form.querySelector(id) as T;
+    async function edit(node: HTMLElement) {
+      node.dispatchEvent(new Event('change', { bubbles: true })); fixture.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges();
+    }
+    model.value = 'default'; await edit(model);
+    field<HTMLTextAreaElement>('#ai-prompt').value = 'Synthetic notes'; field<HTMLInputElement>('#ai-max-cost').value = '0.5';
+    await edit(field('#ai-prompt'));
+    expect(form.checkValidity()).toBe(true); expect(component.textEstimateInput()).toBeNull(); // the default route: the server picks the model
+    model.value = '3'; await edit(model); field<HTMLSelectElement>('#ai-account').value = '4'; await edit(field('#ai-account'));
+    const input = { model_id: 3, account_id: 4, prompt: 'Synthetic notes', max_output_tokens: 100, max_cost_usd: '0.5', allow_free: false };
+    expect(component.textEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(estimateCalls).toHaveLength(1));
+    expect(estimateCalls[0]).toEqual({ handler: 'ai_text', input });
+    await vi.waitFor(() => { fixture.detectChanges(); expect(native.querySelector('#ai-text-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(native.querySelector('button[aria-describedby=ai-text-usage-check]')?.textContent).toContain('Reserve one unit and request text');
+    for (const cost of ['0', '0.000000', '100.000001', '999']) { // the HTML pattern accepts these; the validator wants 0 < USD ≤ 100
+      field<HTMLInputElement>('#ai-max-cost').value = cost; await edit(field('#ai-max-cost'));
+      expect(component.textEstimateInput(), cost).toBeNull();
+    }
+    field<HTMLInputElement>('#ai-max-cost').value = '0.5'; await edit(field('#ai-max-cost'));
+    expect(component.textEstimateInput()).toEqual(input);
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await fixture.whenStable(); fixture.detectChanges();
+    expect(api.createAIText).toHaveBeenCalledOnce();
+    const [, , sent] = api.createAIText.mock.calls[0] as unknown as [number, number, Record<string, unknown>];
+    const { idempotency_key, ...body } = sent; expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+    expect(component.textEstimateInput()).toBeNull(); // the launch resets the form and the draft
+    fixture.destroy();
+  });
   it('keeps invalid or unavailable personal AI-text preference and fresh production rendering English', async () => {
     const api = {
       productLanguage: vi.fn(),

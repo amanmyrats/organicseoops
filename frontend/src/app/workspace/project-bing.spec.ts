@@ -30,7 +30,16 @@ async function setup(grants: Record<string, unknown> = access(), jobs: unknown[]
       ? { status: 200, body: { project_id: 9, job: { ...sync, evidence } } as Record<string, unknown> }
       : { status: 200, body: { project_id: 9, method: METHOD, jobs, next_before: null } as Record<string, unknown> }),
     reauthenticate: vi.fn(), connectBingApiKey: vi.fn(), startBingConsent: vi.fn(), disconnectBingGrant: vi.fn(),
-    reportBingExchangeRevoked: vi.fn(), startBingSync: vi.fn() };
+    reportBingExchangeRevoked: vi.fn(),
+    startBingSync: vi.fn(async () => ({ status: 202, body: { project_id: 9, job: { ...sync, id: 12, status: 'queued', error_category: '' } } as Record<string, unknown> })),
+    estimateCalls: [] as Record<string, unknown>[],
+    async projectUsageEstimate(_org: number, project: number, request: Record<string, unknown>) {
+      this.estimateCalls.push(structuredClone(request));
+      return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00',
+        handler: request['handler'], provider: 'source_import', units: 1, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+        internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+          used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } as Record<string, unknown> };
+    } };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
   const fixture = TestBed.createComponent(ProjectBing);
@@ -57,6 +66,36 @@ describe('Bing Webmaster statistics', () => {
     await component.inspect(8); fixture.detectChanges();
     expect(root.textContent).toContain('Partial provider coverage');
     expect([...root.querySelectorAll('.badge.is-warning')].map(badge => badge.textContent?.trim())).toEqual(['Queries: unavailable']);
+  });
+
+  it('C22.1n checks the exact drafted sync window per grant and withdraws it outside the validator and after a launch', async () => {
+    const { api, component, fixture, root } = await setup();
+    const form = root.querySelector('#bing-start-4')!.closest('form') as HTMLFormElement;
+    const start = form.elements.namedItem('start') as HTMLInputElement, end = form.elements.namedItem('end') as HTMLInputElement;
+    const change = (node: HTMLElement) => { node.dispatchEvent(new Event('change', { bubbles: true })); fixture.detectChanges(); };
+    expect(component.syncEstimateInput(grant as never)).toBeNull(); // pre-filled dates draft nothing until the form changes
+    end.value = '2026-11-01'; change(end); expect(component.syncEstimateInput(grant as never)).toBeNull(); // 32 inclusive days
+    end.value = '2026-10-31'; change(end);
+    const input = { grant_id: 4, date_start: '2026-10-01', date_end: '2026-10-31' };
+    expect(component.syncEstimateInput(grant as never)).toEqual(input);
+    expect(component.syncEstimateInput({ ...grant, refresh_unknown: true } as never)).toBeNull();
+    expect(component.syncEstimateInput({ ...grant, state: 'verifying' } as never)).toBeNull();
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    expect(api.estimateCalls[0]).toEqual({ handler: 'sync_bing_webmaster', input });
+    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#bing-usage-check-4')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(root.querySelector('button[aria-describedby=bing-usage-check-4]')?.textContent).toContain('Request sync · 1 internal unit');
+    start.value = '2026-11-01'; change(start); expect(component.syncEstimateInput(grant as never)).toBeNull(); // end before start
+    start.value = '2026-10-01'; change(start); expect(component.syncEstimateInput(grant as never)).toEqual(input);
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(api.startBingSync).toHaveBeenCalledOnce());
+    const [, , sent] = api.startBingSync.mock.calls[0] as unknown as [number, number, Record<string, unknown>];
+    const { revision, request_key, ...body } = sent;
+    expect(revision).toBe(1); expect(typeof request_key).toBe('string'); expect(body).toEqual(input);
+    await vi.waitFor(() => expect(component.message()).toContain('Sync recorded'));
+    expect(component.syncEstimateInput(grant as never)).toBeNull(); // the launch's reload clears every draft
+    TestBed.resetTestingModule();
+    const viewer = await setup(access({ can_manage: false }));
+    expect(viewer.root.querySelector('#bing-start-4')).toBeNull(); expect(viewer.root.querySelector('app-usage-estimate')).toBeNull();
   });
 
   it('rejects malformed history', async () => {

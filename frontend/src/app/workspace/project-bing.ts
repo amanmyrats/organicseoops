@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { syncWindowInput, UsageEstimateLine } from './usage-forecast';
 
 const METHOD = 'bing-webmaster-stats-v1';
 type Cursor = { status: string; error_category: string; quota_state: string; retry_after: string | null;
@@ -32,7 +33,7 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
 
 @Component({
   selector: 'app-project-bing',
-  imports: [RouterLink],
+  imports: [RouterLink, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="bing-title">
       <header class="page-header">
@@ -130,12 +131,16 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
                   </ul>
                   @if (cursor.error_category) { <p class="alert alert-info">{{ t("Last attempt:") }} {{ cursor.error_category }}@if (cursor.retry_after) { · {{ t("retry no earlier than") }} {{ cursor.retry_after }} }</p> }
                 }
-                <form class="filter-bar" (submit)="startSync($event, grant)">
+                <form class="filter-bar" (submit)="startSync($event, grant)" (change)="draftSync($event, grant)">
                   <label [for]="'bing-start-' + grant.id">{{ t("Start (inclusive)") }}</label>
                   <input [id]="'bing-start-' + grant.id" name="start" type="date" required [value]="grant.suggested_start">
                   <label [for]="'bing-end-' + grant.id">{{ t("End (inclusive)") }}</label>
                   <input [id]="'bing-end-' + grant.id" name="end" type="date" required [value]="grant.suggested_end">
-                  <button type="submit" [disabled]="busy() || loading()">{{ t("Request sync · 1 internal unit") }}</button>
+                  <div class="usage-check" [id]="'bing-usage-check-' + grant.id">
+                    <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                      handler="sync_bing_webmaster" [jobInput]="syncEstimateInput(grant)" />
+                  </div>
+                  <button type="submit" [disabled]="busy() || loading()" [attr.aria-describedby]="'bing-usage-check-' + grant.id">{{ t("Request sync · 1 internal unit") }}</button>
                 </form>
                 <p class="field-help">{{ t("At most") }} {{ auth.max_window_days }} {{ t("days per request within the local") }} {{ auth.local_history_days }}{{ t("-day bound. Bing's own history is not guaranteed. Query rows are limited to the top") }} {{ auth.query_row_limit }} {{ t("by impressions and use Bing reporting periods, not days.") }}</p>
               </section>
@@ -231,7 +236,7 @@ type History = { project_id: number; method: string; jobs: Sync[]; next_before: 
       }
       <div class="button-row"><button type="button" class="secondary-button" [disabled]="busy() || loading()" (click)="load(before)">{{ t("Refresh access and history") }}</button></div>
     </section>`,
-  styles: `section { overflow-wrap: anywhere; } .card h3, .card h2 { margin: 0; } .filter-bar input[type="date"] { max-width: 12rem; }`,
+  styles: `section { overflow-wrap: anywhere; } .card h3, .card h2 { margin: 0; } .filter-bar input[type="date"] { max-width: 12rem; } .filter-bar .usage-check { flex: 1 1 100%; min-width: 0; }`,
 })
 export class ProjectBing implements OnInit {
   readonly productLanguage = signal<'en' | 'tr'>('en');
@@ -266,8 +271,26 @@ export class ProjectBing implements OnInit {
       if (!this.destroy.destroyed && result.status === 200 && isProductLanguageResult(result.body)) this.productLanguage.set(result.body['language']);
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
+  /** C22.1n: per grant, the last valid `{grant_id, date_start, date_end}` drafted from that grant's form; cleared by `clear()`. */
+  private readonly syncDrafts = signal<Readonly<Record<number, Record<string, unknown>>>>({});
+  /** Shown only while `startSync()` would send: manage access, connector enabled, grant active and not `refresh_unknown`. */
+  private syncAllowed(grant: Grant) {
+    const auth = this.access();
+    return !!auth?.can_manage && auth.enabled && grant.state === 'active' && !grant.refresh_unknown;
+  }
+  syncEstimateInput(grant: Grant) { return this.syncAllowed(grant) && !this.busy() ? this.syncDrafts()[grant.id] ?? null : null; }
+  /** The dates `startSync()` sends from this grant's form. */
+  private formWindow(form: HTMLFormElement) {
+    const data = new FormData(form); return { start: String(data.get('start') ?? ''), end: String(data.get('end') ?? '') };
+  }
+  /** Form-level `change`: `checkValidity()` only, never `reportValidity()`; `null` where the launch's own checks or the validator refuse. */
+  draftSync(event: Event, grant: Grant) {
+    const form = event.currentTarget as HTMLFormElement, { start, end } = this.formWindow(form);
+    const input = !this.busy() && this.syncAllowed(grant) && form.checkValidity() ? syncWindowInput(grant.id, start, end) : null;
+    this.syncDrafts.update(({ [grant.id]: _previous, ...rest }) => input ? { ...rest, [grant.id]: input } : rest);
+  }
   private clear() {
-    ++this.generation; this.access.set(null); this.history.set(null); this.selected.set(null);
+    ++this.generation; this.access.set(null); this.history.set(null); this.selected.set(null); this.syncDrafts.set({});
     this.busy.set(false); this.loading.set(false); this.error.set(''); this.message.set('');
   }
   private current(generation: number) { return generation === this.generation && !document.hidden && !this.destroy.destroyed; }
@@ -413,8 +436,7 @@ export class ProjectBing implements OnInit {
   async startSync(event: Event, grant: Grant) {
     event.preventDefault();
     if (this.busy() || !this.access()?.can_manage || grant.state !== 'active' || grant.refresh_unknown) return;
-    const data = new FormData(event.target as HTMLFormElement);
-    const start = String(data.get('start') ?? ''); const end = String(data.get('end') ?? '');
+    const { start, end } = this.formWindow(event.target as HTMLFormElement);
     const fingerprint = JSON.stringify([this.organizationId, this.projectId, grant.id, start, end]);
     let key = this.requestKeys.get(fingerprint);
     if (!key) { key = crypto.randomUUID(); this.requestKeys.set(fingerprint, key); }
