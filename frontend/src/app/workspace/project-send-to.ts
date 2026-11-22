@@ -10,6 +10,7 @@ import { reviewedText } from '../translation-review';
 
 const LOG_LIMIT = 50;
 const GRANT_LIMIT = 20;
+const TOOL_LIMIT = 50;
 const SOURCE_TYPES = ['finding', 'action'] as const;
 const DELIVERY_STATES = ['queued', 'sending', 'sent', 'failed', 'unknown'] as const;
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -27,12 +28,17 @@ export type SendToDelivery = {
   error_category: string; issue_number: number | null; issue_url: string | null; created_at: string; sent_at: string | null;
   completed_at: string | null; can_resend: boolean;
 };
-/** A destination is one active endpoint or one issues repository; a preview and an approval belong to exactly one. */
-type Destination = { kind: 'webhook' | 'github'; id: number };
+export type TaskKind = 'jira' | 'trello';
+/** A Jira Cloud project or Trello list a manager added with their own token; the token never comes back. */
+export type SendToTaskTool = { id: number; kind: TaskKind; name: string; host: string; project_key: string; issue_type_id: string;
+  list_id: string; state: 'active' | 'disabled'; revision: number; created_at: string; disabled_at: string | null;
+  connected_by_you: boolean; can_send: boolean };
+/** A destination is one active endpoint, one issues repository or one Jira/Trello destination; a preview and an approval belong to exactly one. */
+type Destination = { kind: 'webhook' | 'github' | 'task'; id: number };
 type Source = { type: SourceType; id: number };
 /** One preview, bound to the source and destination it was asked for (and the delivery it would re-send). */
 type Shown = { source: Source; destination: Destination | null; resendOf: number | null; title: string; body: string;
-  json: string | null; sha: string; bytes: number };
+  json: string | null; sha: string; bytes: number; taskKind: TaskKind | null; note: string | null };
 type Status = { kind: 'success' | 'error' | 'info'; text: string } | null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,6 +65,31 @@ export function readSendToGrant(value: unknown, manager: boolean): SendToGrant |
   // Only a manager who connected a current grant can send with it.
   if (value['can_send'] && (!manager || !value['connected_by_you'] || !value['source_current'])) return null;
   return value as unknown as SendToGrant;
+}
+
+const JIRA_SITE = /^(?!-)[a-z0-9-]{1,63}(?<!-)\.atlassian\.net$/;
+const JIRA_PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,31}$/;
+const DIGITS = /^[0-9]{1,20}$/;
+const TRELLO_ID = /^[A-Za-z0-9]{8,64}$/;
+const TRELLO_SECRET = /^[A-Za-z0-9]{16,256}$/;
+const HEADER_TOKEN = /^[\x21-\x7e]{8,512}$/;
+const EMAIL = /^[\x21-\x39\x3b-\x3f\x41-\x7e]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+/** Strict reading of one Jira/Trello destination: only its own target fields, and sendable only by its creator while a manager. */
+export function readSendToTaskTool(value: unknown, manager: boolean): SendToTaskTool | null {
+  if (!isRecord(value) || !isId(value['id']) || !['jira', 'trello'].includes(value['kind'] as string) || !isText(value['name'], 80)
+      || !value['name'] || CONTROL.test(value['name']) || !['active', 'disabled'].includes(value['state'] as string)
+      || !isId(value['revision']) || !isTime(value['created_at']) || !isOptionalTime(value['disabled_at'])
+      || (value['state'] === 'disabled') !== (value['disabled_at'] !== null)
+      || ['connected_by_you', 'can_send'].some((key) => typeof value[key] !== 'boolean')
+      || ['host', 'project_key', 'issue_type_id', 'list_id'].some((key) => typeof value[key] !== 'string')) return null;
+  const jira = value['kind'] === 'jira';
+  if (jira ? !JIRA_SITE.test(value['host'] as string) || !JIRA_PROJECT_KEY.test(value['project_key'] as string)
+        || !DIGITS.test(value['issue_type_id'] as string) || value['list_id'] !== ''
+      : value['host'] !== 'trello.com' || !TRELLO_ID.test(value['list_id'] as string)
+        || value['project_key'] !== '' || value['issue_type_id'] !== '') return null;
+  if (value['can_send'] && (!manager || !value['connected_by_you'] || value['state'] !== 'active')) return null;
+  return value as unknown as SendToTaskTool;
 }
 
 const TASK_FIELDS = ['task_tool_id', 'task_tool_name', 'item_key', 'item_url'] as const;
@@ -127,6 +158,35 @@ const FAILURE_REASONS: Readonly<Record<string, string>> = {
   quota_limited: 'GitHub rate limited the request',
   request_outcome_unknown: 'the connection failed before the request was made',
 };
+/** Jira/Trello rows: the provider is named, and a refused token is fixed by adding the destination again (it can't be edited). */
+const TASK_FAILURE_REASONS: Readonly<Record<TaskKind, Readonly<Record<string, string>>>> = {
+  jira: {
+    authorization_unavailable: 'Jira refused the token or its access; disable this destination and add it again with a current API token',
+    quota_limited: 'Jira rate limited the request',
+    request_refused: 'Jira refused the issue; check the project key and the issue type id',
+  },
+  trello: {
+    authorization_unavailable: 'Trello refused the key or token; disable this destination and add it again with a current token',
+    quota_limited: 'Trello rate limited the request',
+    request_refused: 'Trello refused the card; check the list id',
+    destination_not_found: 'Trello did not find the list',
+  },
+};
+const TASK_COMMON_REASONS: Readonly<Record<string, string>> = {
+  approval_expired: FAILURE_REASONS['approval_expired'], message_changed: FAILURE_REASONS['message_changed'],
+  authority_or_destination_changed: 'the sender\'s rights or the Jira or Trello destination changed',
+  destination_disabled: 'the destination was disabled',
+  destination_unavailable: 'sending to this destination is not available',
+  credential_unavailable: 'the stored token could not be read; add the destination again',
+  invalid_request: 'the stored destination or message could not be used',
+  endpoint_unreachable: 'the service could not be reached; nothing was created',
+  egress_denied: 'the platform blocked the connection; nothing was created',
+};
+function failureReasons(row: SendToDelivery): Readonly<Record<string, string>> {
+  if (row.destination_type === 'jira_task') return { ...TASK_COMMON_REASONS, ...TASK_FAILURE_REASONS.jira };
+  if (row.destination_type === 'trello_task') return { ...TASK_COMMON_REASONS, ...TASK_FAILURE_REASONS.trello };
+  return FAILURE_REASONS;
+}
 /** Platform-written refusals the page can explain; any other one gets the generic text for its status. */
 const REFUSALS: Readonly<Record<string, string>> = {
   'Use an https:// address of at most 512 plain characters.': 'Use an https:// address of at most 512 plain characters.',
@@ -144,6 +204,26 @@ const REFUSALS: Readonly<Record<string, string>> = {
   'Only the action\'s current revision can be sent.': 'Only the action\'s current revision can be sent. Open the action again to send its newest revision.',
   'The message is over the size limit.': 'This message is over the size limit and cannot be sent.',
   'This message can\'t be shown as a GitHub issue.': 'This message cannot be shown as a GitHub issue.',
+  'Name the destination.': 'Name the destination in plain text of at most 80 characters.',
+  'Name the destination in plain text of at most 80 characters.': 'Name the destination in plain text of at most 80 characters.',
+  'Enter the destination as plain text.': 'Enter the destination as plain text.',
+  'Choose Jira or Trello.': 'Choose Jira or Trello.',
+  'Use your Jira Cloud site name, like your-team.atlassian.net.': 'Use your Jira Cloud site name, like your-team.atlassian.net.',
+  'Use the Jira project key in capital letters, like SEO.': 'Use the Jira project key in capital letters, like SEO.',
+  'Use the numeric id of the Jira issue type.': 'Use the numeric id of the Jira issue type.',
+  'Use the id of the Trello list.': 'Use the id of the Trello list (8 to 64 letters and digits).',
+  'Enter the credentials this destination needs.': 'Enter the credentials this destination needs.',
+  'Enter the email address of your Atlassian account.': 'Enter the email address of your Atlassian account.',
+  'Enter the Atlassian API token as shown when you created it.': 'Enter the Atlassian API token as shown when you created it.',
+  'Enter the Trello API key and token as letters and digits only.': 'Enter the Trello API key and token as letters and digits only.',
+  'Disable a Jira or Trello destination before adding another one.': 'This project already has the most active Jira and Trello destinations allowed. Disable one before adding another.',
+  'Webhook secret encryption is not configured on this platform.': 'Storing secrets is not set up on this platform yet, so nothing was added.',
+  'This destination is disabled.': 'This destination is disabled. Choose another destination.',
+  'Only the person who added this destination can send with it, because the card or issue is created with their own token.':
+    'Only the person who added this destination can send with it, because the card or issue is created with their own token.',
+  'Sending to this destination is not available.': 'Sending to this destination is not available.',
+  'This message has no title to use as a Trello card name.': 'This message has no title to use as a Trello card name.',
+  'This message has no title to use as a Jira summary.': 'This message has no title to use as a Jira summary.',
 };
 
 /**
@@ -151,6 +231,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
  * connected for issues and the delivery log, and may preview a message. A project manager adds or disables endpoints and approves
  * one exact previewed message for one destination; nothing is sent by a job, a schedule or a state change. The source comes from
  * the `source_type`/`source_id` query parameters set by "Send to…" on a finding or an action.
+ * C11.2e: a manager also adds Jira Cloud projects and Trello lists with their own write-only token; only that person sends
+ * to them, and a failed or unknown Jira/Trello delivery can be re-sent once like any other.
  */
 @Component({
   selector: 'app-project-send-to',
@@ -160,7 +242,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
       <header class="st-head">
         <p class="back-link"><a [routerLink]="['/app/actions', organizationId, projectId]">{{ t("Return to actions") }}</a> · <a [routerLink]="['/app/findings', organizationId, projectId]">{{ t("Findings") }}</a></p>
         <h1 id="st-title" tabindex="-1">{{ t("Send to task tools") }}</h1>
-        <p class="lead">{{ t("Send one finding or action to your own webhook or open it as a GitHub issue. Every send is one person's approval of one exact, previewed message. Nothing is sent automatically.") }}</p>
+        <p class="lead">{{ t("Send one finding or action to your own webhook, or open it as a GitHub issue, a Jira issue or a Trello card. Every send is one person's approval of one exact, previewed message. Nothing is sent automatically.") }}</p>
       </header>
 
       @if (loading() && !loaded()) { <p role="status" class="is-loading">{{ t("Loading send-to destinations and the delivery log.") }}</p> }
@@ -177,7 +259,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
 
       @if (loaded()) {
         @if (!canManage()) {
-          <p class="alert alert-info">{{ t("Project managers add endpoints and send messages. You can read the delivery log and preview a message.") }}</p>
+          <p class="alert alert-info">{{ t("Project managers add destinations and send messages. You can read the delivery log and preview a message.") }}</p>
         }
 
         <section class="card st-card" aria-labelledby="st-compose-title">
@@ -192,7 +274,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
             <p class="st-meta">{{ t("Source") }}: {{ sourceLabel(source()!.type, source()!.id) }}</p>
             @if (canManage()) {
               @if (!destinations().length) {
-                <p class="alert alert-info">{{ t("No destination is ready. Add a webhook endpoint below, or connect a repository for issues on the repository connections page.") }}</p>
+                <p class="alert alert-info">{{ t("No destination is ready. Add a webhook endpoint or a Jira or Trello destination below, or connect a repository for issues on the repository connections page.") }}</p>
               } @else {
                 <div class="st-field">
                   <label for="st-destination">{{ t("Destination") }}</label>
@@ -202,7 +284,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
                       <option [value]="item.key" [selected]="destinationKey() === item.key" lang="">{{ item.label }}</option>
                     }
                   </select>
-                  <p class="field-help">{{ t("A webhook receives the signed JSON message. A GitHub issue is opened in the chosen repository with you as its author.") }}</p>
+                  <p class="field-help">{{ t("A webhook receives the signed JSON message. A GitHub issue, Jira issue or Trello card is created with you as its author, using the connection or token you added.") }}</p>
                 </div>
               }
             }
@@ -216,9 +298,10 @@ const REFUSALS: Readonly<Record<string, string>> = {
         <ng-template #previewBlock>
           @if (shown(); as view) {
             <div class="st-preview" role="region" [attr.aria-label]="t('Message preview')">
-              <h3 id="st-preview-title" tabindex="-1">{{ t(view.destination?.kind === 'github' ? 'Issue that would be opened' : 'Message that would be sent') }}</h3>
+              <h3 id="st-preview-title" tabindex="-1">{{ t(previewHeading(view)) }}</h3>
               <p class="st-meta">{{ t("To") }}: <span lang="">{{ destinationText(view.destination) }}</span> · {{ view.bytes }} {{ t("bytes") }}</p>
-              <p class="st-subject"><strong>{{ t("Title") }}:</strong> <span lang="">{{ view.title }}</span></p>
+              <p class="st-subject"><strong>{{ t(view.taskKind === 'jira' ? 'Summary' : view.taskKind === 'trello' ? 'Card name' : 'Title') }}:</strong> <span lang="">{{ view.title }}</span></p>
+              @if (view.note) { <p class="st-meta st-note" lang="en">{{ view.note }}</p> }
               <pre class="st-body" lang="">{{ view.body }}</pre>
               @if (view.json) {
                 <details class="st-details"><summary>{{ t("Full JSON message (the same content is signed and sent in compact form)") }}</summary><pre class="st-body" lang="">{{ view.json }}</pre></details>
@@ -226,9 +309,9 @@ const REFUSALS: Readonly<Record<string, string>> = {
               <p class="st-meta">{{ t("Text from crawled pages is shown and sent as plain text.") }} SHA-256 <code>{{ view.sha }}</code></p>
               @if (canManage() && view.destination && destinationReady(view.destination)) {
                 <label class="st-check"><input type="checkbox" [checked]="approved()" [disabled]="busy()" (change)="approved.set($any($event.target).checked)">
-                  {{ t(view.destination.kind === 'github' ? 'I approve opening exactly this issue. It is public to everyone who can see the repository and cannot be recalled from here.' : 'I approve sending exactly this message to this endpoint. It leaves OrganicSEOOps and cannot be recalled.') }}</label>
+                  {{ t(approvalText(view)) }}</label>
                 <div class="st-actions">
-                  <button type="button" [disabled]="busy() || !approved()" (click)="send()">{{ t(busy() ? 'Working…' : view.resendOf ? 'Re-send this message' : view.destination.kind === 'github' ? 'Open the issue' : 'Send the message') }}</button>
+                  <button type="button" [disabled]="busy() || !approved()" (click)="send()">{{ t(busy() ? 'Working…' : view.resendOf ? 'Re-send this message' : sendLabel(view)) }}</button>
                   <button type="button" class="secondary-button" [disabled]="busy()" (click)="dropPreview()">{{ t("Close preview") }}</button>
                 </div>
               } @else {
@@ -259,7 +342,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
                       @if (row.state === 'sent' && safeIssue(row); as url) { · <a [href]="url" target="_blank" rel="noopener noreferrer">{{ t("Issue") }} #{{ row.issue_number }}</a> }
                       @if (row.state === 'sent' && safeItem(row); as url) { · <a [href]="url" target="_blank" rel="noopener noreferrer">{{ row.destination_type === 'jira_task' ? row.item_key : t("Card") }}</a> }</span>
                     @if (row.state === 'failed' && row.error_category) {
-                      <span class="st-meta" [attr.lang]="knownReason(row.error_category) ? null : ''">{{ reason(row.error_category) }}</span>
+                      <span class="st-meta" [attr.lang]="knownReason(row) ? null : ''">{{ reason(row) }}</span>
                     }
                     @if (row.state === 'unknown') {
                       <span class="st-meta">{{ t(unknownText(row)) }}</span>
@@ -358,6 +441,97 @@ const REFUSALS: Readonly<Record<string, string>> = {
             }
           }
         </section>
+
+        <section class="card st-card" aria-labelledby="st-tools-title">
+          <h2 id="st-tools-title">{{ t("Jira and Trello") }}</h2>
+          <p class="st-meta">{{ t("A Jira issue or Trello card is created with the API token of the manager who added the destination, so only that person can send to it. Tokens are stored encrypted, are never shown again and are never checked against Jira or Trello when added: the first send shows whether they work.") }}</p>
+          @if (!taskTools().length) {
+            <div class="empty-state"><strong>{{ t("No Jira or Trello destination yet") }}</strong>
+              <p>{{ t("Sending to Jira or Trello is off until a project manager adds a destination with their own token.") }}</p></div>
+          } @else {
+            <ul class="st-list">
+              @for (row of taskTools(); track row.id) {
+                <li>
+                  <div class="st-text">
+                    <strong lang="">{{ row.name }}</strong>
+                    <span class="st-meta">{{ t(row.kind === 'jira' ? 'Jira' : 'Trello') }} · <span lang="">{{ toolTarget(row) }}</span> · {{ t("added") }} {{ when(row.created_at) }}@if (row.disabled_at) { · {{ t("disabled") }} {{ when(row.disabled_at) }} }</span>
+                    <span><span [class]="'status-pill ' + (row.state === 'active' ? 'is-success' : '')">{{ t(row.state === 'active' ? 'Active' : 'Disabled') }}</span>
+                      @if (row.state === 'active') { <span class="st-meta"> {{ t(toolText(row)) }}</span> }</span>
+                  </div>
+                  @if (canManage() && row.state === 'active') {
+                    @if (confirmToolDisable() === row.id) {
+                      <div class="st-actions">
+                        <button type="button" class="danger-button" [id]="'st-tool-confirm-' + row.id" [disabled]="busy()" (click)="disableTool(row)">{{ t("Disable for good") }}</button>
+                        <button type="button" class="secondary-button" [disabled]="busy()" (click)="cancelToolDisable(row.id)">{{ t("Cancel") }}</button>
+                      </div>
+                    } @else {
+                      <button type="button" class="secondary-button" [id]="'st-tool-disable-' + row.id" [disabled]="busy()" (click)="startToolDisable(row.id)">{{ t("Disable…") }}</button>
+                    }
+                  }
+                </li>
+              }
+            </ul>
+            @if (taskToolsHaveMore()) { <p class="st-meta">{{ t("Only the newest 50 Jira and Trello destinations are listed.") }}</p> }
+          }
+          @if (canManage()) {
+            <form class="st-form" (submit)="$event.preventDefault(); createTool()" novalidate aria-labelledby="st-tool-form-title" autocomplete="off">
+              <h3 id="st-tool-form-title">{{ t("Add a Jira or Trello destination") }}</h3>
+              <fieldset class="st-kind" [disabled]="busy()">
+                <legend>{{ t("Tool") }}</legend>
+                <label><input type="radio" name="st-tool-kind" value="jira" [checked]="toolKind() === 'jira'" (change)="chooseToolKind('jira')"> Jira Cloud</label>
+                <label><input type="radio" name="st-tool-kind" value="trello" [checked]="toolKind() === 'trello'" (change)="chooseToolKind('trello')"> Trello</label>
+              </fieldset>
+              <div class="st-field">
+                <label for="st-tool-name">{{ t("Name") }}</label>
+                <input id="st-tool-name" type="text" maxlength="80" autocomplete="off" lang="" [value]="toolName()" [disabled]="busy()" (input)="toolName.set($any($event.target).value)">
+              </div>
+              @if (toolKind() === 'jira') {
+                <div class="st-field">
+                  <label for="st-tool-site">{{ t("Jira Cloud site") }}</label>
+                  <input id="st-tool-site" type="text" maxlength="100" autocomplete="off" lang="" spellcheck="false" placeholder="your-team.atlassian.net" [value]="toolSite()" [disabled]="busy()" aria-describedby="st-tool-site-help" (input)="toolSite.set($any($event.target).value)">
+                  <p id="st-tool-site-help" class="field-help">{{ t("Only Jira Cloud sites ending in .atlassian.net are supported.") }}</p>
+                </div>
+                <div class="st-pair">
+                  <div class="st-field">
+                    <label for="st-tool-key">{{ t("Project key") }}</label>
+                    <input id="st-tool-key" type="text" maxlength="32" autocomplete="off" lang="" spellcheck="false" placeholder="SEO" [value]="toolProjectKey()" [disabled]="busy()" (input)="toolProjectKey.set($any($event.target).value)">
+                  </div>
+                  <div class="st-field">
+                    <label for="st-tool-type">{{ t("Issue type id") }}</label>
+                    <input id="st-tool-type" type="text" inputmode="numeric" maxlength="20" autocomplete="off" lang="" spellcheck="false" [value]="toolIssueType()" [disabled]="busy()" aria-describedby="st-tool-type-help" (input)="toolIssueType.set($any($event.target).value)">
+                  </div>
+                </div>
+                <p id="st-tool-type-help" class="field-help">{{ t("The issue type id is the number in the address when a Jira administrator opens the issue type (for example Task) under Issue types.") }}</p>
+                <div class="st-field">
+                  <label for="st-tool-email">{{ t("Atlassian account email") }}</label>
+                  <input id="st-tool-email" type="email" maxlength="254" autocomplete="off" lang="" spellcheck="false" [value]="toolEmail()" [disabled]="busy()" (input)="toolEmail.set($any($event.target).value)">
+                </div>
+                <div class="st-field">
+                  <label for="st-tool-token">{{ t("Atlassian API token") }}</label>
+                  <input id="st-tool-token" type="password" maxlength="512" autocomplete="off" lang="" spellcheck="false" [value]="toolSecret()" [disabled]="busy()" aria-describedby="st-tool-token-help" (input)="toolSecret.set($any($event.target).value)">
+                  <p id="st-tool-token-help" class="field-help">{{ t("Create an API token in your Atlassian account security settings. Issues are created as this account.") }}</p>
+                </div>
+              } @else {
+                <div class="st-field">
+                  <label for="st-tool-list">{{ t("Trello list id") }}</label>
+                  <input id="st-tool-list" type="text" maxlength="64" autocomplete="off" lang="" spellcheck="false" [value]="toolList()" [disabled]="busy()" aria-describedby="st-tool-list-help" (input)="toolList.set($any($event.target).value)">
+                  <p id="st-tool-list-help" class="field-help">{{ t("The list's id, 8 to 64 letters and digits (shown as idList in a card's JSON export).") }}</p>
+                </div>
+                <div class="st-field">
+                  <label for="st-tool-api-key">{{ t("Trello API key") }}</label>
+                  <input id="st-tool-api-key" type="password" maxlength="256" autocomplete="off" lang="" spellcheck="false" [value]="toolKey()" [disabled]="busy()" (input)="toolKey.set($any($event.target).value)">
+                </div>
+                <div class="st-field">
+                  <label for="st-tool-trello-token">{{ t("Trello token") }}</label>
+                  <input id="st-tool-trello-token" type="password" maxlength="256" autocomplete="off" lang="" spellcheck="false" [value]="toolSecret()" [disabled]="busy()" aria-describedby="st-tool-trello-help" (input)="toolSecret.set($any($event.target).value)">
+                  <p id="st-tool-trello-help" class="field-help">{{ t("Create the API key and token for a Trello Power-Up you own. Cards are created as the Trello account that made the token.") }}</p>
+                </div>
+              }
+              <p class="field-help">{{ t("The token is sent once to OrganicSEOOps, stored encrypted and never shown again.") }}</p>
+              <button type="submit" [disabled]="busy()">{{ t(busy() ? 'Working…' : 'Add destination') }}</button>
+            </form>
+          }
+        </section>
       }
     </section>
   `,
@@ -371,6 +545,12 @@ const REFUSALS: Readonly<Record<string, string>> = {
     .st-field .field-help { margin: 0; }
     .st-field select, .st-field input { max-width: 100%; }
     .st-form { display: grid; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+    .st-form .field-help { margin: 0; }
+    .st-kind { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; border: 0; }
+    .st-kind legend { margin-bottom: var(--space-1); padding: 0; font-weight: var(--weight-medium); }
+    .st-kind label { display: inline-flex; align-items: center; gap: var(--space-1); }
+    .st-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-3); }
+    .st-note { font-style: italic; }
     .st-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
     .st-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
     .st-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3);
@@ -422,13 +602,28 @@ export class ProjectSendTo implements OnInit {
   readonly hookUrl = signal('');
   /** The signing secret from the create answer, in memory only; any reload drops it. */
   readonly secret = signal<{ name: string; secret: string } | null>(null);
+  readonly taskTools = signal<SendToTaskTool[]>([]);
+  readonly taskToolsHaveMore = signal(false);
+  readonly confirmToolDisable = signal(0);
+  readonly toolKind = signal<TaskKind>('jira');
+  readonly toolName = signal('');
+  readonly toolSite = signal('');
+  readonly toolProjectKey = signal('');
+  readonly toolIssueType = signal('');
+  readonly toolList = signal('');
+  readonly toolEmail = signal('');
+  /** Write-only credentials, in memory only until the add answer; cleared on success, a kind switch, a project change or leaving. */
+  readonly toolKey = signal('');
+  readonly toolSecret = signal('');
 
-  /** Managers send to an active endpoint or to a repository they connected for issues while it is current. */
+  /** Managers send to an active endpoint, to a repository they connected for issues while it is current, or to a Jira/Trello destination they added. */
   readonly destinations = computed(() => [
     ...this.webhooks().filter((row) => row.state === 'active')
       .map((row) => ({ key: `webhook:${row.id}`, label: `${this.t('Webhook')}: ${row.name} (${row.host})` })),
     ...this.grants().filter((row) => row.can_send)
       .map((row) => ({ key: `github:${row.id}`, label: `${this.t('GitHub issue in')} ${row.repository}` })),
+    ...this.taskTools().filter((row) => row.can_send)
+      .map((row) => ({ key: `task:${row.id}`, label: this.toolLabel(row) })),
   ]);
   readonly destinationKey = computed(() => { const value = this.destination(); return value ? `${value.kind}:${value.id}` : ''; });
   private generation = 0;
@@ -436,7 +631,7 @@ export class ProjectSendTo implements OnInit {
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Send to task tools')} — OrganicSEOOps`));
-    destroy.onDestroy(() => { this.generation++; this.sendEpoch++; this.secret.set(null); });
+    destroy.onDestroy(() => { this.generation++; this.sendEpoch++; this.secret.set(null); this.clearToolSecrets(); });
   }
 
   ngOnInit() {
@@ -469,8 +664,8 @@ export class ProjectSendTo implements OnInit {
   sourceLabel(type: SourceType, id: number) { return `${this.t(type === 'finding' ? 'finding' : 'action record')} #${id}`; }
   stateLabel(state: string) { return STATE_LABELS[state] ?? state; }
   stateClass(state: string) { return STATE_CLASSES[state] ?? ''; }
-  knownReason(code: string) { return Object.hasOwn(FAILURE_REASONS, code); }
-  reason(code: string) { return this.knownReason(code) ? this.t(FAILURE_REASONS[code]) : code; }
+  knownReason(row: SendToDelivery) { return Object.hasOwn(failureReasons(row), row.error_category); }
+  reason(row: SendToDelivery) { return this.knownReason(row) ? this.t(failureReasons(row)[row.error_category]) : row.error_category; }
   safeIssue(row: SendToDelivery) { return safeIssueUrl(row); }
   safeItem(row: SendToDelivery) { return safeItemUrl(row); }
   unknownText(row: SendToDelivery) {
@@ -484,16 +679,44 @@ export class ProjectSendTo implements OnInit {
     if (row.destination_type === 'trello_task') return `${this.t('Trello card in')} ${row.task_tool_name}`;
     return row.destination_type === 'github_issue' ? `${this.t('GitHub issue in')} ${row.repository}` : `${this.t('Webhook')}: ${row.webhook_name} (${row.host})`;
   }
-  /** Re-sending to Jira or Trello comes with their destination choice (C11.2e); until then their rows only show. */
-  canResend(row: SendToDelivery) { return row.can_resend && this.canManage() && !isTaskRow(row); }
+  canResend(row: SendToDelivery) { return row.can_resend && this.canManage(); }
   destinationText(value: Destination | null) {
     if (!value) return this.t('no destination chosen (plain message)');
     if (value.kind === 'github') {
       const grant = this.grants().find((row) => row.id === value.id);
       return grant ? `${this.t('GitHub issue in')} ${grant.repository}` : `${this.t('GitHub issue')} #${value.id}`;
     }
+    if (value.kind === 'task') {
+      const tool = this.taskTools().find((row) => row.id === value.id);
+      return tool ? this.toolLabel(tool) : `${this.t('Jira or Trello destination')} #${value.id}`;
+    }
     const hook = this.webhooks().find((row) => row.id === value.id);
     return hook ? `${this.t('Webhook')}: ${hook.name} (${hook.host})` : `${this.t('Webhook')} #${value.id}`;
+  }
+  toolLabel(row: SendToTaskTool) {
+    return row.kind === 'jira' ? `${this.t('Jira issue in')} ${row.name} (${row.host}, ${row.project_key})` : `${this.t('Trello card in')} ${row.name}`;
+  }
+  toolTarget(row: SendToTaskTool) {
+    return row.kind === 'jira' ? `${row.host} · ${row.project_key} · ${this.t('issue type')} ${row.issue_type_id}` : `${this.t('list')} ${row.list_id}`;
+  }
+  toolText(row: SendToTaskTool) {
+    if (row.can_send) return 'You can send here.';
+    if (!row.connected_by_you) return 'Added by another member. Only they can send with it, because it uses their own token.';
+    return 'Only project managers can send.';
+  }
+  previewHeading(view: Shown) {
+    if (view.taskKind) return view.taskKind === 'jira' ? 'Jira issue that would be created' : 'Trello card that would be created';
+    return view.destination?.kind === 'github' ? 'Issue that would be opened' : 'Message that would be sent';
+  }
+  approvalText(view: Shown) {
+    if (view.taskKind === 'jira') return 'I approve creating exactly this Jira issue with my own token. Everyone who can see the Jira project sees it, and it cannot be recalled from here.';
+    if (view.taskKind === 'trello') return 'I approve creating exactly this Trello card with my own token. Everyone who can see the board sees it, and it cannot be recalled from here.';
+    return view.destination?.kind === 'github' ? 'I approve opening exactly this issue. It is public to everyone who can see the repository and cannot be recalled from here.'
+      : 'I approve sending exactly this message to this endpoint. It leaves OrganicSEOOps and cannot be recalled.';
+  }
+  sendLabel(view: Shown) {
+    if (view.taskKind) return view.taskKind === 'jira' ? 'Create the Jira issue' : 'Create the Trello card';
+    return view.destination?.kind === 'github' ? 'Open the issue' : 'Send the message';
   }
   grantText(row: SendToGrant) {
     if (row.can_send) return 'You can open issues here.';
@@ -503,12 +726,13 @@ export class ProjectSendTo implements OnInit {
   }
   /** Whether this destination can still be sent to by the person asking, from the loaded overview. */
   destinationReady(value: Destination) {
-    return value.kind === 'github' ? this.grants().some((row) => row.id === value.id && row.can_send)
-      : this.webhooks().some((row) => row.id === value.id && row.state === 'active');
+    if (value.kind === 'github') return this.grants().some((row) => row.id === value.id && row.can_send);
+    if (value.kind === 'task') return this.taskTools().some((row) => row.id === value.id && row.can_send);
+    return this.webhooks().some((row) => row.id === value.id && row.state === 'active');
   }
 
   chooseDestination(key: string) {
-    const match = /^(webhook|github):([1-9]\d*)$/.exec(key);
+    const match = /^(webhook|github|task):([1-9]\d*)$/.exec(key);
     const next = match && this.destinations().some((item) => item.key === key) ? { kind: match[1] as Destination['kind'], id: Number(match[2]) } : null;
     this.destination.set(next);
     // A preview belongs to one destination: an issue is rendered and hashed differently from the webhook message.
@@ -517,6 +741,10 @@ export class ProjectSendTo implements OnInit {
   dropPreview() { this.sendEpoch++; this.shown.set(null); this.approved.set(false); this.busy.set(false); }
   startDisable(id: number) { this.confirmDisable.set(id); this.focusLater(`st-confirm-${id}`); }
   cancelDisable(id: number) { this.confirmDisable.set(0); this.focusLater(`st-disable-${id}`); }
+  startToolDisable(id: number) { this.confirmToolDisable.set(id); this.focusLater(`st-tool-confirm-${id}`); }
+  cancelToolDisable(id: number) { this.confirmToolDisable.set(0); this.focusLater(`st-tool-disable-${id}`); }
+  chooseToolKind(kind: TaskKind) { if (kind !== this.toolKind()) { this.toolKind.set(kind); this.clearToolSecrets(); } }
+  private clearToolSecrets() { this.toolKey.set(''); this.toolSecret.set(''); }
   private focusLater(id: string) { setTimeout(() => document.getElementById(id)?.focus()); }
 
   /** A manual refresh drops the shown secret and keeps the rows until the answer arrives. */
@@ -527,7 +755,7 @@ export class ProjectSendTo implements OnInit {
     this.loading.set(true); this.loadError.set(false); this.status.set(notice);
     if (!refresh) {
       this.loaded.set(false); this.webhooks.set([]); this.grants.set([]); this.deliveries.set([]); this.secret.set(null);
-      this.confirmDisable.set(0);
+      this.taskTools.set([]); this.confirmDisable.set(0); this.confirmToolDisable.set(0); this.clearToolSecrets();
     }
     try {
       const result = await this.api.projectSendTo(this.organizationId, this.projectId);
@@ -536,15 +764,19 @@ export class ProjectSendTo implements OnInit {
       if (result.status !== 200 || typeof manager !== 'boolean' || typeof body['issues_configured'] !== 'boolean'
           || !Array.isArray(body['webhooks']) || !Array.isArray(body['issue_grants'])
           || body['issue_grants'].length > GRANT_LIMIT || !Array.isArray(body['deliveries']) || body['deliveries'].length > LOG_LIMIT
-          || typeof body['has_more'] !== 'boolean' || typeof body['issue_grants_has_more'] !== 'boolean') throw new Error();
+          || typeof body['has_more'] !== 'boolean' || typeof body['issue_grants_has_more'] !== 'boolean'
+          || !Array.isArray(body['task_tools']) || body['task_tools'].length > TOOL_LIMIT
+          || typeof body['task_tools_has_more'] !== 'boolean') throw new Error();
       const webhooks = (body['webhooks'] as unknown[]).map(readSendToWebhook);
       const grants = (body['issue_grants'] as unknown[]).map((row) => readSendToGrant(row, manager));
+      const tools = (body['task_tools'] as unknown[]).map((row) => readSendToTaskTool(row, manager));
       const deliveries = (body['deliveries'] as unknown[]).map(readSendToDelivery);
-      if ([...webhooks, ...grants, ...deliveries].some((row) => row === null)) throw new Error();
+      if ([...webhooks, ...grants, ...tools, ...deliveries].some((row) => row === null)) throw new Error();
       if (!manager && (deliveries as SendToDelivery[]).some((row) => row.can_resend)) throw new Error();
       this.canManage.set(manager); this.issuesConfigured.set(body['issues_configured'] as boolean);
       this.webhooks.set(webhooks as SendToWebhook[]); this.grants.set(grants as SendToGrant[]);
       this.grantsHaveMore.set(body['issue_grants_has_more'] as boolean);
+      this.taskTools.set(tools as SendToTaskTool[]); this.taskToolsHaveMore.set(body['task_tools_has_more'] as boolean);
       this.deliveries.set(deliveries as SendToDelivery[]); this.hasMore.set(body['has_more'] as boolean);
       // A chosen destination or an open preview stays only while it can still be used.
       const chosen = this.destination();
@@ -553,6 +785,7 @@ export class ProjectSendTo implements OnInit {
       if (view && (view.resendOf !== null ? !(deliveries as SendToDelivery[]).some((row) => row.id === view.resendOf && row.can_resend)
         : view.destination && (!manager || !this.destinationReady(view.destination)))) this.dropPreview();
       if (!(webhooks as SendToWebhook[]).some((row) => row.id === this.confirmDisable() && row.state === 'active')) this.confirmDisable.set(0);
+      if (!(tools as SendToTaskTool[]).some((row) => row.id === this.confirmToolDisable() && row.state === 'active')) this.confirmToolDisable.set(0);
       this.loaded.set(true);
     } catch {
       if (generation !== this.generation) return;
@@ -574,27 +807,32 @@ export class ProjectSendTo implements OnInit {
   async preview() {
     const source = this.source();
     if (this.busy() || !source || (this.canManage() && !this.destination())) return;
-    await this.previewFor(source, this.canManage() ? this.destination() : null, null, null);
+    const destination = this.canManage() ? this.destination() : null;
+    const taskKind = destination?.kind === 'task' ? this.taskTools().find((row) => row.id === destination.id)?.kind : null;
+    if (destination?.kind === 'task' && !taskKind) return;
+    await this.previewFor(source, destination, taskKind ?? null, null, null);
   }
 
   /** A re-send previews the row's own source for its own destination and is offered only when the message is unchanged. */
   async prepareResend(row: SendToDelivery) {
     if (this.busy() || !this.canResend(row)) return;
-    const destination: Destination = row.destination_type === 'github_issue' ? { kind: 'github', id: row.github_grant_id! } : { kind: 'webhook', id: row.webhook_id! };
-    await this.previewFor({ type: row.source_type, id: row.source_id }, destination, row.id, row.message_sha256);
+    const destination: Destination = row.destination_type === 'github_issue' ? { kind: 'github', id: row.github_grant_id! }
+      : isTaskRow(row) ? { kind: 'task', id: row.task_tool_id! } : { kind: 'webhook', id: row.webhook_id! };
+    const taskKind: TaskKind | null = row.destination_type === 'jira_task' ? 'jira' : row.destination_type === 'trello_task' ? 'trello' : null;
+    await this.previewFor({ type: row.source_type, id: row.source_id }, destination, taskKind, row.id, row.message_sha256);
   }
 
-  private async previewFor(source: Source, destination: Destination | null, resendOf: number | null, expectedSha: string | null) {
+  private async previewFor(source: Source, destination: Destination | null, taskKind: TaskKind | null, resendOf: number | null, expectedSha: string | null) {
     this.dropPreview(); this.status.set(null);
     const epoch = this.sendEpoch, organizationId = this.organizationId, projectId = this.projectId;
     const command: Record<string, unknown> = { source_type: source.type, source_id: source.id };
-    if (destination) command[destination.kind === 'github' ? 'github_grant_id' : 'webhook_id'] = destination.id;
+    if (destination) command[destinationField(destination)] = destination.id;
     this.busy.set(true);
     try {
       const result = await this.api.previewProjectSendTo(organizationId, projectId, command);
       if (epoch !== this.sendEpoch || this.destroy.destroyed) return;
       if (result.status !== 200) { this.status.set({ kind: 'error', text: this.refusal(result.status, result.body, 'This message cannot be previewed.') }); return; }
-      const view = readPreview(result.body, source, destination, projectId);
+      const view = readPreview(result.body, source, destination, taskKind, projectId);
       if (!view) throw new Error();
       if (expectedSha !== null && view.sha !== expectedSha) {
         this.status.set({ kind: 'info', text: 'The message changed since this delivery, so it cannot be re-sent. Send it as a new message from its finding or action.' });
@@ -610,8 +848,9 @@ export class ProjectSendTo implements OnInit {
   async send() {
     const view = this.shown();
     if (this.busy() || !view || !view.destination || !this.approved() || !this.canManage() || !this.destinationReady(view.destination)) return;
-    const destination = view.destination, key = destination.kind === 'github' ? 'github_grant_id' : 'webhook_id';
-    const command: Record<string, unknown> = { source_type: view.source.type, source_id: view.source.id, message_sha256: view.sha, [key]: destination.id };
+    const destination = view.destination;
+    const command: Record<string, unknown> = { source_type: view.source.type, source_id: view.source.id, message_sha256: view.sha,
+      [destinationField(destination)]: destination.id };
     if (view.resendOf !== null) command['resend_of'] = view.resendOf;
     const epoch = this.sendEpoch;
     this.busy.set(true); this.status.set(null);
@@ -627,11 +866,16 @@ export class ProjectSendTo implements OnInit {
       const row = readSendToDelivery(isRecord(result.body) ? result.body['delivery'] : null);
       const matches = !!row && row.source_type === view.source.type && row.source_id === view.source.id && row.message_sha256 === view.sha
         && (destination.kind === 'github' ? row.destination_type === 'github_issue' && row.github_grant_id === destination.id
+          : destination.kind === 'task' ? row.destination_type === `${view.taskKind}_task` && row.task_tool_id === destination.id
           : row.destination_type === 'webhook' && row.webhook_id === destination.id)
         && (view.resendOf === null || row.retry_of === view.resendOf);
       this.shown.set(null); this.approved.set(false);
+      const done = destination.kind === 'github' ? 'Approved. The issue is being opened; refresh the log to see its number.'
+        : view.taskKind === 'jira' ? 'Approved. The Jira issue is being created; refresh the log to see its link.'
+        : view.taskKind === 'trello' ? 'Approved. The Trello card is being created; refresh the log to see its link.'
+        : 'Approved. The message is being sent; refresh the log to see the outcome.';
       await this.load(true, matches
-        ? { kind: 'success', text: destination.kind === 'github' ? 'Approved. The issue is being opened; refresh the log to see its number.' : 'Approved. The message is being sent; refresh the log to see the outcome.' }
+        ? { kind: 'success', text: done }
         : { kind: 'error', text: 'The send could not be confirmed. Check the delivery log before trying again; nothing is retried automatically.' });
     } catch {
       if (epoch !== this.sendEpoch) return;
@@ -690,23 +934,101 @@ export class ProjectSendTo implements OnInit {
     if (this.destination()?.kind === 'webhook' && this.destination()?.id === row.id) this.destination.set(null);
     await this.load(true, notice);
   }
+
+  /** Adds a Jira Cloud project or Trello list with the manager's own token; the token is only in this request. */
+  async createTool() {
+    if (this.busy() || !this.canManage()) return;
+    const kind = this.toolKind(), name = this.toolName().trim(), secret = this.toolSecret().trim();
+    const fail = (text: string) => this.status.set({ kind: 'error', text });
+    this.status.set(null);
+    if (!name || name.length > 80 || CONTROL.test(name)) return fail('Enter a name of 1 to 80 characters.');
+    let command: Record<string, unknown>;
+    if (kind === 'jira') {
+      const site = this.toolSite().trim().toLowerCase().replace(/\.$/, ''), key = this.toolProjectKey().trim(), type = this.toolIssueType().trim();
+      const email = this.toolEmail().trim();
+      if (!JIRA_SITE.test(site)) return fail('Use your Jira Cloud site name, like your-team.atlassian.net.');
+      if (!JIRA_PROJECT_KEY.test(key)) return fail('Use the Jira project key in capital letters, like SEO.');
+      if (!DIGITS.test(type)) return fail('Use the numeric id of the Jira issue type.');
+      if (email.length > 254 || !EMAIL.test(email)) return fail('Enter the email address of your Atlassian account.');
+      if (!HEADER_TOKEN.test(secret)) return fail('Enter the Atlassian API token as shown when you created it.');
+      command = { kind, name, site, project_key: key, issue_type_id: type, credentials: { email, api_token: secret } };
+    } else {
+      const list = this.toolList().trim(), apiKey = this.toolKey().trim();
+      if (!TRELLO_ID.test(list)) return fail('Use the id of the Trello list (8 to 64 letters and digits).');
+      if (!TRELLO_SECRET.test(apiKey) || !TRELLO_SECRET.test(secret)) return fail('Enter the Trello API key and token as letters and digits only.');
+      command = { kind, name, list_id: list, credentials: { api_key: apiKey, token: secret } };
+    }
+    const generation = this.generation;
+    this.busy.set(true);
+    try {
+      const result = await this.api.createProjectSendToTaskTool(this.organizationId, this.projectId, command);
+      if (generation !== this.generation || this.destroy.destroyed) return;
+      if (result.status !== 201) { fail(this.refusal(result.status, result.body, 'This destination was not added.')); return; }
+      const row = readSendToTaskTool(result.body['task_tool'], true);
+      if (!row || row.kind !== kind || row.name !== name || row.state !== 'active' || !row.connected_by_you) throw new Error();
+      this.taskTools.update((rows) => [row, ...rows.filter((item) => item.id !== row.id)]);
+      this.toolName.set(''); this.toolSite.set(''); this.toolProjectKey.set(''); this.toolIssueType.set(''); this.toolList.set('');
+      this.toolEmail.set(''); this.clearToolSecrets();
+      this.status.set({ kind: 'success', text: 'Destination added. Its token is stored encrypted and is not shown again.' });
+    } catch {
+      if (generation === this.generation) fail('Adding the destination could not be confirmed. Refresh the page to see whether it was added.');
+    } finally { if (generation === this.generation) this.busy.set(false); }
+  }
+
+  async disableTool(row: SendToTaskTool) {
+    if (this.busy() || !this.canManage() || this.confirmToolDisable() !== row.id) return;
+    const generation = this.generation;
+    this.busy.set(true); this.status.set(null);
+    let notice: Status = null;
+    try {
+      const result = await this.api.disableProjectSendToTaskTool(this.organizationId, this.projectId, row.id);
+      if (generation !== this.generation || this.destroy.destroyed) return;
+      const saved = result.status === 200 ? readSendToTaskTool(result.body['task_tool'], true) : null;
+      if (result.status !== 200) notice = { kind: 'error', text: this.refusal(result.status, result.body, 'This destination was not disabled.') };
+      else if (!saved || saved.id !== row.id || saved.state !== 'disabled') throw new Error();
+      else notice = { kind: 'success', text: 'Destination disabled. Approved messages for it that had not started were dropped.' };
+    } catch {
+      if (generation !== this.generation) return;
+      notice = { kind: 'error', text: 'Disabling the destination could not be confirmed. The list was reloaded.' };
+    }
+    this.confirmToolDisable.set(0); this.busy.set(false);
+    if (this.destination()?.kind === 'task' && this.destination()?.id === row.id) this.destination.set(null);
+    await this.load(true, notice);
+  }
 }
 
-/** Strict reading of a preview for exactly the source and destination that were asked for. */
-function readPreview(body: Record<string, unknown>, source: Source, destination: Destination | null, projectId: number): Omit<Shown, 'resendOf'> | null {
-  const message = body['message'], issue = body['issue'];
+function destinationField(destination: Destination) {
+  return destination.kind === 'github' ? 'github_grant_id' : destination.kind === 'task' ? 'task_tool_id' : 'webhook_id';
+}
+
+/** Strict reading of a preview for exactly the source and destination (and Jira/Trello kind) that were asked for. */
+function readPreview(body: Record<string, unknown>, source: Source, destination: Destination | null, taskKind: TaskKind | null,
+    projectId: number): Omit<Shown, 'resendOf'> | null {
+  const message = body['message'], issue = body['issue'], task = body['task'];
   if (!isRecord(message) || !isSha(body['message_sha256']) || !isId(body['body_bytes']) || (body['body_bytes'] as number) > 65536) return null;
   const from = message['source'];
   if (!isRecord(from) || from['type'] !== source.type || from['project_id'] !== projectId || typeof from['id'] !== 'string'
       || (source.type === 'finding' && from['id'] !== String(source.id))
       || !isText(message['title'], 300) || !isText(message['body'], 70000)) return null;
-  const github = destination?.kind === 'github';
+  const github = destination?.kind === 'github', isTask = destination?.kind === 'task';
+  if (isTask !== (taskKind !== null)) return null;
   if (github) {
     if (!isRecord(issue) || !isText(issue['title'], 256) || !issue['title'] || !isText(issue['body'], 65536) || !issue['body']
         || issue['title'] !== message['title'] || issue['body'] !== message['body']) return null;
   } else if (issue !== undefined) return null;
+  let note: string | null = null;
+  if (isTask) {
+    // The Jira note is hashed and sent with the issue, so it is shown; a Trello card carries it inside its description.
+    if (!isRecord(task) || task['kind'] !== taskKind || !isText(task['title'], 200) || !task['title'] || !isText(task['body'], 70000)
+        || !task['body'] || task['title'] !== message['title'] || task['body'] !== message['body']) return null;
+    if (taskKind === 'jira') {
+      if (!isText(task['note'], 1000) || !task['note'] || task['note'] !== message['note']) return null;
+      note = task['note'] as string;
+    } else if (task['note'] !== undefined || message['note'] !== undefined) return null;
+  } else if (task !== undefined) return null;
   return { source, destination, title: message['title'] as string, body: message['body'] as string,
-    json: github ? null : JSON.stringify(message, null, 2), sha: body['message_sha256'] as string, bytes: body['body_bytes'] as number };
+    json: github || isTask ? null : JSON.stringify(message, null, 2), sha: body['message_sha256'] as string, bytes: body['body_bytes'] as number,
+    taskKind, note };
 }
 
 export const sendToTurkish: Readonly<Record<string, string>> = {
@@ -824,4 +1146,88 @@ export const sendToTurkish: Readonly<Record<string, string>> = {
   'Endpoint disabled. Approved messages for it that had not started were dropped.': 'Uç nokta devre dışı bırakıldı. Gönderimi başlamamış onaylı mesajları iptal edildi.',
   'Disabling the endpoint could not be confirmed. The list was reloaded.': 'Uç noktanın devre dışı bırakıldığı doğrulanamadı. Liste yeniden yüklendi.',
   'The send-to page could not be refreshed. The rows shown may be out of date.': 'Gönderim sayfası yenilenemedi. Gösterilen satırlar güncel olmayabilir.',
+  // C11.2e: Jira and Trello.
+  'Send one finding or action to your own webhook, or open it as a GitHub issue, a Jira issue or a Trello card. Every send is one person\'s approval of one exact, previewed message. Nothing is sent automatically.':
+    'Bir bulguyu veya eylemi kendi webhook adresinize gönderin ya da GitHub sorunu, Jira sorunu veya Trello kartı olarak açın. Her gönderim, bir kişinin önizlenmiş tek bir mesajı olduğu gibi onaylamasıdır. Hiçbir şey kendiliğinden gönderilmez.',
+  'Project managers add destinations and send messages. You can read the delivery log and preview a message.':
+    'Hedefleri proje yöneticileri ekler ve mesajları onlar gönderir. Siz teslim kaydını okuyabilir ve bir mesajı önizleyebilirsiniz.',
+  'No destination is ready. Add a webhook endpoint or a Jira or Trello destination below, or connect a repository for issues on the repository connections page.':
+    'Hazır bir hedef yok. Aşağıdan bir webhook uç noktası veya bir Jira ya da Trello hedefi ekleyin ya da depo bağlantıları sayfasında bir depoyu sorunlar için bağlayın.',
+  'A webhook receives the signed JSON message. A GitHub issue, Jira issue or Trello card is created with you as its author, using the connection or token you added.':
+    'Webhook imzalı JSON mesajını alır. GitHub sorunu, Jira sorunu veya Trello kartı, eklediğiniz bağlantı ya da belirteçle yazarı siz olarak oluşturulur.',
+  'Summary': 'Özet', 'Card name': 'Kart adı', 'Jira and Trello': 'Jira ve Trello', 'Jira': 'Jira', 'Trello': 'Trello',
+  'A Jira issue or Trello card is created with the API token of the manager who added the destination, so only that person can send to it. Tokens are stored encrypted, are never shown again and are never checked against Jira or Trello when added: the first send shows whether they work.':
+    'Jira sorunu veya Trello kartı, hedefi ekleyen yöneticinin API belirteciyle oluşturulur; bu yüzden yalnızca o kişi gönderebilir. Belirteçler şifreli saklanır, bir daha gösterilmez ve eklenirken Jira veya Trello üzerinde denenmez: çalışıp çalışmadıklarını ilk gönderim gösterir.',
+  'No Jira or Trello destination yet': 'Henüz Jira veya Trello hedefi yok',
+  'Sending to Jira or Trello is off until a project manager adds a destination with their own token.':
+    'Bir proje yöneticisi kendi belirteciyle bir hedef ekleyene kadar Jira ve Trello gönderimi kapalıdır.',
+  'Only the newest 50 Jira and Trello destinations are listed.': 'Yalnızca en yeni 50 Jira ve Trello hedefi listelenir.',
+  'Add a Jira or Trello destination': 'Jira veya Trello hedefi ekle', 'Tool': 'Araç',
+  'Jira Cloud site': 'Jira Cloud sitesi', 'Only Jira Cloud sites ending in .atlassian.net are supported.': 'Yalnızca .atlassian.net ile biten Jira Cloud siteleri desteklenir.',
+  'Project key': 'Proje anahtarı', 'Issue type id': 'Sorun türü kimliği',
+  'The issue type id is the number in the address when a Jira administrator opens the issue type (for example Task) under Issue types.':
+    'Sorun türü kimliği, bir Jira yöneticisi Sorun türleri altında sorun türünü (örneğin Görev) açtığında adreste görünen sayıdır.',
+  'Atlassian account email': 'Atlassian hesabı e-postası', 'Atlassian API token': 'Atlassian API belirteci',
+  'Create an API token in your Atlassian account security settings. Issues are created as this account.':
+    'Atlassian hesabınızın güvenlik ayarlarında bir API belirteci oluşturun. Sorunlar bu hesap adına oluşturulur.',
+  'Trello list id': 'Trello liste kimliği',
+  'The list\'s id, 8 to 64 letters and digits (shown as idList in a card\'s JSON export).':
+    'Listenin kimliği; 8 ile 64 arasında harf ve rakam (bir kartın JSON dışa aktarımında idList olarak görünür).',
+  'Trello API key': 'Trello API anahtarı', 'Trello token': 'Trello belirteci',
+  'Create the API key and token for a Trello Power-Up you own. Cards are created as the Trello account that made the token.':
+    'API anahtarını ve belirteci size ait bir Trello Power-Up için oluşturun. Kartlar belirteci oluşturan Trello hesabı adına oluşturulur.',
+  'The token is sent once to OrganicSEOOps, stored encrypted and never shown again.': 'Belirteç OrganicSEOOps\'a bir kez gönderilir, şifreli saklanır ve bir daha gösterilmez.',
+  'Add destination': 'Hedef ekle', 'Jira or Trello destination': 'Jira veya Trello hedefi', 'issue type': 'sorun türü', 'list': 'liste',
+  'You can send here.': 'Buraya gönderebilirsiniz.',
+  'Added by another member. Only they can send with it, because it uses their own token.': 'Başka bir üye ekledi. Kendi belirtecini kullandığı için yalnızca o gönderebilir.',
+  'Only project managers can send.': 'Yalnızca proje yöneticileri gönderebilir.',
+  'Jira issue that would be created': 'Oluşturulacak Jira sorunu', 'Trello card that would be created': 'Oluşturulacak Trello kartı',
+  'I approve creating exactly this Jira issue with my own token. Everyone who can see the Jira project sees it, and it cannot be recalled from here.':
+    'Tam olarak bu Jira sorununun kendi belirtecimle oluşturulmasını onaylıyorum. Jira projesini görebilen herkes onu görür ve buradan geri alınamaz.',
+  'I approve creating exactly this Trello card with my own token. Everyone who can see the board sees it, and it cannot be recalled from here.':
+    'Tam olarak bu Trello kartının kendi belirtecimle oluşturulmasını onaylıyorum. Panoyu görebilen herkes onu görür ve buradan geri alınamaz.',
+  'Create the Jira issue': 'Jira sorununu oluştur', 'Create the Trello card': 'Trello kartını oluştur',
+  'Approved. The Jira issue is being created; refresh the log to see its link.': 'Onaylandı. Jira sorunu oluşturuluyor; bağlantısını görmek için kaydı yenileyin.',
+  'Approved. The Trello card is being created; refresh the log to see its link.': 'Onaylandı. Trello kartı oluşturuluyor; bağlantısını görmek için kaydı yenileyin.',
+  'Destination added. Its token is stored encrypted and is not shown again.': 'Hedef eklendi. Belirteci şifreli saklanır ve bir daha gösterilmez.',
+  'This destination was not added.': 'Bu hedef eklenmedi.',
+  'Adding the destination could not be confirmed. Refresh the page to see whether it was added.': 'Hedefin eklendiği doğrulanamadı. Eklenip eklenmediğini görmek için sayfayı yenileyin.',
+  'This destination was not disabled.': 'Bu hedef devre dışı bırakılmadı.',
+  'Destination disabled. Approved messages for it that had not started were dropped.': 'Hedef devre dışı bırakıldı. Gönderimi başlamamış onaylı mesajları iptal edildi.',
+  'Disabling the destination could not be confirmed. The list was reloaded.': 'Hedefin devre dışı bırakıldığı doğrulanamadı. Liste yeniden yüklendi.',
+  'Jira refused the token or its access; disable this destination and add it again with a current API token':
+    'Jira belirteci veya erişimini reddetti; bu hedefi devre dışı bırakıp güncel bir API belirteciyle yeniden ekleyin',
+  'Jira rate limited the request': 'Jira isteği hız sınırına takıldı',
+  'Jira refused the issue; check the project key and the issue type id': 'Jira sorunu reddetti; proje anahtarını ve sorun türü kimliğini kontrol edin',
+  'Trello refused the key or token; disable this destination and add it again with a current token':
+    'Trello anahtarı veya belirteci reddetti; bu hedefi devre dışı bırakıp güncel bir belirteçle yeniden ekleyin',
+  'Trello rate limited the request': 'Trello isteği hız sınırına takıldı',
+  'Trello refused the card; check the list id': 'Trello kartı reddetti; liste kimliğini kontrol edin',
+  'Trello did not find the list': 'Trello listeyi bulamadı',
+  'the sender\'s rights or the Jira or Trello destination changed': 'gönderenin yetkileri veya Jira ya da Trello hedefi değişti',
+  'the destination was disabled': 'hedef devre dışı bırakıldı',
+  'sending to this destination is not available': 'bu hedefe gönderim kullanılamıyor',
+  'the stored token could not be read; add the destination again': 'saklanan belirteç okunamadı; hedefi yeniden ekleyin',
+  'the stored destination or message could not be used': 'saklanan hedef veya mesaj kullanılamadı',
+  'the service could not be reached; nothing was created': 'hizmete ulaşılamadı; hiçbir şey oluşturulmadı',
+  'the platform blocked the connection; nothing was created': 'platform bağlantıyı engelledi; hiçbir şey oluşturulmadı',
+  'Name the destination in plain text of at most 80 characters.': 'Hedefe en fazla 80 karakterlik düz metin bir ad verin.',
+  'Enter the destination as plain text.': 'Hedefi düz metin olarak girin.', 'Choose Jira or Trello.': 'Jira veya Trello seçin.',
+  'Use your Jira Cloud site name, like your-team.atlassian.net.': 'Jira Cloud site adınızı kullanın, örneğin your-team.atlassian.net.',
+  'Use the Jira project key in capital letters, like SEO.': 'Jira proje anahtarını büyük harflerle kullanın, örneğin SEO.',
+  'Use the numeric id of the Jira issue type.': 'Jira sorun türünün sayısal kimliğini kullanın.',
+  'Use the id of the Trello list (8 to 64 letters and digits).': 'Trello listesinin kimliğini kullanın (8 ile 64 arasında harf ve rakam).',
+  'Enter the credentials this destination needs.': 'Bu hedefin gerektirdiği kimlik bilgilerini girin.',
+  'Enter the email address of your Atlassian account.': 'Atlassian hesabınızın e-posta adresini girin.',
+  'Enter the Atlassian API token as shown when you created it.': 'Atlassian API belirtecini oluşturduğunuzda gösterildiği gibi girin.',
+  'Enter the Trello API key and token as letters and digits only.': 'Trello API anahtarını ve belirteci yalnızca harf ve rakamlarla girin.',
+  'This project already has the most active Jira and Trello destinations allowed. Disable one before adding another.':
+    'Bu projede izin verilen en fazla sayıda etkin Jira ve Trello hedefi var. Yenisini eklemeden önce birini devre dışı bırakın.',
+  'Storing secrets is not set up on this platform yet, so nothing was added.': 'Bu platformda sırların saklanması henüz kurulmadı; hiçbir şey eklenmedi.',
+  'This destination is disabled. Choose another destination.': 'Bu hedef devre dışı. Başka bir hedef seçin.',
+  'Only the person who added this destination can send with it, because the card or issue is created with their own token.':
+    'Kart veya sorun kendi belirteciyle oluşturulduğu için bu hedefe yalnızca onu ekleyen kişi gönderebilir.',
+  'Sending to this destination is not available.': 'Bu hedefe gönderim kullanılamıyor.',
+  'This message has no title to use as a Trello card name.': 'Bu mesajda Trello kart adı olarak kullanılacak bir başlık yok.',
+  'This message has no title to use as a Jira summary.': 'Bu mesajda Jira özeti olarak kullanılacak bir başlık yok.',
 };

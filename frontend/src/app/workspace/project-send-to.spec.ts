@@ -3,7 +3,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/route
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
-import { ProjectSendTo, readSendToDelivery, readSendToGrant, safeIssueUrl, safeItemUrl, SendToDelivery } from './project-send-to';
+import { ProjectSendTo, readSendToDelivery, readSendToGrant, readSendToTaskTool, safeIssueUrl, safeItemUrl, SendToDelivery } from './project-send-to';
 
 type Result = { status: number; body: Record<string, unknown> };
 
@@ -28,8 +28,22 @@ const jiraRow = (id: number, overrides: Record<string, unknown> = {}) => deliver
 const trelloRow = (id: number, overrides: Record<string, unknown> = {}) => delivery(id, { destination_type: 'trello_task', webhook_id: null,
   webhook_name: null, host: 'trello.com', task_tool_id: 6, task_tool_name: 'Fix list', item_key: '5abbe4b7ddc1b351ef961414',
   item_url: 'https://trello.com/c/H0TZyzbK', ...overrides });
+const jiraTool = (id: number, overrides: Record<string, unknown> = {}) => ({ id, kind: 'jira', name: 'SEO board', host: 'team-one.atlassian.net',
+  project_key: 'SEO', issue_type_id: '10001', list_id: '', state: 'active', revision: 1, created_at: '2026-11-20T08:00:00+00:00', disabled_at: null,
+  connected_by_you: true, can_send: true, ...overrides });
+const trelloTool = (id: number, overrides: Record<string, unknown> = {}) => jiraTool(id, { kind: 'trello', name: 'Fix list', host: 'trello.com',
+  project_key: '', issue_type_id: '', list_id: '5abbe4b7ddc1b351ef961414', ...overrides });
 const overview = (overrides: Record<string, unknown> = {}): Result => ({ status: 200, body: { webhooks: [hook(3)], issues_configured: true,
-  issue_grants: [grant(4)], issue_grants_has_more: false, deliveries: [delivery(20)], has_more: false, can_manage: true, ...overrides } });
+  issue_grants: [grant(4)], issue_grants_has_more: false, task_tools: [], task_tools_has_more: false, deliveries: [delivery(20)], has_more: false,
+  can_manage: true, ...overrides } });
+const taskPreview = (kind: 'jira' | 'trello', sha = OTHER): Result => {
+  const note = 'Sent from OrganicSEOOps by a project manager (SEO finding 12).';
+  const rendered = { schema: `organicseoops.send-to.${kind === 'jira' ? 'jira-issue' : 'trello-card'}.v1`,
+    source: { type: 'finding', id: '12', project_id: 9 }, title: 'SEO finding: ＠team', body: 'Detector: x\n<script>alert(1)</script>',
+    ...(kind === 'jira' ? { note } : {}) };
+  return { status: 200, body: { message: rendered, message_sha256: sha, body_bytes: 150,
+    task: { kind, title: rendered.title, body: rendered.body, ...(kind === 'jira' ? { note } : {}) } } };
+};
 const message = (overrides: Record<string, unknown> = {}) => ({ schema: 'organicseoops.send-to.v1', source: { type: 'finding', id: '12', project_id: 9 },
   title: 'SEO finding: <b>title</b>', body: 'Detector: x\n<script>alert(1)</script>', facts: { detector: 'x' }, ...overrides });
 const preview = (overrides: Record<string, unknown> = {}): Result => ({ status: 200, body: { message: message(), message_sha256: SHA, body_bytes: 120, ...overrides } });
@@ -49,6 +63,10 @@ function api(first: Result = overview(), overrides: Record<string, ReturnType<ty
     createProjectSendToWebhook: vi.fn(async (_o: number, _p: number, command: { name: string; url: string }): Promise<Result> => ({ status: 201,
       body: { webhook: hook(8, { name: command.name, host: 'tasks.example.org' }), secret: 's'.repeat(43), secret_notice: 'Copy this signing secret now; it is not shown again.' } })),
     disableProjectSendToWebhook: vi.fn(async (): Promise<Result> => ({ status: 200, body: { webhook: hook(3, { state: 'disabled', disabled_at: '2026-11-21T08:00:00+00:00' }) } })),
+    createProjectSendToTaskTool: vi.fn(async (_o: number, _p: number, command: Record<string, unknown>): Promise<Result> => ({ status: 201,
+      body: { task_tool: command['kind'] === 'trello' ? trelloTool(9, { name: command['name'] }) : jiraTool(9, { name: command['name'] }) } })),
+    disableProjectSendToTaskTool: vi.fn(async (): Promise<Result> => ({ status: 200,
+      body: { task_tool: jiraTool(5, { state: 'disabled', disabled_at: '2026-11-21T08:00:00+00:00', can_send: false }) } })),
     ...overrides,
   };
 }
@@ -121,24 +139,176 @@ describe('ProjectSendTo', () => {
     expect(safeItemUrl(trelloRow(1) as unknown as SendToDelivery)).toBe('https://trello.com/c/H0TZyzbK');
     expect(safeItemUrl(trelloRow(1, { item_url: 'https://trello.com/c/H0TZyzbK/4-crawled-text' }) as unknown as SendToDelivery)).toBeNull();
 
-    // The overview with task-tool rows loads; their rows are named and linked, and are not offered for re-send yet.
-    const mock = api(overview({ task_tools: [], task_tools_has_more: false, deliveries: [jiraRow(30),
-      trelloRow(31, { state: 'failed', status_class: '4xx', error_category: 'request_refused', item_key: null, item_url: null, can_resend: true })] }));
+    // The overview with task-tool rows loads; their rows are named and linked, a failed one is offered for re-send, and its
+    // reason names its own provider, never GitHub or a repository.
+    const mock = api(overview({ deliveries: [jiraRow(30),
+      trelloRow(31, { state: 'failed', status_class: '4xx', error_category: 'request_refused', item_key: null, item_url: null, can_resend: true }),
+      jiraRow(32, { state: 'failed', status_class: '4xx', error_category: 'authorization_unavailable', item_key: null, item_url: null }),
+      jiraRow(33, { state: 'failed', status_class: '', error_category: 'authority_or_destination_changed', item_key: null, item_url: null })] }));
     const { root } = await render(mock);
     expect(text(root)).toContain('Jira issue in SEO board (team-one.atlassian.net)');
     expect(text(root)).toContain('Trello card in Fix list');
     expect(root.querySelector('a[href="https://team-one.atlassian.net/browse/SEO-24"]')?.textContent).toBe('SEO-24');
-    expect(buttons(root, 'Re-send…').length).toBe(0);
+    expect(buttons(root, 'Re-send…').length).toBe(1);
+    expect(text(root)).toContain('Trello refused the card; check the list id');
+    expect(text(root)).toContain('Jira refused the token or its access; disable this destination and add it again');
+    expect(text(root)).toContain('the sender\'s rights or the Jira or Trello destination changed');
+    expect(text(root)).not.toContain('GitHub refused');
+    expect(text(root)).not.toContain('repository connection');
     expect(alertText(root)).not.toContain('could not');
+  });
+
+  it('reads Jira and Trello destinations strictly and lets only their creator send', () => {
+    expect(readSendToTaskTool(jiraTool(1), true)).not.toBeNull();
+    expect(readSendToTaskTool(trelloTool(1), true)).not.toBeNull();
+    expect(readSendToTaskTool(jiraTool(1), false)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { connected_by_you: false }), true)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { state: 'disabled', disabled_at: '2026-11-21T08:00:00+00:00' }), true)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { state: 'disabled', can_send: false }), true)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { host: 'team.atlassian.net.evil.com' }), true)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { project_key: 'seo' }), true)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { list_id: '5abbe4b7ddc1b351ef961414' }), true)).toBeNull();
+    expect(readSendToTaskTool(trelloTool(1, { host: 'evil.example' }), true)).toBeNull();
+    expect(readSendToTaskTool(trelloTool(1, { project_key: 'SEO' }), true)).toBeNull();
+    expect(readSendToTaskTool(trelloTool(1, { kind: 'asana' }), true)).toBeNull();
+    expect(readSendToTaskTool(jiraTool(1, { host: undefined }), true)).toBeNull();
+  });
+
+  it('creates one approved Trello card with the previewed digest and refuses a mismatched answer', async () => {
+    const mock = api(overview({ task_tools: [trelloTool(6), jiraTool(7, { name: 'Team board', connected_by_you: false, can_send: false })] }), {
+      previewProjectSendTo: vi.fn(async (): Promise<Result> => taskPreview('trello')),
+      sendProjectSendTo: vi.fn(async (): Promise<Result> => accepted(trelloRow(24, { message_sha256: OTHER, state: 'queued', status_class: '',
+        item_key: null, item_url: null, sent_at: null, completed_at: null }))),
+    });
+    const { fixture, root } = await render(mock);
+    const options = Array.from(root.querySelectorAll('#st-destination option')).map((item) => (item as HTMLOptionElement).value);
+    expect(options).toEqual(['', 'webhook:3', 'github:4', 'task:6']);
+    expect(text(root)).toContain('Added by another member. Only they can send with it');
+    await set(fixture, root, '#st-destination', 'task:6');
+    await click(fixture, root, 'Preview the exact message');
+    expect(mock.previewProjectSendTo).toHaveBeenCalledWith(7, 9, { source_type: 'finding', source_id: 12, task_tool_id: 6 });
+    expect(text(root)).toContain('Trello card that would be created');
+    expect(text(root)).not.toContain('Full JSON message');
+    expect(root.querySelector('.st-preview script')).toBeNull();
+    await set(fixture, root, '.st-preview .st-check input', true);
+    await click(fixture, root, 'Create the Trello card');
+    expect(mock.sendProjectSendTo).toHaveBeenCalledWith(7, 9, { source_type: 'finding', source_id: 12, message_sha256: OTHER, task_tool_id: 6 });
+    expect(statusText(root)).toContain('Approved. The Trello card is being created');
+
+    TestBed.resetTestingModule();
+    const wrong = api(overview({ task_tools: [trelloTool(6)] }), {
+      previewProjectSendTo: vi.fn(async (): Promise<Result> => taskPreview('trello')),
+      sendProjectSendTo: vi.fn(async (): Promise<Result> => accepted(trelloRow(25, { task_tool_id: 8, message_sha256: OTHER, state: 'queued',
+        status_class: '', item_key: null, item_url: null, sent_at: null, completed_at: null }))),
+    });
+    const second = await render(wrong);
+    await set(second.fixture, second.root, '#st-destination', 'task:6');
+    await click(second.fixture, second.root, 'Preview the exact message');
+    await set(second.fixture, second.root, '.st-preview .st-check input', true);
+    await click(second.fixture, second.root, 'Create the Trello card');
+    expect(alertText(second.root)).toContain('The send could not be confirmed.');
+  });
+
+  it('shows the Jira note in the preview and refuses a preview for another kind or without the rendered issue', async () => {
+    const mock = api(overview({ task_tools: [jiraTool(5)] }), { previewProjectSendTo: vi.fn(async (): Promise<Result> => taskPreview('jira')) });
+    const { fixture, root } = await render(mock);
+    await set(fixture, root, '#st-destination', 'task:5');
+    await click(fixture, root, 'Preview the exact message');
+    expect(text(root)).toContain('Jira issue that would be created');
+    expect(root.querySelector('.st-preview .st-note')?.textContent).toContain('Sent from OrganicSEOOps by a project manager');
+    expect(text(root)).toContain('I approve creating exactly this Jira issue with my own token.');
+    expect(buttons(root, 'Create the Jira issue').length).toBe(1);
+
+    for (const answer of [taskPreview('trello'), preview(), issuePreview()]) {
+      TestBed.resetTestingModule();
+      const refused = api(overview({ task_tools: [jiraTool(5)] }), { previewProjectSendTo: vi.fn(async (): Promise<Result> => answer) });
+      const view = await render(refused);
+      await set(view.fixture, view.root, '#st-destination', 'task:5');
+      await click(view.fixture, view.root, 'Preview the exact message');
+      expect(alertText(view.root)).toContain('The preview could not be read.');
+      expect(view.root.querySelector('.st-preview')).toBeNull();
+    }
+  });
+
+  it('re-sends a Jira row to its own destination, never as a webhook', async () => {
+    const row = jiraRow(40, { state: 'unknown', status_class: '', item_key: null, item_url: null, can_resend: true, message_sha256: OTHER,
+      error_category: 'provider_outcome_unknown' });
+    const mock = api(overview({ task_tools: [jiraTool(5)], deliveries: [row] }), {
+      previewProjectSendTo: vi.fn(async (): Promise<Result> => taskPreview('jira')),
+      sendProjectSendTo: vi.fn(async (): Promise<Result> => accepted(jiraRow(41, { attempt: 2, retry_of: 40, message_sha256: OTHER, state: 'queued',
+        status_class: '', item_key: null, item_url: null, sent_at: null, completed_at: null }))),
+    });
+    const { fixture, root } = await render(mock, {});
+    expect(text(root)).toContain('Check the Jira project or Trello list before re-sending');
+    await click(fixture, root, 'Re-send…');
+    expect(mock.previewProjectSendTo).toHaveBeenCalledWith(7, 9, { source_type: 'finding', source_id: 12, task_tool_id: 5 });
+    await set(fixture, root, '.st-preview .st-check input', true);
+    await click(fixture, root, 'Re-send this message');
+    expect(mock.sendProjectSendTo).toHaveBeenCalledWith(7, 9, { source_type: 'finding', source_id: 12, message_sha256: OTHER, task_tool_id: 5, resend_of: 40 });
+    expect(statusText(root)).toContain('Approved. The Jira issue is being created');
+  });
+
+  it('adds a Jira destination with exactly its fields, forgets the token and disables in two steps', async () => {
+    const mock = api(overview({ task_tools: [jiraTool(5)] }));
+    const { fixture, root } = await render(mock, {});
+    expect(root.querySelector('#st-tool-token')?.getAttribute('type')).toBe('password');
+    await set(fixture, root, '#st-tool-name', ' SEO fixes ');
+    await set(fixture, root, '#st-tool-site', 'Team-One.atlassian.net');
+    await set(fixture, root, '#st-tool-key', 'seo');
+    await set(fixture, root, '#st-tool-type', '10001');
+    await set(fixture, root, '#st-tool-email', 'owner@example.com');
+    await set(fixture, root, '#st-tool-token', 'ATATT-secret-token-123');
+    await click(fixture, root, 'Add destination');
+    expect(alertText(root)).toContain('Use the Jira project key in capital letters, like SEO.');
+    expect(mock.createProjectSendToTaskTool).not.toHaveBeenCalled();
+    await set(fixture, root, '#st-tool-key', 'SEO');
+    await click(fixture, root, 'Add destination');
+    expect(mock.createProjectSendToTaskTool).toHaveBeenCalledWith(7, 9, { kind: 'jira', name: 'SEO fixes', site: 'team-one.atlassian.net',
+      project_key: 'SEO', issue_type_id: '10001', credentials: { email: 'owner@example.com', api_token: 'ATATT-secret-token-123' } });
+    expect(statusText(root)).toContain('Destination added.');
+    expect((root.querySelector('#st-tool-token') as HTMLInputElement).value).toBe('');
+    expect(root.innerHTML).not.toContain('ATATT-secret-token-123');
+    expect(text(root)).toContain('SEO fixes');
+
+    // Buttons in page order: the webhook, then the new tool (9), then tool 5.
+    await click(fixture, root, 'Disable…', 2);
+    expect(mock.disableProjectSendToTaskTool).not.toHaveBeenCalled();
+    expect(mock.disableProjectSendToWebhook).not.toHaveBeenCalled();
+    await click(fixture, root, 'Disable for good');
+    expect(mock.disableProjectSendToTaskTool).toHaveBeenCalledWith(7, 9, 5);
+    expect(mock.disableProjectSendToWebhook).not.toHaveBeenCalled();
+    expect(statusText(root)).toContain('Destination disabled.');
+  });
+
+  it('adds a Trello destination with only its list and key/token, and explains a refusal', async () => {
+    const mock = api(overview(), { createProjectSendToTaskTool: vi.fn(async (): Promise<Result> => ({ status: 400,
+      body: { errors: [{ message: 'Disable a Jira or Trello destination before adding another one.' }] } })) });
+    const { fixture, root } = await render(mock, {});
+    expect(text(root)).toContain('No Jira or Trello destination yet');
+    await set(fixture, root, 'input[name="st-tool-kind"][value="trello"]', true);
+    await set(fixture, root, '#st-tool-name', 'Fix list');
+    await set(fixture, root, '#st-tool-list', '5abbe4b7ddc1b351ef961414');
+    await set(fixture, root, '#st-tool-api-key', 'k'.repeat(32));
+    await set(fixture, root, '#st-tool-trello-token', 't'.repeat(64));
+    await click(fixture, root, 'Add destination');
+    expect(mock.createProjectSendToTaskTool).toHaveBeenCalledWith(7, 9, { kind: 'trello', name: 'Fix list', list_id: '5abbe4b7ddc1b351ef961414',
+      credentials: { api_key: 'k'.repeat(32), token: 't'.repeat(64) } });
+    expect(alertText(root)).toContain('This project already has the most active Jira and Trello destinations allowed.');
+    // Switching the tool forgets the typed secrets.
+    await set(fixture, root, 'input[name="st-tool-kind"][value="jira"]', true);
+    await set(fixture, root, 'input[name="st-tool-kind"][value="trello"]', true);
+    expect((root.querySelector('#st-tool-trello-token') as HTMLInputElement).value).toBe('');
+    expect((root.querySelector('#st-tool-api-key') as HTMLInputElement).value).toBe('');
   });
 
   it('lets a viewer read the log and preview the plain message, without setup or send controls', async () => {
     const mock = api(overview({ can_manage: false, issue_grants: [grant(4, { can_send: false })],
       deliveries: [delivery(20, { state: 'unknown', status_class: '', sent_at: null })] }));
     const { fixture, root } = await render(mock);
-    expect(text(root)).toContain('Project managers add endpoints and send messages.');
+    expect(text(root)).toContain('Project managers add destinations and send messages.');
     expect(root.querySelector('#st-destination')).toBeNull();
     expect(root.querySelector('#st-hook-name')).toBeNull();
+    expect(root.querySelector('#st-tool-name')).toBeNull();
     expect(buttons(root, 'Disable…').length).toBe(0);
     expect(buttons(root, 'Re-send…').length).toBe(0);
     expect(text(root)).toContain('Only project managers can open issues.');
@@ -315,6 +485,9 @@ describe('ProjectSendTo', () => {
     expect(text(root)).toContain('eylem kaydı #34');
     expect(text(root)).toContain('Teslim kaydı');
     expect(text(root)).toContain('Webhook uç noktaları');
+    expect(text(root)).toContain('Jira veya Trello hedefi ekle');
+    expect(text(root)).toContain('Henüz Jira veya Trello hedefi yok');
     expect(text(root)).not.toContain('Delivery log');
+    expect(text(root)).not.toContain('Add a Jira or Trello destination');
   });
 });

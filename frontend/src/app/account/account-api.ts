@@ -1337,7 +1337,16 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/webhooks/${webhookId}/disable/`, 'POST', {});
   }
 
-  /** C11.1d: the exact message (or rendered issue with `github_grant_id`) for one finding or action. */
+  /** C11.2e: add one Jira Cloud project or Trello list (managers); `credentials` are write-only and never come back. */
+  createProjectSendToTaskTool(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/task-tools/`, 'POST', command);
+  }
+
+  disableProjectSendToTaskTool(organizationId: number, projectId: number, taskToolId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/task-tools/${taskToolId}/disable/`, 'POST', {});
+  }
+
+  /** C11.1d: the exact message (or rendered issue with `github_grant_id`, card/issue with `task_tool_id`) for one finding or action. */
   previewProjectSendTo(organizationId: number, projectId: number, command: Record<string, unknown>) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/send-to/preview/`, 'POST', command);
   }
