@@ -8,6 +8,9 @@ Recovery only closes stale rows (``sending`` -> ``unknown``, ``queued`` -> ``fai
 C11.1c2: the other destination is a GitHub issue, opened through an issues-purpose repository grant as that grant's
 own GitHub user, so only the person who connected it can approve a send. What is approved and hashed is the rendered
 issue (``send_to.issue_message``); the stored title/body are sent exactly once.
+
+C11.2b: a Trello card through a task tool, created with the tool creator's own token, so only that person sends with
+it; the approved card (``send_to.trello_card_message``) is sent exactly once. Jira tools wait for their sender (C11.2c).
 """
 from datetime import timedelta
 from hashlib import sha256
@@ -28,15 +31,17 @@ from tenancy.models import Organization, Project
 from tenancy.services import Action, require_project_action
 
 from .models import ActionReview, Finding, Opportunity
-from .send_to import action_message, canonical_body, delivery_key, finding_message, issue_message
+from .send_to import (action_message, canonical_body, delivery_key, finding_message, issue_message,
+                      jira_issue_message, trello_card_message)
 from .send_to_models import SendToDelivery, SendToTaskTool, SendToWebhook
-from .send_to_transport import SendToError, post_webhook
+from .send_to_transport import TRELLO_REFUSALS, SendToError, create_trello_card, post_webhook
 
 MAX_ACTIVE_WEBHOOKS = 10
 QUEUED_TTL = timedelta(minutes=5)  # an approval that could not start in time is dropped, never sent late
 STALE_SENDING = timedelta(minutes=2)
 # After the request left, only these clearly mean "no issue was created"; anything else is unknown, never retried.
 ISSUE_REFUSALS = frozenset({"authorization_unavailable", "quota_limited"})
+TASK_REFUSALS = frozenset(TRELLO_REFUSALS.values())
 
 
 class Superseded(Exception):
@@ -208,24 +213,53 @@ def source_message(project, source_type, source_id):
     return action_message(project, action)
 
 
-def preview(*, project, actor, source_type, source_id, github_grant_id=None):
-    """The exact message; with `github_grant_id`, the exact rendered issue that would be opened."""
+def _task_tool(project, task_tool_id, *, lock=False):
+    """This project's Jira/Trello destination; any other id is not found."""
+    if type(task_tool_id) is not int or task_tool_id < 1:
+        raise ValidationError("Choose a Jira or Trello destination of this project.")
+    rows = SendToTaskTool.objects.select_for_update() if lock else SendToTaskTool.objects
+    tool = rows.filter(pk=task_tool_id, project=project).first()
+    if tool is None:
+        raise PermissionDenied
+    return tool
+
+
+def task_message(tool, message):
+    """The exact card or issue a person approves for this tool; its hash is what is approved and sent."""
+    return trello_card_message(message) if tool.kind == SendToTaskTool.Kind.TRELLO else jira_issue_message(message)
+
+
+# C11.2b: only Trello has a sender; Jira tools are previewed but never queued or sent until C11.2c adds its sender.
+SENDABLE_TASK_TOOLS = frozenset({SendToTaskTool.Kind.TRELLO})
+
+
+def preview(*, project, actor, source_type, source_id, github_grant_id=None, task_tool_id=None):
+    """The exact message; with `github_grant_id` or `task_tool_id`, the exact rendered issue or card."""
+    if github_grant_id is not None and task_tool_id is not None:
+        raise ValidationError("Choose one destination to preview.")
     require_project_action(project=project, user=actor, action=Action.VIEW_PROJECT)
     message = source_message(project, source_type, source_id)
     if github_grant_id is not None:
         _issues_grant(project, github_grant_id)
         message = issue_message(message)
+    tool = _task_tool(project, task_tool_id) if task_tool_id is not None else None
+    if tool is not None:
+        message = task_message(tool, message)
     shown = {"message": message, "message_sha256": message_digest(message), "body_bytes": len(canonical_body(message))}
     if github_grant_id is not None:
         shown["issue"] = {"title": message["title"], "body": message["body"]}
+    if tool is not None:
+        shown["task"] = {"kind": tool.kind, "title": message["title"], "body": message["body"],
+                         **({"note": message["note"]} if "note" in message else {})}
     return shown
 
 
 def queue_delivery(*, project, actor, source_type, source_id, message_sha256, webhook_id=None, github_grant_id=None,
-                   resend_of=None):
+                   task_tool_id=None, resend_of=None):
     """One approved send. The same approval again (a double click, a retried request) returns the same delivery."""
-    github = github_grant_id is not None
-    if (github == (webhook_id is not None) or type(github_grant_id if github else webhook_id) is not int
+    chosen = [value for value in (webhook_id, github_grant_id, task_tool_id) if value is not None]
+    github, task = github_grant_id is not None, task_tool_id is not None
+    if (len(chosen) != 1 or type(chosen[0]) is not int
             or type(message_sha256) is not str or len(message_sha256) != 64
             or resend_of is not None and type(resend_of) is not int):
         raise ValidationError("Choose one destination and approve the previewed message.")
@@ -233,7 +267,18 @@ def queue_delivery(*, project, actor, source_type, source_id, message_sha256, we
         Organization.objects.select_for_update().get(pk=project.organization_id)
         project = Project.objects.select_for_update().get(pk=project.pk, organization_id=project.organization_id)
         require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
-        if github:
+        if task:
+            tool = _task_tool(project, task_tool_id, lock=True)
+            if tool.state != "active":
+                raise ValidationError("This destination is disabled.")
+            if tool.created_by_id != actor.pk:
+                raise ValidationError("Only the person who added this destination can send with it, "
+                                      "because the card or issue is created with their own token.")
+            if tool.kind not in SENDABLE_TASK_TOOLS:
+                raise ValidationError("Sending to Jira is not available yet.")
+            message = task_message(tool, source_message(project, source_type, source_id))
+            prefix, target = f"{tool.kind}:{tool.pk}", {"task_tool": tool, "task_tool_revision": tool.revision}
+        elif github:
             grant = _issues_grant(project, github_grant_id, lock=True)
             if grant.actor_id != actor.pk:
                 raise ValidationError("Only the person who connected this repository can open issues with it, "
@@ -254,7 +299,8 @@ def queue_delivery(*, project, actor, source_type, source_id, message_sha256, we
             raise ValidationError("The message changed since the preview; preview it again.")
         attempt, destination = 1, prefix
         if resend_of is not None:
-            same_destination = {"github_grant": target["github_grant"]} if github else {"webhook": target["webhook"]}
+            same_destination = ({"task_tool": target["task_tool"]} if task else
+                                {"github_grant": target["github_grant"]} if github else {"webhook": target["webhook"]})
             prior = SendToDelivery.objects.select_for_update().filter(
                 pk=resend_of, project=project, message_sha256=message_sha256, **same_destination).first()
             if prior is None or prior.state not in SendToDelivery.RESENDABLE:
@@ -327,7 +373,23 @@ def _recheck_issue(delivery_id):
     return current, grant
 
 
-def _finish(delivery_id, *, state, status_class="", error="", issue=None):
+def _recheck_tool(delivery_id):
+    """Locked current authority for a Jira/Trello row: the tool's own creator, still a manager, on the unchanged tool."""
+    delivery = SendToDelivery.objects.get(pk=delivery_id)
+    Organization.objects.select_for_update().get(pk=delivery.project.organization_id)
+    current = SendToDelivery.objects.select_for_update().select_related("project").get(pk=delivery_id)
+    if current.state != "queued":
+        raise Superseded
+    require_project_action(project=current.project, user=current.actor, action=Action.MANAGE_PROJECT)
+    tool = SendToTaskTool.objects.select_for_update().get(pk=current.task_tool_id, project_id=current.project_id)
+    if (tool.state != "active" or tool.revision != current.task_tool_revision or tool.created_by_id != current.actor_id
+            or tool.kind not in SENDABLE_TASK_TOOLS):
+        raise PermissionDenied
+    _approval_intact(current)
+    return current, tool
+
+
+def _finish(delivery_id, *, state, status_class="", error="", issue=None, item=None):
     with transaction.atomic():
         current = SendToDelivery.objects.select_for_update().get(pk=delivery_id)
         if state not in SendToDelivery.TRANSITIONS[current.state]:
@@ -335,6 +397,8 @@ def _finish(delivery_id, *, state, status_class="", error="", issue=None):
         current.state, current.status_class, current.error_category = state, status_class, error[:48]
         if issue is not None:
             current.issue_number, current.issue_url = issue["number"], issue["url"]
+        if item is not None:
+            current.item_key, current.item_url = item["key"], item["url"]
         current.completed_at = timezone.now()
         current.save()
         return current
@@ -348,9 +412,64 @@ def execute_delivery(delivery_id):
         return _execute_issue(delivery_id)
     if row["webhook_id"] is not None:
         return _execute_webhook(delivery_id)
-    # C11.2a: no Jira/Trello sender exists yet, so such a row is never sent; it is dropped before any request.
+    kind = SendToTaskTool.objects.filter(pk=row["task_tool_id"]).values_list("kind", flat=True).first()
+    if kind in SENDABLE_TASK_TOOLS:
+        return _execute_trello(delivery_id)
+    # C11.2b: no Jira sender exists yet (C11.2c), so such a row is never sent; it is dropped before any request.
     _finish(delivery_id, state="failed", error="destination_unavailable")
     return False
+
+
+@sensitive_variables("credentials")
+def _execute_trello(delivery_id):
+    try:
+        with transaction.atomic():
+            delivery, tool = _recheck_tool(delivery_id)
+            credentials = unseal_task_tool(tool)
+    except (Superseded, ObjectDoesNotExist):
+        return False
+    except ValidationError as error:
+        expired = "expired" in " ".join(error.messages)
+        _finish(delivery_id, state="failed", error="approval_expired" if expired else "message_changed")
+        return False
+    except PermissionDenied:
+        # The authority check and an unreadable credential both raise PermissionDenied before any request.
+        _finish(delivery_id, state="failed", error="authority_or_destination_changed")
+        return False
+    sent = {"value": False}
+
+    def checkpoint():
+        with transaction.atomic():
+            _recheck_tool(delivery_id)
+
+    def before_send():
+        with transaction.atomic():
+            current, _tool = _recheck_tool(delivery_id)
+            current.state, current.sent_at = "sending", timezone.now()
+            current.save(update_fields=["state", "sent_at", "updated_at"])
+        sent["value"] = True
+
+    try:
+        receipt = create_trello_card(credentials=credentials, list_id=tool.list_id, name=delivery.message["title"],
+                                     desc=delivery.message["body"], checkpoint=checkpoint, before_send=before_send)
+    except Superseded:
+        if sent["value"]:
+            _finish(delivery_id, state="unknown", error="request_outcome_unknown")
+        return False
+    except SendToError as failure:
+        # Before the request every refusal is failed; after it only a clear Trello refusal is (TRELLO_REFUSALS).
+        refused = not (sent["value"] or failure.sent) or failure.category in TASK_REFUSALS
+        _finish(delivery_id, state="failed" if refused else "unknown", status_class=failure.status_class,
+                error=failure.category)
+        return False
+    except (PermissionDenied, ValidationError, ObjectDoesNotExist):
+        if sent["value"]:
+            _finish(delivery_id, state="unknown", error="request_outcome_unknown")
+        else:
+            _finish(delivery_id, state="failed", error="authority_or_destination_changed")
+        return False
+    _finish(delivery_id, state="sent", status_class="2xx", item=receipt)
+    return True
 
 
 @sensitive_variables("token")
@@ -502,12 +621,17 @@ class SendAuthority:
     def can_send_with(self, grant):
         return self.can_manage and grant.actor_id == self.user.pk and self.grant_current(grant)
 
+    def can_send_with_tool(self, tool):
+        """A card or issue is created with the tool creator's own token, so only they (while a manager) send with it."""
+        return (self.can_manage and tool.created_by_id == self.user.pk and tool.state == "active"
+                and tool.kind in SENDABLE_TASK_TOOLS)
+
     def can_send(self, delivery):
         if delivery.github_grant_id is not None:
             return self.can_send_with(delivery.github_grant)
         if delivery.webhook_id is not None:
             return self.can_manage and delivery.webhook.state == "active"
-        return False  # C11.2a: Jira/Trello rows have no sender yet
+        return self.can_send_with_tool(delivery.task_tool)
 
 
 ISSUE_GRANT_LIMIT = 20

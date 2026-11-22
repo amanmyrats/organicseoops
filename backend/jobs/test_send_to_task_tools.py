@@ -1,4 +1,9 @@
-"""C11.2a: Jira/Trello task tools (sealed personal credentials, checked targets) and their delivery rows."""
+"""C11.2a: Jira/Trello task tools (sealed personal credentials, checked targets) and their delivery rows.
+
+C11.2b: the Trello sender (transport against a fake connection, preview, queue, worker outcomes).
+"""
+import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
@@ -8,6 +13,7 @@ from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
+from jobs.crawling import FetchDenied
 from tenancy.models import MembershipRole, Organization, OrganizationMembership
 from tenancy.services import create_organization, create_project
 
@@ -16,13 +22,16 @@ from .models import SendToDelivery, SendToTaskTool
 from .send_to import (JIRA_SCHEMA, TRELLO_SCHEMA, delivery_key, jira_document, jira_issue_message,
                       trello_card_message)
 from .send_to_delivery import (SendAuthority, close_organization_deliveries, create_task_tool, create_webhook,
-                               delivery_payload, disable_task_tool, execute_delivery, message_digest, source_message,
-                               unseal_task_tool)
+                               delivery_payload, disable_task_tool, execute_delivery, message_digest, preview,
+                               queue_delivery, source_message, unseal_task_tool)
+from .send_to_transport import SendToError, create_trello_card
 
 JIRA = {"kind": "jira", "name": "SEO board", "site": "Team-One.atlassian.net", "project_key": "SEO",
         "issue_type_id": "10001", "credentials": {"email": "pm@example.com", "api_token": "jira-token-123456"}}
 TRELLO = {"kind": "trello", "name": "Fix list", "list_id": "a" * 24,
           "credentials": {"api_key": "k" * 32, "token": "T" * 64}}
+CARD = {"id": "5abbe4b7ddc1b351ef961414", "idList": "a" * 24, "idShort": 4, "shortLink": "H0TZyzbK",
+        "shortUrl": "https://trello.com/c/H0TZyzbK", "url": "https://trello.com/c/H0TZyzbK/4-name-slug"}
 MESSAGE = {"schema": "organicseoops.send-to.v1", "source": {"type": "finding", "id": "7", "project_id": 3},
            "title": "SEO finding: @team #12 missing title", "body": "Subject: https://x.example/a\nping @admin ```x```",
            "facts": {}}
@@ -48,6 +57,86 @@ class TaskToolRendererTests(SimpleTestCase):
             jira_document(card)
         with self.assertRaises(ValidationError):
             trello_card_message({**MESSAGE, "title": " \n "})
+
+
+class FakeTrello:
+    """One HTTPS connection to the pinned Trello host: records the request and answers with a fixed status/body."""
+    sock = None
+
+    def __init__(self, status, body=b"", content_type="application/json; charset=utf-8"):
+        self.status, self.body, self.content_type, self.requests = status, body, content_type, []
+
+    def connect(self):
+        pass
+
+    def request(self, method, target, body, headers):
+        self.requests.append((method, target, body, headers))
+
+    def getresponse(self):
+        chunks = [self.body, b""]
+        return SimpleNamespace(status=self.status, read=lambda limit: chunks.pop(0),
+                               getheaders=lambda: [("Content-Type", self.content_type),
+                                                   ("Content-Length", str(len(self.body)))])
+
+    def close(self):
+        pass
+
+
+class TrelloTransportTests(SimpleTestCase):
+    def send(self, connection, *, resolve=("104.192.142.1",), **changes):
+        marks = []
+        arguments = {"credentials": TRELLO["credentials"], "list_id": "a" * 24, "name": "Card ＃1",
+                     "desc": "note\n\n```\nbody\n```\n", "checkpoint": lambda: None,
+                     "before_send": lambda: marks.append(len(connection.requests)), **changes}
+        with patch("jobs.send_to_transport._resolve_public_addresses", return_value=resolve) as resolved, \
+                patch("jobs.send_to_transport._connection_factory", return_value=connection) as factory:
+            try:
+                return create_trello_card(**arguments), marks
+            finally:
+                if resolved.called:
+                    self.assertEqual(resolved.call_args.args[:2], ("api.trello.com", 443))
+                    self.assertEqual(factory.call_args.args[:4], ("https", resolve[0], "api.trello.com", 443))
+
+    def test_one_card_post_on_the_pinned_host_with_header_auth_and_a_receipt_bound_to_the_list(self):
+        connection = FakeTrello(200, json.dumps(CARD).encode())
+        receipt, marks = self.send(connection)
+        self.assertEqual((receipt, marks), ({"key": CARD["id"], "url": CARD["shortUrl"]}, [0]))
+        method, target, body, headers = connection.requests[0]
+        self.assertEqual((method, target, headers["Host"], headers["Content-Type"]),
+                         ("POST", "/1/cards", "api.trello.com", "application/json"))
+        self.assertEqual(json.loads(body), {"idList": "a" * 24, "name": "Card ＃1", "desc": "note\n\n```\nbody\n```\n"})
+        self.assertEqual(headers["Authorization"], f'OAuth oauth_consumer_key="{"k" * 32}", oauth_token="{"T" * 64}"')
+        self.assertNotIn("T" * 64, target + body.decode())  # never in the query string or the body
+        # Clear refusals and uncertain answers, each after the request left.
+        for status, category in ((400, "request_refused"), (401, "authorization_unavailable"),
+                                 (403, "authorization_unavailable"), (404, "destination_not_found"),
+                                 (429, "quota_limited"), (409, "provider_outcome_unknown"),
+                                 (449, "provider_outcome_unknown"), (503, "provider_outcome_unknown"),
+                                 (201, "provider_outcome_unknown")):
+            with self.subTest(status=status), self.assertRaises(SendToError) as failure:
+                self.send(FakeTrello(status, b'{"error":"x"}'))
+            self.assertEqual((failure.exception.category, failure.exception.sent), (category, True))
+        # A 200 whose card is in another list, has no short link, or is not JSON gives no receipt.
+        for body, content_type in ((json.dumps({**CARD, "idList": "b" * 24}).encode(), "application/json"),
+                                   (json.dumps({**CARD, "shortUrl": "https://evil.example/c/H0TZyzbK"}).encode(),
+                                    "application/json"),
+                                   (b'{"id":"5abbe4b7ddc1b351ef961414","id":"x"}', "application/json"),
+                                   (json.dumps(CARD).encode(), "text/html")):
+            with self.subTest(body=body, content_type=content_type), self.assertRaises(SendToError) as failure:
+                self.send(FakeTrello(200, body, content_type))
+            self.assertEqual((failure.exception.category, failure.exception.sent), ("item_receipt_unavailable", True))
+        # Bad input never connects; a refused address fails before any byte.
+        for bad in ({"credentials": {"api_key": "k" * 32, "token": 'T"' * 20}}, {"list_id": "../x"}, {"name": ""}):
+            unused = FakeTrello(200)
+            with self.subTest(bad=bad), self.assertRaises(SendToError) as failure:
+                self.send(unused, **bad)
+            self.assertEqual((failure.exception.category, failure.exception.sent, unused.requests),
+                             ("invalid_request", False, []))
+        with patch("jobs.send_to_transport._resolve_public_addresses", side_effect=FetchDenied("private")), \
+                self.assertRaises(SendToError) as denied:
+            create_trello_card(credentials=TRELLO["credentials"], list_id="a" * 24, name="n", desc="d",
+                               checkpoint=lambda: None, before_send=lambda: self.fail("must not send"))
+        self.assertEqual((denied.exception.category, denied.exception.sent), ("egress_denied", False))
 
 
 @override_settings(STORAGES=TEST_STORAGES, SEND_TO_ENCRYPTION_KEYS=(Fernet.generate_key().decode(),))
@@ -158,3 +247,126 @@ class TaskToolTests(TransactionTestCase):
         self.assertFalse(SendToDelivery.objects.filter(project_id=self.project.pk).exists())
         self.assertFalse(SendToTaskTool.objects.filter(project_id=self.project.pk).exists())
         self.assertTrue(SendToTaskTool.objects.filter(pk=theirs.pk).exists())
+
+    def approve(self, tool, actor=None, **changes):
+        shown = preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk,
+                        task_tool_id=tool.pk)
+        return queue_delivery(**{**dict(project=self.project, actor=actor or self.owner, source_type="finding",
+            source_id=self.finding.pk, task_tool_id=tool.pk, message_sha256=shown["message_sha256"]), **changes})
+
+    def trello(self, receipt=None, *, error=None, sent=True):
+        calls = []
+
+        def fake(*, credentials, list_id, name, desc, checkpoint, before_send):
+            checkpoint()
+            if sent:
+                before_send()
+            calls.append((credentials, list_id, name, desc))
+            if error is not None:
+                raise error
+            return receipt or {"key": CARD["id"], "url": CARD["shortUrl"]}
+
+        return patch("jobs.send_to_delivery.create_trello_card", side_effect=fake), calls
+
+    def test_only_the_tool_creator_queues_one_exact_card_and_it_is_created_once(self):
+        tool = create_task_tool(project=self.project, actor=self.owner, **TRELLO)
+        shown = preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk,
+                        task_tool_id=tool.pk)
+        plain = preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk)
+        card = trello_card_message(plain["message"])
+        self.assertEqual((shown["message"], shown["task"]),
+                         (card, {"kind": "trello", "title": card["title"], "body": card["body"]}))
+        self.assertNotEqual(shown["message_sha256"], plain["message_sha256"])
+        viewer, admin = base.make_user("trello-viewer@example.com"), base.make_user("trello-admin@example.com")
+        OrganizationMembership.objects.create(organization=self.organization, user=viewer, role=MembershipRole.VIEWER)
+        OrganizationMembership.objects.create(organization=self.organization, user=admin, role=MembershipRole.ADMIN)
+        with self.assertRaises(PermissionDenied):
+            self.approve(tool, actor=viewer)
+        with self.assertRaisesMessage(ValidationError, "Only the person who added this destination"):
+            self.approve(tool, actor=admin)  # the card would be created with the owner's token
+        with self.assertRaisesMessage(ValidationError, "preview it again"):
+            self.approve(tool, message_sha256=plain["message_sha256"])
+        hook, _ = create_webhook(project=self.project, actor=self.owner, name="Hook", url=base.HOOK)
+        for changes in ({"webhook_id": hook.pk}, {"task_tool_id": str(tool.pk)}, {"task_tool_id": True}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                self.approve(tool, **changes)
+        with self.assertRaises(ValidationError):
+            preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk,
+                    task_tool_id=tool.pk, github_grant_id=1)
+        # Another project's tool is not found; a Jira tool previews its issue but can't be queued before its sender.
+        stranger = base.make_user("trello-stranger@example.com")
+        other = create_project(organization=create_organization(user=stranger, name="Other trello org"),
+                               user=stranger, name="Other trello project", canonical_origin="https://other-trello.example.com")
+        theirs = create_task_tool(project=other, actor=stranger, **TRELLO)
+        with self.assertRaises(PermissionDenied):
+            preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk,
+                    task_tool_id=theirs.pk)
+        with self.assertRaises(PermissionDenied):
+            self.approve(tool, task_tool_id=theirs.pk)
+        jira = create_task_tool(project=self.project, actor=self.owner, **JIRA)
+        self.assertEqual(preview(project=self.project, actor=self.owner, source_type="finding",
+                                 source_id=self.finding.pk, task_tool_id=jira.pk)["task"]["kind"], "jira")
+        with self.assertRaisesMessage(ValidationError, "Jira is not available yet"):
+            self.approve(jira)
+        self.assertFalse(SendToDelivery.objects.exists())
+
+        delivery = self.approve(tool)
+        self.assertEqual(self.approve(tool).pk, delivery.pk)  # a double click is the same approval
+        self.assertEqual((delivery.destination, delivery.task_tool_revision, delivery.webhook_id),
+                         (f"trello:{tool.pk}", 1, None))
+        sender, calls = self.trello()
+        with sender:
+            self.assertTrue(execute_delivery(delivery.pk))
+            self.assertFalse(execute_delivery(delivery.pk))  # a redelivered task creates nothing twice
+        self.assertEqual(calls, [(TRELLO["credentials"], "a" * 24, shown["task"]["title"], shown["task"]["body"])])
+        delivery.refresh_from_db()
+        self.assertEqual((delivery.state, delivery.status_class, delivery.item_key, delivery.item_url),
+                         ("sent", "2xx", CARD["id"], CARD["shortUrl"]))
+        shown_row = delivery_payload(delivery, SendAuthority(self.project, self.owner))
+        self.assertEqual((shown_row["destination_type"], shown_row["host"], shown_row["can_resend"]),
+                         ("trello_task", "trello.com", False))
+        self.assertNotIn("T" * 64, str(shown_row))
+        disable_task_tool(project=self.project, actor=self.owner, task_tool_id=tool.pk)
+        with self.assertRaisesMessage(ValidationError, "disabled"):
+            self.approve(tool)
+
+    def test_after_the_request_only_clear_trello_refusals_fail_and_nothing_is_retried(self):
+        tool = create_task_tool(project=self.project, actor=self.owner, **TRELLO)
+        cases = [(SendToError("egress_denied", sent=False), False, ("failed", "egress_denied")),
+                 (SendToError("authorization_unavailable", sent=True, status_class="4xx"), True,
+                  ("failed", "authorization_unavailable")),
+                 (SendToError("destination_not_found", sent=True, status_class="4xx"), True,
+                  ("failed", "destination_not_found")),
+                 (SendToError("quota_limited", sent=True, status_class="4xx"), True, ("failed", "quota_limited")),
+                 (SendToError("provider_outcome_unknown", sent=True, status_class="4xx"), True,
+                  ("unknown", "provider_outcome_unknown")),
+                 (SendToError("request_outcome_unknown", sent=True), True, ("unknown", "request_outcome_unknown")),
+                 (SendToError("item_receipt_unavailable", sent=True, status_class="2xx"), True,
+                  ("unknown", "item_receipt_unavailable"))]
+        delivery = None
+        for attempt, (error, sent, expected) in enumerate(cases, start=1):
+            delivery = self.approve(tool, resend_of=delivery.pk if delivery else None)
+            self.assertEqual((delivery.attempt, delivery.destination),
+                             (attempt, f"trello:{tool.pk}" + (f":attempt:{attempt}" if attempt > 1 else "")))
+            sender, calls = self.trello(error=error, sent=sent)
+            with sender:
+                self.assertFalse(execute_delivery(delivery.pk))
+                self.assertFalse(execute_delivery(delivery.pk))
+            delivery.refresh_from_db()
+            with self.subTest(expected=expected):
+                self.assertEqual(((delivery.state, delivery.error_category), len(calls), delivery.item_key),
+                                 (expected, 1, ""))
+                self.assertEqual(delivery.sent_at is not None, sent)
+                self.assertTrue(delivery_payload(delivery, SendAuthority(self.project, self.owner))["can_resend"])
+        # Only the creator may re-send; a disabled tool stops a queued approval before any request.
+        admin = base.make_user("trello-resend-admin@example.com")
+        OrganizationMembership.objects.create(organization=self.organization, user=admin, role=MembershipRole.ADMIN)
+        self.assertFalse(delivery_payload(delivery, SendAuthority(self.project, admin))["can_resend"])
+        queued = self.approve(tool, resend_of=delivery.pk)
+        SendToTaskTool.objects.filter(pk=tool.pk).update(state="disabled", disabled_at=timezone.now(), revision=2)
+        sender, calls = self.trello()
+        with sender:
+            self.assertFalse(execute_delivery(queued.pk))
+        queued.refresh_from_db()
+        self.assertEqual((queued.state, queued.error_category, calls), ("failed", "authority_or_destination_changed", []))
+        self.assertFalse(delivery_payload(queued, SendAuthority(self.project, self.owner))["can_resend"])
