@@ -1,7 +1,9 @@
 """C11.2a: Jira/Trello task tools (sealed personal credentials, checked targets) and their delivery rows.
 
 C11.2b: the Trello sender (transport against a fake connection, preview, queue, worker outcomes).
+C11.2c: the Jira sender (the same, for one Jira Cloud issue).
 """
+import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,7 +26,7 @@ from .send_to import (JIRA_SCHEMA, TRELLO_SCHEMA, delivery_key, jira_document, j
 from .send_to_delivery import (SendAuthority, close_organization_deliveries, create_task_tool, create_webhook,
                                delivery_payload, disable_task_tool, execute_delivery, message_digest, preview,
                                queue_delivery, source_message, unseal_task_tool)
-from .send_to_transport import SendToError, create_trello_card
+from .send_to_transport import SendToError, create_jira_issue, create_trello_card
 
 JIRA = {"kind": "jira", "name": "SEO board", "site": "Team-One.atlassian.net", "project_key": "SEO",
         "issue_type_id": "10001", "credentials": {"email": "pm@example.com", "api_token": "jira-token-123456"}}
@@ -139,6 +141,69 @@ class TrelloTransportTests(SimpleTestCase):
         self.assertEqual((denied.exception.category, denied.exception.sent), ("egress_denied", False))
 
 
+ISSUE = {"id": "10000", "key": "SEO-24", "self": "https://elsewhere.example/rest/api/3/issue/10000",
+         "transition": {"status": 200, "errorCollection": {"errorMessages": [], "errors": {}}}}
+
+
+class JiraTransportTests(SimpleTestCase):
+    def send(self, connection, *, resolve=("104.192.142.1",), **changes):
+        marks = []
+        arguments = {"credentials": JIRA["credentials"], "site": "team-one.atlassian.net", "project_key": "SEO",
+                     "issue_type_id": "10001", "message": jira_issue_message(MESSAGE), "checkpoint": lambda: None,
+                     "before_send": lambda: marks.append(len(connection.requests)), **changes}
+        with patch("jobs.send_to_transport._resolve_public_addresses", return_value=resolve) as resolved, \
+                patch("jobs.send_to_transport._connection_factory", return_value=connection) as factory:
+            try:
+                return create_jira_issue(**arguments), marks
+            finally:
+                if resolved.called:
+                    self.assertEqual(resolved.call_args.args[:2], (arguments["site"], 443))
+                    self.assertEqual(factory.call_args.args[:4], ("https", resolve[0], arguments["site"], 443))
+
+    def test_one_issue_post_on_the_tools_site_with_basic_auth_adf_and_a_receipt_bound_to_the_project(self):
+        connection = FakeTrello(201, json.dumps(ISSUE).encode())
+        receipt, marks = self.send(connection)
+        # The link is built from our own site and the key, never from the answer's `self`.
+        self.assertEqual((receipt, marks), ({"key": "SEO-24", "url": "https://team-one.atlassian.net/browse/SEO-24"}, [0]))
+        method, target, body, headers = connection.requests[0]
+        self.assertEqual((method, target, headers["Host"], headers["Content-Type"]),
+                         ("POST", "/rest/api/3/issue", "team-one.atlassian.net", "application/json"))
+        issue = jira_issue_message(MESSAGE)
+        self.assertEqual(json.loads(body), {"fields": {"project": {"key": "SEO"}, "issuetype": {"id": "10001"},
+                                                       "summary": issue["title"], "description": jira_document(issue)}})
+        self.assertEqual(headers["Authorization"],
+                         "Basic " + base64.b64encode(b"pm@example.com:jira-token-123456").decode())
+        self.assertNotIn("jira-token", target + body.decode())
+        # Documented refusals fail; anything else after the request (an undocumented 404, 409, 5xx, a 200) is unknown.
+        for status, category in ((400, "request_refused"), (401, "authorization_unavailable"),
+                                 (403, "authorization_unavailable"), (422, "request_refused"), (429, "quota_limited"),
+                                 (404, "provider_outcome_unknown"), (409, "provider_outcome_unknown"),
+                                 (503, "provider_outcome_unknown"), (200, "provider_outcome_unknown")):
+            with self.subTest(status=status), self.assertRaises(SendToError) as failure:
+                self.send(FakeTrello(status, b'{"errorMessages":["x"],"errors":{}}'))
+            self.assertEqual((failure.exception.category, failure.exception.sent), (category, True))
+        # A 201 for another project's key, a non-numeric id, a duplicate key or a non-JSON answer gives no receipt.
+        for body, content_type in ((json.dumps({**ISSUE, "key": "OPS-24"}).encode(), "application/json"),
+                                   (json.dumps({**ISSUE, "key": "SEO-24/../x"}).encode(), "application/json"),
+                                   (json.dumps({**ISSUE, "id": 10000}).encode(), "application/json"),
+                                   (b'{"id":"10000","key":"SEO-24","key":"SEO-25"}', "application/json"),
+                                   (json.dumps(ISSUE).encode(), "text/html")):
+            with self.subTest(body=body, content_type=content_type), self.assertRaises(SendToError) as failure:
+                self.send(FakeTrello(201, body, content_type))
+            self.assertEqual((failure.exception.category, failure.exception.sent), ("item_receipt_unavailable", True))
+        # Bad input (another host, a Trello card, a colon in the email, a two-line summary) never connects.
+        for bad in ({"site": "evil.example.com"}, {"site": "team.atlassian.net.evil.com"}, {"project_key": "seo"},
+                    {"issue_type_id": "Bug"}, {"message": trello_card_message(MESSAGE)},
+                    {"message": {**jira_issue_message(MESSAGE), "title": "a\nb"}},
+                    {"credentials": {"email": "a:b@example.com", "api_token": "jira-token-123456"}},
+                    {"credentials": TRELLO["credentials"]}):
+            unused = FakeTrello(201)
+            with self.subTest(bad=bad), self.assertRaises(SendToError) as failure:
+                self.send(unused, **bad)
+            self.assertEqual((failure.exception.category, failure.exception.sent, unused.requests),
+                             ("invalid_request", False, []))
+
+
 @override_settings(STORAGES=TEST_STORAGES, SEND_TO_ENCRYPTION_KEYS=(Fernet.generate_key().decode(),))
 class TaskToolTests(TransactionTestCase):
     def setUp(self):
@@ -223,13 +288,18 @@ class TaskToolTests(TransactionTestCase):
         self.assertEqual((shown["destination_type"], shown["host"], shown["webhook_id"], shown["can_resend"]),
                          ("jira_task", "team-one.atlassian.net", None, False))
         self.assertNotIn("jira-token", str(shown))
-        with patch("jobs.send_to_delivery.post_webhook") as hook, patch("jobs.send_to_delivery.github_request") as github:
+        # A kind without a sender (Jira is taken out of the set here) is dropped before any request.
+        with patch("jobs.send_to_delivery.post_webhook") as hook, patch("jobs.send_to_delivery.github_request") as github, \
+                patch("jobs.send_to_delivery.create_jira_issue") as jira_sender, \
+                patch("jobs.send_to_delivery.SENDABLE_TASK_TOOLS", frozenset({"trello"})):
             self.assertFalse(execute_delivery(row.pk))
+            self.assertFalse(SendAuthority(self.project, self.owner).can_send(row))
         hook.assert_not_called()
         github.assert_not_called()
+        jira_sender.assert_not_called()
         row.refresh_from_db()
         self.assertEqual((row.state, row.error_category), ("failed", "destination_unavailable"))
-        self.assertFalse(SendAuthority(self.project, self.owner).can_send(row))
+        self.assertTrue(SendAuthority(self.project, self.owner).can_send(row))  # C11.2c: the creator may re-send
         waiting = self.queued(tool, destination=f"jira:{tool.pk}:closure",
                               delivery_key="c" * 64)
         with transaction.atomic():
@@ -293,7 +363,7 @@ class TaskToolTests(TransactionTestCase):
         with self.assertRaises(ValidationError):
             preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk,
                     task_tool_id=tool.pk, github_grant_id=1)
-        # Another project's tool is not found; a Jira tool previews its issue but can't be queued before its sender.
+        # Another project's tool is not found; a Jira tool previews its own issue.
         stranger = base.make_user("trello-stranger@example.com")
         other = create_project(organization=create_organization(user=stranger, name="Other trello org"),
                                user=stranger, name="Other trello project", canonical_origin="https://other-trello.example.com")
@@ -306,8 +376,6 @@ class TaskToolTests(TransactionTestCase):
         jira = create_task_tool(project=self.project, actor=self.owner, **JIRA)
         self.assertEqual(preview(project=self.project, actor=self.owner, source_type="finding",
                                  source_id=self.finding.pk, task_tool_id=jira.pk)["task"]["kind"], "jira")
-        with self.assertRaisesMessage(ValidationError, "Jira is not available yet"):
-            self.approve(jira)
         self.assertFalse(SendToDelivery.objects.exists())
 
         delivery = self.approve(tool)
@@ -370,3 +438,49 @@ class TaskToolTests(TransactionTestCase):
         queued.refresh_from_db()
         self.assertEqual((queued.state, queued.error_category, calls), ("failed", "authority_or_destination_changed", []))
         self.assertFalse(delivery_payload(queued, SendAuthority(self.project, self.owner))["can_resend"])
+
+    def test_jira_issue_is_created_once_with_the_creators_token_and_only_clear_refusals_fail(self):
+        tool = create_task_tool(project=self.project, actor=self.owner, **JIRA)
+        admin = base.make_user("jira-admin@example.com")
+        OrganizationMembership.objects.create(organization=self.organization, user=admin, role=MembershipRole.ADMIN)
+        with self.assertRaisesMessage(ValidationError, "Only the person who added this destination"):
+            self.approve(tool, actor=admin)
+        shown = preview(project=self.project, actor=self.owner, source_type="finding", source_id=self.finding.pk,
+                        task_tool_id=tool.pk)
+        calls = []
+
+        def jira(outcome):
+            def fake(*, credentials, site, project_key, issue_type_id, message, checkpoint, before_send):
+                checkpoint()
+                if not (isinstance(outcome, SendToError) and not outcome.sent):
+                    before_send()
+                calls.append((credentials, site, project_key, issue_type_id, message))
+                if isinstance(outcome, SendToError):
+                    raise outcome
+                return outcome
+            return patch("jobs.send_to_delivery.create_jira_issue", side_effect=fake)
+
+        receipt = {"key": "SEO-24", "url": "https://team-one.atlassian.net/browse/SEO-24"}
+        cases = [(SendToError("endpoint_unreachable", sent=False), ("failed", "endpoint_unreachable")),
+                 (SendToError("request_refused", sent=True, status_class="4xx"), ("failed", "request_refused")),
+                 (SendToError("provider_outcome_unknown", sent=True, status_class="4xx"),
+                  ("unknown", "provider_outcome_unknown")),
+                 (receipt, ("sent", ""))]
+        delivery = None
+        for attempt, (outcome, expected) in enumerate(cases, start=1):
+            delivery = self.approve(tool, resend_of=delivery.pk if delivery else None)
+            self.assertEqual(delivery.destination, f"jira:{tool.pk}" + (f":attempt:{attempt}" if attempt > 1 else ""))
+            with jira(outcome):
+                self.assertEqual(execute_delivery(delivery.pk), expected[0] == "sent")
+                self.assertFalse(execute_delivery(delivery.pk))  # never sent or retried twice
+            delivery.refresh_from_db()
+            with self.subTest(expected=expected):
+                self.assertEqual(((delivery.state, delivery.error_category), len(calls)), (expected, attempt))
+        # The stored approved issue went out exactly, with the creator's credentials, to the tool's own target.
+        self.assertEqual(calls[-1], (JIRA["credentials"], "team-one.atlassian.net", "SEO", "10001", shown["message"]))
+        self.assertEqual((delivery.status_class, delivery.item_key, delivery.item_url),
+                         ("2xx", receipt["key"], receipt["url"]))
+        shown_row = delivery_payload(delivery, SendAuthority(self.project, self.owner))
+        self.assertEqual((shown_row["destination_type"], shown_row["host"], shown_row["can_resend"]),
+                         ("jira_task", "team-one.atlassian.net", False))
+        self.assertNotIn("jira-token", str(shown_row))

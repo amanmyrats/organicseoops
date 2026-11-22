@@ -10,7 +10,8 @@ own GitHub user, so only the person who connected it can approve a send. What is
 issue (``send_to.issue_message``); the stored title/body are sent exactly once.
 
 C11.2b: a Trello card through a task tool, created with the tool creator's own token, so only that person sends with
-it; the approved card (``send_to.trello_card_message``) is sent exactly once. Jira tools wait for their sender (C11.2c).
+it; the approved card (``send_to.trello_card_message``) is sent exactly once. C11.2c: a Jira Cloud issue the same way,
+with the creator's own email/API token (``send_to.jira_issue_message``, its ADF built at send time).
 """
 from datetime import timedelta
 from hashlib import sha256
@@ -34,14 +35,15 @@ from .models import ActionReview, Finding, Opportunity
 from .send_to import (action_message, canonical_body, delivery_key, finding_message, issue_message,
                       jira_issue_message, trello_card_message)
 from .send_to_models import SendToDelivery, SendToTaskTool, SendToWebhook
-from .send_to_transport import TRELLO_REFUSALS, SendToError, create_trello_card, post_webhook
+from .send_to_transport import (JIRA_REFUSALS, TRELLO_REFUSALS, SendToError, create_jira_issue, create_trello_card,
+                                post_webhook)
 
 MAX_ACTIVE_WEBHOOKS = 10
 QUEUED_TTL = timedelta(minutes=5)  # an approval that could not start in time is dropped, never sent late
 STALE_SENDING = timedelta(minutes=2)
 # After the request left, only these clearly mean "no issue was created"; anything else is unknown, never retried.
 ISSUE_REFUSALS = frozenset({"authorization_unavailable", "quota_limited"})
-TASK_REFUSALS = frozenset(TRELLO_REFUSALS.values())
+TASK_REFUSALS = frozenset(TRELLO_REFUSALS.values()) | frozenset(JIRA_REFUSALS.values())
 
 
 class Superseded(Exception):
@@ -229,8 +231,8 @@ def task_message(tool, message):
     return trello_card_message(message) if tool.kind == SendToTaskTool.Kind.TRELLO else jira_issue_message(message)
 
 
-# C11.2b: only Trello has a sender; Jira tools are previewed but never queued or sent until C11.2c adds its sender.
-SENDABLE_TASK_TOOLS = frozenset({SendToTaskTool.Kind.TRELLO})
+# Kinds with a sender (Trello C11.2b, Jira C11.2c); any other kind is previewed but never queued or sent.
+SENDABLE_TASK_TOOLS = frozenset({SendToTaskTool.Kind.TRELLO, SendToTaskTool.Kind.JIRA})
 
 
 def preview(*, project, actor, source_type, source_id, github_grant_id=None, task_tool_id=None):
@@ -275,7 +277,7 @@ def queue_delivery(*, project, actor, source_type, source_id, message_sha256, we
                 raise ValidationError("Only the person who added this destination can send with it, "
                                       "because the card or issue is created with their own token.")
             if tool.kind not in SENDABLE_TASK_TOOLS:
-                raise ValidationError("Sending to Jira is not available yet.")
+                raise ValidationError("Sending to this destination is not available.")
             message = task_message(tool, source_message(project, source_type, source_id))
             prefix, target = f"{tool.kind}:{tool.pk}", {"task_tool": tool, "task_tool_revision": tool.revision}
         elif github:
@@ -414,14 +416,25 @@ def execute_delivery(delivery_id):
         return _execute_webhook(delivery_id)
     kind = SendToTaskTool.objects.filter(pk=row["task_tool_id"]).values_list("kind", flat=True).first()
     if kind in SENDABLE_TASK_TOOLS:
-        return _execute_trello(delivery_id)
-    # C11.2b: no Jira sender exists yet (C11.2c), so such a row is never sent; it is dropped before any request.
+        return _execute_task_tool(delivery_id)
+    # A kind without a sender is never sent; it is dropped before any request.
     _finish(delivery_id, state="failed", error="destination_unavailable")
     return False
 
 
 @sensitive_variables("credentials")
-def _execute_trello(delivery_id):
+def _create_item(tool, message, credentials, *, checkpoint, before_send):
+    """The transport for the locked tool's own kind; both take the stored approved title/body exactly."""
+    if tool.kind == SendToTaskTool.Kind.JIRA:
+        return create_jira_issue(credentials=credentials, site=tool.site, project_key=tool.project_key,
+                                 issue_type_id=tool.issue_type_id, message=message, checkpoint=checkpoint,
+                                 before_send=before_send)
+    return create_trello_card(credentials=credentials, list_id=tool.list_id, name=message["title"],
+                              desc=message["body"], checkpoint=checkpoint, before_send=before_send)
+
+
+@sensitive_variables("credentials")
+def _execute_task_tool(delivery_id):
     try:
         with transaction.atomic():
             delivery, tool = _recheck_tool(delivery_id)
@@ -450,14 +463,13 @@ def _execute_trello(delivery_id):
         sent["value"] = True
 
     try:
-        receipt = create_trello_card(credentials=credentials, list_id=tool.list_id, name=delivery.message["title"],
-                                     desc=delivery.message["body"], checkpoint=checkpoint, before_send=before_send)
+        receipt = _create_item(tool, delivery.message, credentials, checkpoint=checkpoint, before_send=before_send)
     except Superseded:
         if sent["value"]:
             _finish(delivery_id, state="unknown", error="request_outcome_unknown")
         return False
     except SendToError as failure:
-        # Before the request every refusal is failed; after it only a clear Trello refusal is (TRELLO_REFUSALS).
+        # Before the request every refusal is failed; after it only a clear provider refusal is (TASK_REFUSALS).
         refused = not (sent["value"] or failure.sent) or failure.category in TASK_REFUSALS
         _finish(delivery_id, state="failed" if refused else "unknown", status_class=failure.status_class,
                 error=failure.category)
