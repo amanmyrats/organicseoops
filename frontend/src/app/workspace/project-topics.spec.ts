@@ -578,7 +578,7 @@ describe('Current project topic controls', () => {
     await vi.waitFor(() => expect(estimate).toHaveBeenCalledTimes(1));
     expect(estimate.mock.calls[0][2]).toEqual({ handler: 'discover_topics', input: { feeds: ['https://source.example.invalid/rss'],
       connection_id: null, previous_import_id: null, current_import_id: null } });
-    await vi.waitFor(() => { harness.detectChanges(); expect(root.querySelector('#topic-usage-check')?.textContent).toContain('This run would reserve 1 usage units'); });
+    await vi.waitFor(() => { harness.detectChanges(); expect(root.querySelector('#topic-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
     expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('topic-usage-check');
     // Including news adds two empty required selects: nothing is estimated until they are chosen.
     const include = form.querySelector<HTMLInputElement>('#topic-news')!; include.checked = true; change(include);

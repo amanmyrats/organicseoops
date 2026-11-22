@@ -242,12 +242,16 @@ export class UsageForecast extends UsageText {
         @else if (estimate(); as e) {
           <p [class.ue-fit]="e.fits" [class.ue-block]="!e.fits">
             @if (e.fits && !e.units) { {{ t("This run reserves no usage units.") }} }
+            @else if (e.fits && e.units === 1) { {{ t("This run would reserve 1 usage unit and fits the current allowance and ceilings.") }} }
             @else if (e.fits) { {{ fill("This run would reserve {units} usage units and fits the current allowance and ceilings.", { units: e.units }) }} }
+            @else if (e.units === 1) { {{ fill("This run would reserve 1 usage unit, which does not fit right now: {blocked}. The launch would be refused until there is room.", { blocked: blockedText(e.blocked_by) }) }} }
             @else { {{ fill("This run would reserve {units} usage units, which does not fit right now: {blocked}. The launch would be refused until there is room.", { units: e.units, blocked: blockedText(e.blocked_by) }) }} }
           </p>
           @if (e.repeat; as r) {
-            <p>{{ fill("{occurrences} runs would reserve {total} units in all.", { occurrences: r.occurrences, total: r.total_units }) }}
-              @if (r.runs_out_at) { {{ fill("The first run that would not fit is due {date}.", { date: when(r.runs_out_at) }) }} }</p>
+            @if (r.occurrences > 1 || r.runs_out_at) {
+              <p>@if (r.occurrences > 1) { {{ fill("{occurrences} runs would reserve {total} units in all.", { occurrences: r.occurrences, total: r.total_units }) }} }
+                @if (r.runs_out_at) { {{ fill("The first run that would not fit is due {date}.", { date: when(r.runs_out_at) }) }} }</p>
+            }
           }
         }
       </div>
@@ -371,6 +375,8 @@ export const usageForecastTurkish: Readonly<Record<string, string>> = {
   'This run reserves no usage units.': 'Bu çalıştırma hiç kullanım birimi ayırmaz.',
   'This run would reserve {units} usage units and fits the current allowance and ceilings.': 'Bu çalıştırma {units} kullanım birimi ayırır ve güncel kullanım hakkına ve üst sınırlara sığar.',
   'This run would reserve {units} usage units, which does not fit right now: {blocked}. The launch would be refused until there is room.': 'Bu çalıştırma {units} kullanım birimi ayırır ve şu anda sığmaz: {blocked}. Yer açılana kadar başlatma reddedilir.',
+  'This run would reserve 1 usage unit and fits the current allowance and ceilings.': 'Bu çalıştırma 1 kullanım birimi ayırır ve güncel kullanım hakkına ve üst sınırlara sığar.',
+  'This run would reserve 1 usage unit, which does not fit right now: {blocked}. The launch would be refused until there is room.': 'Bu çalıştırma 1 kullanım birimi ayırır ve şu anda sığmaz: {blocked}. Yer açılana kadar başlatma reddedilir.',
   '{occurrences} runs would reserve {total} units in all.': '{occurrences} çalıştırma toplam {total} birim ayırır.',
   'The first run that would not fit is due {date}.': 'Sığmayacak ilk çalıştırmanın zamanı: {date}.',
   'Usage check details': 'Kullanım kontrolü ayrıntıları',

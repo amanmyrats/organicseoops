@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { Repeat, UsageEstimateLine } from './usage-forecast';
 
 type Sample = { engine: string; query: string; location_code: number; language_code: string; device: string; origin: string; max_cost_usd: string };
 type Row = { rank_group: number; rank_absolute: number; url: string; domain: string; matches_origin: boolean };
@@ -25,9 +26,30 @@ type Overlap = { project_id: number; method: string; inspected_jobs: number; his
 const METHOD = 'dataforseo-google-top10-v1';
 const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const text = (value: unknown): value is string => typeof value === 'string';
+/** A USD amount `serp.money` accepts (0 < amount ≤ 1000, at most 6 places) as integer micro-dollars, or `null`. */
+const micros = (value: unknown) => {
+  if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,3})(?:\.\d{1,6})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  const amount = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0'));
+  return amount > 0 && amount <= 1_000_000_000 ? amount : null;
+};
+/**
+ * C22.1e: the paid slots of a new schedule if it were enabled right away. Enabling puts the first slot one interval
+ * later and every slot must fall before the fixed lifetime ends (`serp_schedule.set_enabled`, `validate_scheduled_job`),
+ * so at most ceil(lifetime ÷ interval) − 1 slots, capped by the maximum occurrences. `null` where `policy_for` refuses.
+ */
+export function serpScheduleRepeat(body: Record<string, unknown>, sample: Sample): Repeat | null {
+  const interval = body['interval_minutes'], occurrences = body['max_occurrences'], lifetime = body['lifetime_days'];
+  const cost = micros(sample.max_cost_usd), total = micros(body['total_max_cost_usd']);
+  if (typeof interval !== 'number' || !Number.isInteger(interval) || interval < 1440 || interval > 10080
+    || typeof occurrences !== 'number' || !Number.isInteger(occurrences) || occurrences < 1 || occurrences > 30
+    || typeof lifetime !== 'number' || !Number.isInteger(lifetime) || lifetime < 1 || lifetime > 30 || interval >= lifetime * 1440
+    || cost === null || total === null || cost * occurrences > total) return null;
+  return { interval_minutes: interval, occurrences: Math.min(occurrences, Math.ceil(lifetime * 1440 / interval) - 1) };
+}
 
 @Component({
-  selector: 'app-project-serp', imports: [RouterLink],
+  selector: 'app-project-serp', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="serp-title">
       <h1 id="serp-title">{{ t("Search-result observations and schedules") }}</h1>
@@ -41,7 +63,7 @@ const text = (value: unknown): value is string => typeof value === 'string';
         @if (data.capabilities; as capability) {
           <p>{{ t("Estimated provider cost USD") }}{{ capability.estimated_task_cost_usd }} {{ t("per request; review expires") }} {{ capability.reviewed_until }}{{ t(". This is estimated exposure, not a provider-enforced spending cap. Only reviewed location/language codes are available. Search operators, deeper results and paid AI extras are unavailable.") }}</p>
           @if (data.can_collect && data.can_manage) {
-            <form #selectionForm (submit)="submit($event)">
+            <form #selectionForm (submit)="submit($event)" (change)="draftSerp($event)">
               <label for="serp-query">{{ t("Tracked query") }}</label><input lang="" id="serp-query" name="query" maxlength="200" required>
               <label for="serp-origin">{{ t("Exact project origin to match") }}</label><select id="serp-origin" name="origin" required>
                 @for (origin of data.origins; track origin) { <option lang="" [value]="origin">{{ origin }}</option> }
@@ -64,7 +86,12 @@ const text = (value: unknown): value is string => typeof value === 'string';
               </fieldset>
               <p>{{ t("Accepted requests consume reserved monthly exposure even if cancelled or unsuccessful. Schedules reserve each slot when queued, stop on failure or lost access, and never buy missed observations in bulk.") }}</p>
               <label><input name="acknowledge" type="checkbox" required> {{ t("I authorize sending this query and dimensions to DataForSEO and accept estimated paid exposure. Actual charges can differ.") }}</label>
-              <button type="submit" [disabled]="busy() || loading()">{{ t("Record selected collection decision") }}</button>
+              <div id="serp-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="collect_serp" [jobInput]="serpEstimate()?.sample ?? null" [repeat]="serpEstimate()?.repeat ?? null" />
+                @if (serpEstimate()?.repeat) { <p>{{ t("For a schedule, the check counts its paid runs as if you enabled it now; enabling it later leaves fewer runs before it expires. Creating the paused schedule reserves nothing; each run reserves its unit when it is queued.") }}</p> }
+              </div>
+              <button type="submit" aria-describedby="serp-usage-check" [disabled]="busy() || loading()">{{ t("Record selected collection decision") }}</button>
             </form>
           } @else { <p>{{ t("Paid collection requires current manager access and an active organization allowance. Historical evidence remains available to readers.") }}</p> }
         } @else { <p>{{ t("The platform operator must configure encrypted provider credentials, reviewed capabilities, pricing and a monthly exposure budget in the protected staff interface.") }}</p> }
@@ -135,6 +162,8 @@ export class ProjectSerp implements OnInit {
   private generation = 0;
   readonly page = signal<Page | null>(null); readonly selected = signal<Job | null>(null); readonly candidates = signal<Overlap | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
+  /** C22.1e: what the usage check sends: the exact `collect_serp` sample, plus the schedule's slots for a new schedule. */
+  readonly serpEstimate = signal<{ sample: Sample; repeat: Repeat | null } | null>(null);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Search-result observations and schedules')} — OrganicSEOOps`));
   }
@@ -153,7 +182,7 @@ export class ProjectSerp implements OnInit {
   }
   entries(values: Record<string, string>) { return Object.entries(values); }
   private clear() {
-    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.candidates.set(null);
+    ++this.generation; this.form?.nativeElement.reset(); this.serpEstimate.set(null); this.page.set(null); this.selected.set(null); this.candidates.set(null);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.message.set('');
   }
   private current(generation: number) { return generation === this.generation && !document.hidden && !this.destroy.destroyed; }
@@ -205,11 +234,11 @@ export class ProjectSerp implements OnInit {
     } catch { if (this.current(generation)) this.error.set('Private SERP history unavailable. Refresh current project access.'); }
     finally { if (this.current(generation)) this.loading.set(false); }
   }
-  async submit(event: Event) {
-    event.preventDefault();
+  /** The launch body the submit sends (without `request_key`); `null` while the page cannot collect. */
+  serpRequest(element: HTMLFormElement): { command: string; sample: Sample; body: Record<string, unknown> } | null {
     const page = this.page(); const capability = page?.capabilities;
-    if (this.busy() || !page?.can_collect || !page.can_manage || !capability || document.hidden) return;
-    const form = new FormData(event.target as HTMLFormElement);
+    if (!page?.can_collect || !page.can_manage || !capability) return null;
+    const form = new FormData(element);
     const sample: Sample = { engine: 'google', query: String(form.get('query') ?? ''), origin: String(form.get('origin') ?? ''),
       location_code: Number(form.get('location')), language_code: String(form.get('language') ?? ''),
       device: String(form.get('device') ?? ''), max_cost_usd: String(form.get('cost') ?? '') };
@@ -217,6 +246,23 @@ export class ProjectSerp implements OnInit {
     const body: Record<string, unknown> = { command, sample, revision: capability.revision, acknowledge_paid_requests: form.get('acknowledge') === 'on' };
     if (command === 'create_schedule') Object.assign(body, { interval_minutes: Number(form.get('interval')),
       max_occurrences: Number(form.get('occurrences')), lifetime_days: Number(form.get('lifetime')), total_max_cost_usd: String(form.get('total') ?? '') });
+    return { command, sample, body };
+  }
+  /** Form-level `change`: the usage check follows the selection only while the form is valid (`checkValidity()`, so the
+   *  authorization box is ticked) and, for a schedule, while its bounds pass `policy_for`. */
+  draftSerp(event: Event) {
+    const element = event.currentTarget as HTMLFormElement;
+    const request = element.checkValidity() ? this.serpRequest(element) : null;
+    if (!request) { this.serpEstimate.set(null); return; }
+    const repeat = request.command === 'create_schedule' ? serpScheduleRepeat(request.body, request.sample) : null;
+    this.serpEstimate.set(request.command === 'observe' || repeat ? { sample: request.sample, repeat } : null);
+  }
+  async submit(event: Event) {
+    event.preventDefault();
+    if (this.busy() || document.hidden) return;
+    const request = this.serpRequest(event.target as HTMLFormElement);
+    if (!request) return;
+    const { command, body } = request;
     const generation = this.generation; this.busy.set(true); this.selected.set(null); this.candidates.set(null); this.error.set('');
     try {
       const stable = { ...body }; delete stable['revision'];
@@ -315,6 +361,7 @@ const serpTurkish: Readonly<Record<string, string>> = {
   "Total estimated exposure, USD": "Toplam tahmini maliyet, USD",
   "Accepted requests consume reserved monthly exposure even if cancelled or unsuccessful. Schedules reserve each slot when queued, stop on failure or lost access, and never buy missed observations in bulk.": "Kabul edilen istekler iptal edilse veya başarısız olsa bile ayrılan aylık maliyet bütçesini tüketir. Zamanlamalar her çalışmanın bütçesini kuyruğa alınırken ayırır, hata veya erişim kaybında durur ve kaçırılan gözlemleri topluca satın almaz.",
   "I authorize sending this query and dimensions to DataForSEO and accept estimated paid exposure. Actual charges can differ.": "Bu sorgu ve boyutların DataForSEO'ya gönderilmesine izin veriyorum ve tahmini ücretli maliyeti kabul ediyorum. Gerçek ücretler farklı olabilir.",
+  "For a schedule, the check counts its paid runs as if you enabled it now; enabling it later leaves fewer runs before it expires. Creating the paused schedule reserves nothing; each run reserves its unit when it is queued.": "Zamanlama için kontrol, ücretli çalışmaları zamanlamayı şimdi etkinleştirmişsiniz gibi sayar; daha sonra etkinleştirmek, süresi dolmadan önce daha az çalışma bırakır. Duraklatılmış zamanlamayı oluşturmak hiçbir şey ayırmaz; her çalışma kuyruğa alınırken kendi birimini ayırır.",
   "Record selected collection decision": "Seçilen toplama kararını kaydet",
   "Paid collection requires current manager access and an active organization allowance. Historical evidence remains available to readers.": "Ücretli toplama için güncel yönetici erişimi ve etkin kuruluş kullanım hakkı gerekir. Geçmiş kanıtlar okuyuculara açık kalır.",
   "The platform operator must configure encrypted provider credentials, reviewed capabilities, pricing and a monthly exposure budget in the protected staff interface.": "Platform işletmecisi korumalı personel arayüzünde şifreli sağlayıcı kimlik bilgilerini, incelenmiş yetenekleri, fiyatlandırmayı ve aylık maliyet bütçesini yapılandırmalıdır.",

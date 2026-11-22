@@ -154,6 +154,16 @@ describe('C22.1 usage estimate line', () => {
     expect(details).toContain('Source monthly ceiling: 990 of 1,000 left this month; 1 of 5 active-job slots in use');
   });
 
+  it('C22.1e: words a one-unit run in the singular, fitting or blocked', async () => {
+    const { fixture, root } = await line([{ status: 200, body: estimateBody({ units: 1 }) },
+      { status: 200, body: estimateBody({ units: 1, fits: false, blocked_by: ['commercial'] }) }]);
+    await flush(fixture);
+    expect(text(root.querySelector('[role="status"]'))).toBe('This run would reserve 1 usage unit and fits the current allowance and ceilings.');
+    fixture.componentInstance.data.set({ seeds: [], page_limit: 1 }); fixture.detectChanges();
+    await flush(fixture);
+    expect(text(root.querySelector('.ue-block'))).toBe('This run would reserve 1 usage unit, which does not fit right now: the organization allowance. The launch would be refused until there is room.');
+  });
+
   it('names what blocks a run, in Turkish too, and stays quiet when the check fails or the input is invalid', async () => {
     const blocked = estimateBody({ fits: false, blocked_by: ['commercial', 'internal_project'] });
     const { api, fixture, root } = await line([{ status: 200, body: blocked }, { status: 200, body: blocked }, { status: 429, body: {} }]);

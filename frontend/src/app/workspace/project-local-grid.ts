@@ -8,6 +8,7 @@ import { reviewedText } from '../translation-review';
 import {
   Cell, CellState, GRID_RUN_METHOD, GridJob, GridPage, STOP_TEXT, compareRuns, estimateTotal, mapRows, readJob, readPage, rankText, localGridTurkish,
 } from './local-grid';
+import { UsageEstimateLine } from './usage-forecast';
 
 const DEFINITION_URL = 'https://docs.dataforseo.com/v3/serp/google/maps/live/advanced/';
 const DONE = ['succeeded', 'partially_succeeded'];
@@ -16,7 +17,7 @@ const STATE_TEXT: Record<CellState, string> = { good: 'good', average: 'average'
 /** C18.2: Maps grid run form, rank heatmap, text summary, per-point competitors and a same-grid comparison. */
 @Component({
   selector: 'app-project-local-grid',
-  imports: [RouterLink],
+  imports: [RouterLink, UsageEstimateLine],
   styles: `
     .lg { display: grid; gap: var(--space-8); }
     .lg > *, .lg-head > *, .lg-section > * { margin: 0; }
@@ -94,7 +95,7 @@ const STATE_TEXT: Record<CellState, string> = { good: 'good', average: 'average'
         <section class="lg-section" aria-labelledby="lg-run-title">
           <h2 id="lg-run-title">{{ t("Run a new grid") }}</h2>
           @if (data.capabilities && data.can_collect && data.can_manage) {
-            <form #runForm class="lg-form" novalidate (submit)="submit($event)">
+            <form #runForm class="lg-form" novalidate (submit)="submit($event)" (change)="draftRun($event)">
               <div class="field">
                 <label for="lg-keyword">{{ t("Keyword") }}</label>
                 <input id="lg-keyword" name="keyword" lang="" maxlength="200" required autocomplete="off">
@@ -151,7 +152,11 @@ const STATE_TEXT: Record<CellState, string> = { good: 'good', average: 'average'
               <label class="lg-check"><input name="acknowledge" type="checkbox" required> <span>{{ t("I authorize sending this keyword and these coordinates to DataForSEO and accept the estimated paid cost. Actual charges can differ.") }}</span></label>
               @if (formError()) { <p class="lg-error" role="alert">{{ t(formError()) }}</p> }
               <p class="lg-meta">{{ t("A run is one paid request per point and never repeats on its own. A run cannot start while another paid provider job is unfinished.") }}</p>
-              <div class="lg-actions"><button type="submit" [disabled]="busy() || loading()">{{ busy() ? t("Starting…") : t("Run the grid") }}</button></div>
+              <div id="lg-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="collect_local_grid" [jobInput]="runEstimateInput()" />
+              </div>
+              <div class="lg-actions"><button type="submit" aria-describedby="lg-usage-check" [disabled]="busy() || loading()">{{ busy() ? t("Starting…") : t("Run the grid") }}</button></div>
             </form>
           } @else if (!data.capabilities) {
             <div class="empty-state"><p>{{ t("Paid grid runs are not available yet. An operator must enable Maps grid runs and enter a reviewed price in the protected staff interface.") }}</p></div>
@@ -322,6 +327,8 @@ export class ProjectLocalGrid implements OnInit {
   readonly page = signal<GridPage | null>(null); readonly selected = signal<GridJob | null>(null); readonly baseline = signal<GridJob | null>(null);
   readonly loading = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal(''); readonly formError = signal('');
   readonly gridSize = signal(3);
+  /** C22.1g: the exact `collect_local_grid` input the usage check sends (the launch's `run`); `null` while the launch would refuse. */
+  readonly runEstimateInput = signal<Record<string, unknown> | null>(null);
   readonly estimate = computed(() => {
     const price = this.page()?.capabilities?.price_per_request_usd;
     return (price ? estimateTotal(this.gridSize(), price) : null) ?? '0';
@@ -365,7 +372,7 @@ export class ProjectLocalGrid implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
   private clear() {
-    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.baseline.set(null);
+    ++this.generation; this.form?.nativeElement.reset(); this.runEstimateInput.set(null); this.page.set(null); this.selected.set(null); this.baseline.set(null);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.message.set(''); this.formError.set('');
   }
   private current(generation: number) { return generation === this.generation && !document.hidden && !this.destroy.destroyed; }
@@ -462,13 +469,30 @@ export class ProjectLocalGrid implements OnInit {
       grid: { center_latitude: latitude, center_longitude: longitude, size: this.gridSize(), spacing_km: spacing }, target: { place_ids: placeIds, domain } } };
   }
 
+  /** The run the submit sends, or the text key of the first problem; `null` while the page cannot collect. */
+  private runRequest(element: HTMLFormElement): { run: Record<string, unknown> } | { problem: string } | null {
+    const page = this.page(), capability = page?.capabilities;
+    if (!page?.can_collect || !page.can_manage || !capability) return null;
+    const form = new FormData(element);
+    if (!capability.languages.some((item) => item.code === form.get('language'))) return { problem: 'Choose a language' };
+    return this.readRun(form, capability);
+  }
+  /** Form-level `change`: the usage check follows the run once the launch would accept it (after the next render, so a
+   *  new grid size has rewritten the cost field); it never sets the form error the submit shows. */
+  draftRun(event: Event) {
+    const element = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (!this.current(generation)) return;
+      const read = element.isConnected ? this.runRequest(element) : null;
+      this.runEstimateInput.set(read && 'run' in read ? read.run : null);
+    });
+  }
   async submit(event: Event) {
     event.preventDefault();
-    const page = this.page(), capability = page?.capabilities;
-    if (this.busy() || !page?.can_collect || !page.can_manage || !capability || document.hidden) return;
-    const form = new FormData(event.target as HTMLFormElement);
-    if (!capability.languages.some((item) => item.code === form.get('language'))) { this.formError.set('Choose a language'); return; }
-    const read = this.readRun(form, capability);
+    const capability = this.page()?.capabilities;
+    if (this.busy() || !capability || document.hidden) return;
+    const read = this.runRequest(event.target as HTMLFormElement);
+    if (!read) return;
     if ('problem' in read) { this.formError.set(read.problem); return; }
     this.formError.set('');
     const generation = this.generation; this.busy.set(true); this.error.set(''); this.message.set('');

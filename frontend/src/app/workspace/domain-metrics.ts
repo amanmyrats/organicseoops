@@ -2,6 +2,7 @@ import { Component, DestroyRef, computed, effect, input, signal, untracked } fro
 import { AccountApi } from '../account/account-api';
 import { reviewedText } from '../translation-review';
 import { ProviderMetric } from './provider-metric';
+import { UsageEstimateLine } from './usage-forecast';
 
 /**
  * C19.1c: DataForSEO's domain rank and spam score for the project's own hostnames and saved competitors, shown under
@@ -105,7 +106,7 @@ export function readDomainMetricsPage(body: Record<string, unknown>, projectId: 
 }
 
 @Component({
-  selector: 'app-domain-metrics', imports: [ProviderMetric],
+  selector: 'app-domain-metrics', imports: [ProviderMetric, UsageEstimateLine],
   template: `
     <section class="dm" [attr.lang]="language()" aria-labelledby="dm-title">
       <h2 id="dm-title">{{ t("Domain rank and spam score") }}</h2>
@@ -146,7 +147,7 @@ export function readDomainMetricsPage(body: Record<string, unknown>, projectId: 
       @if (page(); as data) {
         @if (data.capabilities; as capability) {
           @if (data.can_manage && data.can_collect) {
-            <form class="dm-form" (submit)="submit($event)">
+            <form class="dm-form" (submit)="submit($event)" (change)="draftRun($event)">
               <fieldset [disabled]="busy() || loading()"><legend>{{ t("Request DataForSEO values") }}</legend>
                 <p class="field-help">{{ t("Choose 1 to 25 hostnames. Each hostname is sent to DataForSEO once.") }}</p>
                 <ul class="dm-choices">
@@ -161,7 +162,11 @@ export function readDomainMetricsPage(body: Record<string, unknown>, projectId: 
                 <p class="field-help" id="dm-cost-help">{{ t("Prefilled with 2 requests × (request price + hostnames × per-target price):") }} {{ capability.price_per_request_usd }} + {{ chosen().length }} × {{ capability.price_per_target_usd }}. {{ t("Estimates are not a provider-enforced cap. Review expires:") }} {{ when(capability.reviewed_until) }}</p>
                 <label class="dm-check"><input name="acknowledge" type="checkbox" required />
                   <span>{{ t("I am authorized to send these hostnames to DataForSEO and accept the estimated paid cost.") }}</span></label>
-                <button type="submit" [disabled]="!chosen().length">{{ t("Request domain rank and spam score") }}</button>
+                <div id="dm-usage-check">
+                  <app-usage-estimate [organizationId]="organizationId()" [projectId]="projectId()" [language]="language()"
+                    handler="collect_domain_metrics" [jobInput]="runEstimateInput()" />
+                </div>
+                <button type="submit" aria-describedby="dm-usage-check" [disabled]="!chosen().length">{{ t("Request domain rank and spam score") }}</button>
               </fieldset>
             </form>
           } @else { <p class="field-help">{{ t("New paid runs need manager access and an active organization allowance. Stored values stay readable.") }}</p> }
@@ -228,6 +233,8 @@ export class DomainMetrics {
     const capability = this.page()?.capabilities;
     return capability ? estimateUsd(capability, this.chosen().length) : '';
   });
+  /** C22.1g: the exact `collect_domain_metrics` input the usage check sends (the launch's `run`); `null` while the launch would refuse. */
+  readonly runEstimateInput = signal<Record<string, unknown> | null>(null);
   private request = 0;
 
   constructor(private readonly api: AccountApi, private readonly destroy: DestroyRef) {
@@ -273,7 +280,7 @@ export class DomainMetrics {
 
   async load(key?: string) {
     const request = ++this.request, organization = this.organizationId(), project = this.projectId();
-    this.page.set(null); this.shown.set(null); this.chosen.set([]); this.error.set(''); this.message.set(''); this.busy.set(false);
+    this.page.set(null); this.shown.set(null); this.chosen.set([]); this.runEstimateInput.set(null); this.error.set(''); this.message.set(''); this.busy.set(false);
     if (!positive(organization) || !positive(project)) return;
     this.loading.set(true);
     try {
@@ -316,15 +323,33 @@ export class DomainMetrics {
     finally { if (request === this.request) this.busy.set(false); }
   }
 
-  async submit(event: SubmitEvent) {
-    event.preventDefault();
-    const form = event.target as HTMLFormElement, data = this.page(), capability = data?.capabilities;
-    if (this.busy() || this.loading() || !data?.can_manage || !data.can_collect || !capability || !form.reportValidity()) return;
+  /** The decision the submit sends (without `request_key`); `null` while the page cannot collect or nothing is chosen. */
+  private decision(form: HTMLFormElement) {
+    const data = this.page(), capability = data?.capabilities;
+    if (!data?.can_manage || !data.can_collect || !capability) return null;
     const targets = data.candidates.filter((row) => this.isChosen(row) && row.hostname !== null).map((row) => ({ scope: row.scope, origin: row.origin }));
-    if (!targets.length || targets.length > 25) return;
+    if (!targets.length || targets.length > 25) return null;
     const fields = new FormData(form);
     const run = { targets, max_cost_usd: String(fields.get('cost') ?? ''), acknowledge_paid_disclosure: fields.get('acknowledge') === 'on' };
-    const decision = { run, revision: capability.revision }, request = this.request;
+    return { run, revision: capability.revision };
+  }
+  /** Form-level `change`: the usage check follows the run once the form is valid and the paid disclosure is ticked
+   *  (after the next render, so a new hostname count has rewritten the prefilled cost; never while the fieldset is disabled). */
+  draftRun(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, request = this.request;
+    setTimeout(() => {
+      if (request !== this.request || this.busy() || this.loading()) return;
+      const decision = form.isConnected && form.checkValidity() ? this.decision(form) : null;
+      this.runEstimateInput.set(decision?.run.acknowledge_paid_disclosure ? decision.run : null);
+    });
+  }
+
+  async submit(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.target as HTMLFormElement, data = this.page();
+    if (this.busy() || this.loading() || !data?.can_manage || !data.can_collect || !data.capabilities || !form.reportValidity()) return;
+    const decision = this.decision(form), request = this.request;
+    if (!decision) return;
     this.busy.set(true); this.error.set(''); this.message.set('');
     try {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(decision)));

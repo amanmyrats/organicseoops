@@ -47,6 +47,14 @@ async function setup(body: Record<string, unknown> = page(), language = 'en') {
       if (data && data['command'] === 'run') return { status: 202, body: { project_id: 9, method: METHOD, job: { ...job(3), status: 'queued', request_key: data['request_key'] } } };
       if (jobId) return { status: 200, body: { project_id: 9, method: METHOD, job: job(jobId, jobId === 2 ? LATER : EARLIER) } };
       return { status: 200, body };
+    }),
+    // C22.1g: the server sizes a grid run as size² units (`services._usage_request`).
+    projectUsageEstimate: vi.fn(async (_o: number, _p: number, request: Record<string, unknown>) => {
+      const units = ((request['input'] as { grid: { size: number } }).grid.size) ** 2;
+      return { status: 200, body: { project_id: 9, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00',
+        handler: request['handler'], provider: 'dataforseo_maps', units, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+        internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 100,
+          used_units: 0, remaining_units: 100, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } as Record<string, unknown> };
     }) };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
@@ -145,6 +153,43 @@ describe('Map grid rankings', () => {
     await settle(fixture);
     expect(root.querySelector('.lg-error')?.textContent).toContain('I authorize');
     expect(api.localGrid.mock.calls.some((call) => call[3])).toBe(false);
+  });
+
+  it('C22.1g: checks usage for the exact run the launch sends, only once the launch would accept it', async () => {
+    const { api, fixture, root } = await setup();
+    const form = root.querySelector('form') as HTMLFormElement;
+    const field = <T extends HTMLElement>(selector: string) => form.querySelector(selector) as T;
+    const change = (element: HTMLElement) => element.dispatchEvent(new Event('change', { bubbles: true }));
+    const check = () => root.querySelector('#lg-usage-check')?.textContent ?? '';
+    const set = (selector: string, value: string) => { const element = field<HTMLInputElement>(selector); element.value = value; change(element); };
+    set('#lg-keyword', 'pizza near me'); set('#lg-language', 'en'); set('#lg-lat', '40.7128'); set('#lg-lng', '-74.006'); set('#lg-domain', 'example.com');
+    await settle(fixture); await new Promise((resolve) => setTimeout(resolve)); await settle(fixture);
+    expect(fixture.componentInstance.runEstimateInput()).toBeNull(); // paid acknowledgement not ticked: the launch would refuse
+    expect(api.projectUsageEstimate).not.toHaveBeenCalled();
+    expect(root.querySelector('.lg-error')).toBeNull(); // the draft never shows the submit's form error
+    const acknowledge = field<HTMLInputElement>('input[name="acknowledge"]'); acknowledge.checked = true; change(acknowledge);
+    await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(1));
+    const run = { keyword: 'pizza near me', language_code: 'en', max_cost_usd: '0.018000', acknowledge_paid_disclosure: true,
+      grid: { center_latitude: '40.7128', center_longitude: '-74.006', size: 3, spacing_km: '2' }, target: { place_ids: [], domain: 'example.com' } };
+    expect(api.projectUsageEstimate.mock.calls[0]).toEqual([7, 9, { handler: 'collect_local_grid', input: run }]);
+    await vi.waitFor(() => { fixture.detectChanges(); expect(check()).toContain('This run would reserve 9 usage units and fits'); });
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('lg-usage-check');
+    // A larger grid rewrites the cost field after render; the check follows with the new size and cost.
+    set('#lg-size', '5');
+    await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(2));
+    const larger = { ...run, max_cost_usd: '0.050000', grid: { ...run.grid, size: 5 } };
+    expect(api.projectUsageEstimate.mock.calls[1][2]).toEqual({ handler: 'collect_local_grid', input: larger });
+    await vi.waitFor(() => { fixture.detectChanges(); expect(check()).toContain('This run would reserve 25 usage units and fits'); });
+    // A run the launch would refuse (keyword with an operator) withdraws the line.
+    set('#lg-keyword', 'pizza:near');
+    await vi.waitFor(() => { fixture.detectChanges(); expect(check()).not.toContain('usage unit'); });
+    expect(api.projectUsageEstimate).toHaveBeenCalledTimes(2);
+    set('#lg-keyword', 'pizza near me');
+    await vi.waitFor(() => { fixture.detectChanges(); expect(check()).toContain('25 usage units'); });
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(api.localGrid.mock.calls.some((call) => call[3])).toBe(true));
+    expect((api.localGrid.mock.calls.find((call) => call[3])![3] as Record<string, unknown>)['run']).toEqual(larger);
+    await settle(fixture);
   });
 
   it('shows Turkish text when the saved language is Turkish', async () => {

@@ -31,7 +31,13 @@ async function setup(body: Record<string, unknown> = page(), language: 'en' | 't
       if (data?.['command'] === 'run') return { status: 202, body: { project_id: 9, method: METHOD, job: job({ id: 6, status: 'queued', request_key: data['request_key'], requests_attempted: 0, reported_cost_usd: null }) } };
       if (jobId) return { status: 200, body: { project_id: 9, method: METHOD, job: job({ evidence: detail }) } };
       return { status: 200, body };
-    }) };
+    }),
+    // C22.1g: the server sizes every run at 2 units (bulk_ranks + bulk_spam_score; `services._usage_request`).
+    projectUsageEstimate: vi.fn(async (_o: number, _p: number, request: Record<string, unknown>) => ({ status: 200, body: { project_id: 9, estimate: {
+      method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: request['handler'], provider: 'dataforseo_domain_metrics', units: 2,
+      fits: false, blocked_by: ['internal_project'], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+        used_units: 9, remaining_units: 1, active_jobs: 0, active_job_limit: 5, fits_units: false, fits_active_jobs: true }] }, rules: [] } } as Record<string, unknown> })) };
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(DomainMetrics);
   fixture.componentRef.setInput('organizationId', 7); fixture.componentRef.setInput('projectId', 9); fixture.componentRef.setInput('language', language);
@@ -74,6 +80,35 @@ describe('DomainMetrics', () => {
     expect(command).toEqual({ command: 'run', request_key: expect.any(String), revision: 3, run: {
       targets: [{ scope: 'project', origin: 'https://example.com' }, { scope: 'competitor', origin: 'https://rival.example' }],
       max_cost_usd: '0.04012', acknowledge_paid_disclosure: true } });
+    await vi.waitFor(() => expect(api.domainMetricsPendingRequests.size).toBe(0));
+  });
+
+  it('C22.1g: checks usage for the exact run the launch sends, only once the disclosure is ticked', async () => {
+    const candidates = [{ scope: 'project', origin: 'https://example.com', hostname: 'example.com' },
+      { scope: 'competitor', origin: 'https://rival.example', hostname: 'rival.example' }];
+    const { api, fixture, root } = await setup(page({ can_manage: true, can_collect: true, candidates }));
+    const form = root.querySelector('form')!;
+    const boxes = () => [...root.querySelectorAll<HTMLInputElement>('.dm-choices input')];
+    const check = () => root.querySelector('#dm-usage-check')?.textContent ?? '';
+    const tick = (box: HTMLInputElement) => { box.click(); fixture.detectChanges(); };
+    tick(boxes()[0]);
+    await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges();
+    expect(fixture.componentInstance.runEstimateInput()).toBeNull(); // paid disclosure not ticked: the launch would refuse
+    expect(api.projectUsageEstimate).not.toHaveBeenCalled();
+    tick(root.querySelector<HTMLInputElement>('input[name="acknowledge"]')!);
+    await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(1));
+    const first = { targets: [{ scope: 'project', origin: 'https://example.com' }], max_cost_usd: '0.04006', acknowledge_paid_disclosure: true };
+    expect(api.projectUsageEstimate.mock.calls[0]).toEqual([7, 9, { handler: 'collect_domain_metrics', input: first }]);
+    await vi.waitFor(() => { fixture.detectChanges(); expect(check()).toContain('This run would reserve 2 usage units, which does not fit right now'); });
+    expect(form.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('dm-usage-check');
+    // A second hostname rewrites the prefilled cost after render; the check follows with both targets and that cost.
+    tick(boxes()[1]);
+    await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledTimes(2));
+    const second = { ...first, targets: [...first.targets, { scope: 'competitor', origin: 'https://rival.example' }], max_cost_usd: '0.04012' };
+    expect(api.projectUsageEstimate.mock.calls[1][2]['input']).toEqual(second);
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(api.domainMetrics.mock.calls.some((call) => call[3])).toBe(true));
+    expect((api.domainMetrics.mock.calls.find((call) => call[3])![3] as Record<string, unknown>)['run']).toEqual(second);
     await vi.waitFor(() => expect(api.domainMetricsPendingRequests.size).toBe(0));
   });
 
