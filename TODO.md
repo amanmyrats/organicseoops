@@ -226,7 +226,7 @@ Medium:
   - a live share link with a date switcher;
   - scheduled email/PDF to external recipients;
   - an AI summary whose every sentence cites its widget, approved by a person before sending.
-- [ ] CI-11 "Send to…" from Findings and Actions: webhook, GitHub Issues (existing App), Jira or Trello. Also assignment to a team member.
+- [x] CI-11 "Send to…" from Findings and Actions: webhook, GitHub Issues (existing App), Jira or Trello. Also assignment to a team member.
 - [x] CI-12 Crawl statistics:
   - a PageRank-style internal-link importance score;
   - a crawl-depth histogram;

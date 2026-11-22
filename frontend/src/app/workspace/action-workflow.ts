@@ -76,12 +76,30 @@ const nextStates: Record<string, string[]> = {
         }
         @if (truncated()) { <p>{{ t("Only the first 50 recent action/source records are shown.") }}</p> }
         @if (!actions().length) { <p>{{ t("No manual action is recorded for this project.") }}</p> }
+        @else {
+          <div class="filter-bar action-filter">
+            <label class="check-row" for="actions-assigned-to-me">
+              <input id="actions-assigned-to-me" type="checkbox" [checked]="assignedToMe()"
+                (change)="assignedToMe.set($any($event.target).checked)" />
+              {{ t("Show only actions assigned to me") }}</label>
+            <p class="muted">{{ assignedSummary() }}</p>
+          </div>
+          @if (!visibleActions().length) {
+            <div class="empty-state action-filter-empty">
+              <strong>{{ t("No loaded action is assigned to you.") }}</strong>
+              <p>{{ t("Clear the filter to see every action in this project.") }}</p>
+            </div>
+          }
+        }
         <ul [attr.aria-label]="t('Project human action state')">
-          @for (row of actions(); track row.action_id) {
+          @for (row of visibleActions(); track row.action_id) {
             <li>
               <h2><span lang="en">{{ row.action_kind }} · {{ row.state }}</span> · {{ t("revision") }} {{ row.revision }}</h2>
               <p>{{ t("Source:") }} <span lang="en">{{ row.source_type }}</span> {{ t("review") }} {{ row.source_id }} — {{ t(row.source_current ? 'current' : 'historical/revoked; correction requires a current proposal') }}.</p>
-              <p>{{ t("Affected project URLs:") }} <span lang="">{{ row.affected_urls.join(', ') }}</span>. {{ t("Assigned user") }} {{ row.assignee_id }}.</p>
+              <p>{{ t("Affected project URLs:") }} <span lang="">{{ row.affected_urls.join(', ') }}</span>.</p>
+              <p class="action-assignee">{{ t("Assigned to:") }}
+                @if (assigneeEmail(row); as email) { <span lang="">{{ email }}</span> }
+                @else { <strong>{{ t(assigneeText(row)) }}</strong> }</p>
               <p>{{ t("Acceptance criteria:") }} <span lang="">{{ row.acceptance_criteria }}</span> · {{ t("Review rationale:") }} <span lang="">{{ row.reason }}</span></p>
               @if (row.implemented_at) { <p>{{ t("Implementation claimed") }} {{ row.implemented_at }}: <span lang="">{{ row.change_summary }}</span>. {{ t("This alone is not verification.") }}</p> }
               @if (row.implemented_at) { <p><a [routerLink]="['/app/outcomes', organizationId, projectId, row.action_id]">{{ t("Inspect source-compatible before/after observations") }}</a></p> }
@@ -90,7 +108,7 @@ const nextStates: Record<string, string[]> = {
               <button type="button" (click)="history(row.action_id)" [disabled]="busy()">{{ t("Inspect immutable action revisions") }}</button>
               <p class="send-to-link"><a [routerLink]="['/app/send-to', organizationId, projectId]"
                 [queryParams]="{ source_type: 'action', source_id: row.action_review_id }">{{ t("Send to…") }}</a>
-                <span class="send-to-hint">{{ t("Preview this action revision and choose a webhook or GitHub issue destination") }}</span></p>
+                <span class="send-to-hint">{{ t("Preview this action revision and choose a webhook, GitHub issue, Jira or Trello destination") }}</span></p>
               @if (!demo() && row.state === 'accepted' && row.source_type === 'opportunity' && row.source_current) {
                 <button type="button" (click)="inspectAuditSource(row)" [disabled]="busy()">{{ t("Inspect this accepted action's bounded audit source") }}</button>
                 @if (canApprove()) {
@@ -200,6 +218,9 @@ const nextStates: Record<string, string[]> = {
   `,
   styles: `
     li { margin-block: 1.5rem; }
+    .action-filter { align-items: center; justify-content: space-between; }
+    .action-filter p { margin: 0; }
+    .action-assignee strong { font-weight: var(--weight-semibold); }
     form { display: grid; gap: 0.55rem; max-width: 48rem; }
   `,
 })
@@ -216,6 +237,17 @@ export class ActionWorkflow implements OnInit {
   readonly historyRows = signal<ActionRow[]>([]);
   readonly sources = signal<SourceOption[]>([]);
   readonly assignees = signal<Assignee[]>([]);
+  /** Every listed member's email by user id (managers only): an assignee may since have lost the eligible role. */
+  readonly memberEmails = signal<ReadonlyMap<number, string>>(new Map());
+  readonly assignedToMe = signal(false);
+  readonly visibleActions = computed(() => this.assignedToMe()
+    ? this.actions().filter(row => row.assignee_id === this.currentUserId()) : this.actions());
+  readonly assignedSummary = computed(() => {
+    const mine = this.actions().filter(row => row.assignee_id === this.currentUserId()).length;
+    const total = this.actions().length;
+    return this.uiLanguage() === 'tr' ? `Yüklenen ${total} eylemden ${mine} tanesi size atanmış.`
+      : `Assigned to you: ${mine} of ${total} loaded ${total === 1 ? 'action' : 'actions'}.`;
+  });
   readonly truncated = signal(false);
   readonly currentUserId = signal(0);
   readonly canApprove = signal(false);
@@ -405,6 +437,7 @@ export class ActionWorkflow implements OnInit {
       this.generation++;
       this.clearAuditSource(); this.demo.set(false);
       this.actions.set([]); this.historyRows.set([]); this.sources.set([]); this.assignees.set([]);
+      this.memberEmails.set(new Map()); this.assignedToMe.set(false);
       this.currentUserId.set(0); this.canApprove.set(false); this.message.set(''); this.error.set('');
       this.busy.set(false); this.requestKey = ''; this.pendingOperation = '';
       if (Number.isSafeInteger(this.organizationId) && this.organizationId > 0
@@ -422,6 +455,16 @@ export class ActionWorkflow implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
 
+  /** The assignee's email when it is not the viewer and the manager-only team list names them. */
+  assigneeEmail(row: ActionRow) {
+    return row.assignee_id === null || row.assignee_id === this.currentUserId() ? ''
+      : this.memberEmails().get(row.assignee_id) ?? '';
+  }
+  assigneeText(row: ActionRow) {
+    return row.assignee_id === null ? 'nobody yet'
+      : row.assignee_id === this.currentUserId() ? 'you' : 'another team member';
+  }
+
   allowedTransitions(row: ActionRow) {
     const options = nextStates[row.state] || [];
     return options.filter((state) => ['in_progress', 'implemented'].includes(state)
@@ -433,7 +476,7 @@ export class ActionWorkflow implements OnInit {
     const generation = ++this.generation;
     this.clearAuditSource(); this.demo.set(false); this.busy.set(false);
     this.loading.set(true); this.error.set(''); this.historyRows.set([]); this.actions.set([]);
-    this.sources.set([]); this.assignees.set([]); this.canApprove.set(false);
+    this.sources.set([]); this.assignees.set([]); this.memberEmails.set(new Map()); this.canApprove.set(false);
     try {
       const [actions, project, intents, findings] = await Promise.all([
         this.api.projectActions(this.organizationId, this.projectId),
@@ -488,6 +531,10 @@ export class ActionWorkflow implements OnInit {
         const team = await this.api.team(this.organizationId);
         if (generation !== this.generation) return;
         if (team.status === 200 && Array.isArray(team.body['members'])) {
+          this.memberEmails.set(new Map((team.body['members'] as unknown[])
+            .filter((member): member is Record<string, unknown> => object(member)
+              && Number.isSafeInteger(member['user_id']) && typeof member['email'] === 'string' && member['email'] !== '')
+            .map((member) => [Number(member['user_id']), String(member['email'])] as const)));
           this.assignees.set((team.body['members'] as Record<string, unknown>[])
             .filter((member) => Number.isSafeInteger(member['user_id']) && typeof member['email'] === 'string'
               && typeof member['role'] === 'string' && ['owner', 'admin', 'member'].includes(member['role'])
@@ -714,7 +761,13 @@ const actionTurkish: Readonly<Record<string, string>> = {
   "current": "güncel",
   "historical/revoked; correction requires a current proposal": "geçmiş/iptal edilmiş; düzeltme güncel öneri gerektirir",
   "Affected project URLs:": "Etkilenen proje URL'leri:",
-  "Assigned user": "Atanmış kullanıcı",
+  "Assigned to:": "Atanan kişi:",
+  "nobody yet": "henüz kimse",
+  "you": "siz",
+  "another team member": "başka bir ekip üyesi",
+  "Show only actions assigned to me": "Yalnızca bana atanmış eylemleri göster",
+  "No loaded action is assigned to you.": "Yüklenen eylemlerden hiçbiri size atanmamış.",
+  "Clear the filter to see every action in this project.": "Bu projedeki tüm eylemleri görmek için filtreyi kaldırın.",
   "Acceptance criteria:": "Kabul ölçütleri:",
   "Review rationale:": "İnceleme gerekçesi:",
   "Implementation claimed": "Uygulama beyanı",
@@ -725,7 +778,7 @@ const actionTurkish: Readonly<Record<string, string>> = {
   "Before/after is not causal proof.": "Önce/sonra karşılaştırması nedensellik kanıtı değildir.",
   "Inspect immutable action revisions": "Değişmez eylem revizyonlarını incele",
   "Send to…": "Gönder…",
-  "Preview this action revision and choose a webhook or GitHub issue destination": "Bu eylem revizyonunu önizleyin ve bir webhook ya da GitHub issue hedefi seçin",
+  "Preview this action revision and choose a webhook, GitHub issue, Jira or Trello destination": "Bu eylem revizyonunu önizleyin ve bir webhook, GitHub issue, Jira ya da Trello hedefi seçin",
   "Inspect this accepted action's bounded audit source": "Bu kabul edilmiş eylemin sınırlı denetim kaynağını incele",
   "Review this exact action for a usefulness acknowledgment": "Yararlılık beyanı için tam olarak bu eylemi incele",
   "Next human state": "Sonraki insan eylemi durumu",

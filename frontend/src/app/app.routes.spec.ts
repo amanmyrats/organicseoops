@@ -2647,6 +2647,78 @@ describe('public/account/app route boundaries', () => {
     expect(api.savedActions[0]['assignee_id']).toBe(7);
   });
 
+  it.each(['en', 'tr'] as const)('names action assignees without raw ids and filters to my actions (%s)', async (language) => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.savedProductLanguage = language;
+    const row = (id: string, review: number, assignee: number | null) => ({ action_id: id, action_review_id: review,
+      revision: 2, state: 'accepted', action_kind: 'refresh', source_type: 'intent', source_id: 91, source_current: true,
+      affected_urls: ['https://example.invalid/page'], assignee_id: assignee,
+      acceptance_criteria: `Criteria ${review}.`, reason: 'Owner approved this action.',
+      change_summary: '', verification_note: '', outcome_note: '', implemented_at: null,
+      verified_at: null, outcome_reviewed_at: null, execution: 'human_only_no_website_change' });
+    api.actionRows = [row('a64070a5-91a1-4198-9556-651ab00c1101', 401, 7),
+      row('a64070a5-91a1-4198-9556-651ab00c1102', 402, 8), row('a64070a5-91a1-4198-9556-651ab00c1103', 403, 9),
+      row('a64070a5-91a1-4198-9556-651ab00c1104', 404, null)];
+    // Owner view: user 8 is named from the team list even as a viewer (no longer assignable); user 9 is not listed.
+    api.teamResult = { status: 200, body: { members: [
+      { id: 1, user_id: 7, email: 'owner@example.invalid', role: 'owner', project_ids: [] },
+      { id: 2, user_id: 8, email: 'former-member@example.invalid', role: 'viewer', project_ids: [] }],
+      invitations: [], has_more: false } };
+    const harness = await RouterTestingHarness.create('/app/actions/7/9');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const element = harness.routeNativeElement!;
+    const component = harness.routeDebugElement!.componentInstance;
+    const assigned = () => Array.from(element.querySelectorAll('li .action-assignee'))
+      .map(node => node.textContent!.replace(/\s+/g, ' ').trim());
+    const tr = language === 'tr';
+    const label = tr ? 'Atanan kişi:' : 'Assigned to:';
+    expect(assigned()).toEqual([`${label} ${tr ? 'siz' : 'you'}`, `${label} former-member@example.invalid`,
+      `${label} ${tr ? 'başka bir ekip üyesi' : 'another team member'}`, `${label} ${tr ? 'henüz kimse' : 'nobody yet'}`]);
+    expect(element.querySelector('li .action-assignee [lang=""]')?.textContent).toBe('former-member@example.invalid');
+    expect(component.assignees().map((person: { userId: number }) => person.userId)).toEqual([7]);
+    expect(Array.from(element.querySelectorAll('li p')).some(node => /Assigned user|kullanıcı \d/.test(node.textContent!))).toBe(false);
+    expect(element.querySelector('.action-filter .muted')?.textContent)
+      .toBe(tr ? 'Yüklenen 4 eylemden 1 tanesi size atanmış.' : 'Assigned to you: 1 of 4 loaded actions.');
+    expect(element.querySelector('label[for="actions-assigned-to-me"]')?.textContent?.trim())
+      .toBe(tr ? 'Yalnızca bana atanmış eylemleri göster' : 'Show only actions assigned to me');
+    expect(element.querySelector('li .send-to-hint')?.textContent).toBe(tr
+      ? 'Bu eylem revizyonunu önizleyin ve bir webhook, GitHub issue, Jira ya da Trello hedefi seçin'
+      : 'Preview this action revision and choose a webhook, GitHub issue, Jira or Trello destination');
+    const filter = () => element.querySelector<HTMLInputElement>('#actions-assigned-to-me')!;
+    const toggle = (checked: boolean) => {
+      filter().checked = checked; filter().dispatchEvent(new Event('change')); harness.fixture.detectChanges();
+    };
+    toggle(true);
+    expect(element.querySelectorAll('ul[aria-label] > li')).toHaveLength(1);
+    expect(element.querySelector('li .send-to-link a')?.getAttribute('href')).toBe('/app/send-to/7/9?source_type=action&source_id=401');
+    expect(component.actions()).toHaveLength(4);
+    expect(element.querySelector('.action-filter-empty')).toBeNull();
+    // Member view: the manager-only team list is refused, so another assignee is never shown by id or email.
+    const onboarding = structuredClone(api.onboardingResult.body);
+    (onboarding['project'] as Record<string, unknown>)['role'] = 'member';
+    api.onboardingResult = { status: 200, body: onboarding };
+    api.teamResult = { status: 403, body: {} };
+    api.actionCurrentUserId = 9;
+    await component.load(); harness.fixture.detectChanges();
+    expect(filter().checked).toBe(true);
+    expect(element.querySelectorAll('ul[aria-label] > li')).toHaveLength(1);
+    expect(assigned()).toEqual([`${label} ${tr ? 'siz' : 'you'}`]);
+    toggle(false);
+    expect(assigned()).toEqual([`${label} ${tr ? 'başka bir ekip üyesi' : 'another team member'}`,
+      `${label} ${tr ? 'başka bir ekip üyesi' : 'another team member'}`, `${label} ${tr ? 'siz' : 'you'}`,
+      `${label} ${tr ? 'henüz kimse' : 'nobody yet'}`]);
+    expect(element.textContent).not.toContain('former-member@example.invalid');
+    api.actionCurrentUserId = 10;
+    await component.load(); harness.fixture.detectChanges();
+    toggle(true);
+    expect(element.querySelectorAll('ul[aria-label] > li')).toHaveLength(0);
+    expect(element.querySelector('.action-filter-empty strong')?.textContent)
+      .toBe(tr ? 'Yüklenen eylemlerden hiçbiri size atanmamış.' : 'No loaded action is assigned to you.');
+    expect(element.textContent).not.toContain(tr ? 'elle yapılan eylem kaydı yok' : 'No manual action is recorded');
+    await harness.navigateByUrl('/app/actions/7/10'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    expect(component.assignedToMe()).toBe(false);
+  });
+
   it.each(['en', 'tr'] as const)('records only comparable complete page exports and labels zero versus unknown outcomes (%s)', async (language) => {
     const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
     api.savedProductLanguage = language;
