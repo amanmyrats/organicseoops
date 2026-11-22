@@ -8,6 +8,7 @@ import { safeUrl, same } from './authority-links';
 import { calendar, microseconds } from './utc-date';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ModelUse, modelRecommendation } from '../model-recommendations';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Row = Record<string, unknown>;
 type Job = { id: number; status: string; created_at: string; updated_at: string; cancel_requested: boolean; estimate_units: number; error_category: string };
@@ -460,7 +461,7 @@ const competitorTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-competitor-roots', imports: [RouterLink],
+  selector: 'app-competitor-roots', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="competitor-title">
       <h1 id="competitor-title">{{ formats ? t("Selected competitor static content-element counts") : topics ? t("Topic hypotheses from one saved heading observation") : lighthouse ? t("Selected competitor Lighthouse lab sample") : dates ? t("Selected competitor page article date declarations") : destinations ? t("Selected competitor page same-origin references") : headings ? t("Selected competitor page literal headings") : page ? t("Selected competitor page metadata") : links ? t("Selected competitor root link categories") : schema ? t("Selected competitor schema type labels") : t("Selected competitor root observations") }}</h1>
@@ -517,7 +518,11 @@ const competitorTurkish: Record<string, string> = {
             {{ t("· configured") }} <span lang="en">{{ previewPage(item)['configuration_updated_at'] }}</span> {{ t("(not approval or observation time).") }}</p>
           @if (lighthouse) { <p>{{ t("Device") }} <span lang="en">{{ strategy() }}</span>{{ t(". Credential configuration reference is metadata only; it does not verify the key, access, quota or provider readiness.") }}</p> }
           <details><summary>{{ t("Frozen selected source and canonical command digest") }}</summary><pre><span lang="en">{{ json(item) }}</span></pre></details>
-          <button type="button" (click)="launch()" [disabled]="busy() || !!pending()">{{ t("Reserve 1 unit and request") }} {{ formats ? t("these exact selected page content-element counts") : lighthouse ? t("this exact URI/device lab sample") : dates ? t("these exact selected page date declarations") : destinations ? t("these exact selected page references") : headings ? t("these exact selected page headings") : page ? t("this exact selected page") : links ? t("these selected link categories") : schema ? t("these selected schema labels") : t("this selected root") }}</button>
+          <div id="collection-usage-check">
+            <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+              [handler]="collectionHandler" [jobInput]="collectionEstimateInput()" />
+          </div>
+          <button type="button" (click)="launch()" [disabled]="busy() || !!pending()" aria-describedby="collection-usage-check">{{ t("Reserve 1 unit and request") }} {{ formats ? t("these exact selected page content-element counts") : lighthouse ? t("this exact URI/device lab sample") : dates ? t("these exact selected page date declarations") : destinations ? t("these exact selected page references") : headings ? t("these exact selected page headings") : page ? t("this exact selected page") : links ? t("these selected link categories") : schema ? t("these selected schema labels") : t("this selected root") }}</button>
         }
         @if (pending()) {
            <p>{{ t("Command outcome uncertain. The original source, declarations, command fields, preview and same request key are frozen only in this page's memory. No automatic POST replay; another actor's job cannot reconcile this request.") }}</p>
@@ -676,12 +681,20 @@ const competitorTurkish: Record<string, string> = {
           @if (synthesisSelection(); as item) {
             <p>{{ t("Maximum operator-price estimate USD") }} <span lang="en">{{ item.selection.configuration['estimated_max_cost_usd'] }}</span>{{ t("; this is not a charge or guaranteed provider cost.") }}</p>
             <details><summary>{{ t("Frozen original AI command and canonical digest") }}</summary><pre><span lang="en">{{ json(item) }}</span></pre></details>
-            <button type="button" (click)="launchSynthesis()" [disabled]="busy() || !!pending()">{{ t("Reserve 1 AI unit and request this exact synthesis") }}</button>
+            <div id="synthesis-usage-check">
+              <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                [handler]="synthesisHandler" [jobInput]="synthesisEstimateInput()" />
+            </div>
+            <button type="button" (click)="launchSynthesis()" [disabled]="busy() || !!pending()" aria-describedby="synthesis-usage-check">{{ t("Reserve 1 AI unit and request this exact synthesis") }}</button>
           }
           @if (topicSelection(); as item) {
             <p>{{ t("Maximum operator-price estimate USD") }} <span lang="en">{{ item.selection.configuration['estimated_max_cost_usd'] }}</span>{{ t("; this is not a charge or guaranteed provider cost.") }}</p>
             <details><summary>{{ t("Frozen original topic command and canonical digest") }}</summary><pre><span lang="en">{{ json(item) }}</span></pre></details>
-            <button type="button" (click)="launchSynthesis()" [disabled]="busy() || !!pending()">{{ t("Reserve 1 AI unit and request these unverified topic hypotheses") }}</button>
+            <div id="topic-usage-check">
+              <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                [handler]="synthesisHandler" [jobInput]="synthesisEstimateInput()" />
+            </div>
+            <button type="button" (click)="launchSynthesis()" [disabled]="busy() || !!pending()" aria-describedby="topic-usage-check">{{ t("Reserve 1 AI unit and request these unverified topic hypotheses") }}</button>
           }
           @if (!synthesisJobs().length) { <p>{{ t("No retained synthesis jobs; missing notes or metering are unknown, not zero.") }}</p> }
           @if (synthesisHasMore()) { <p>{{ t("Only the latest 20 synthesis jobs are shown.") }}</p> }
@@ -803,6 +816,13 @@ export class CompetitorRoots implements OnInit {
   private get synthesisMeaning() { return this.headings ? 'original_static_heading_facts_separate_from_unverified_cited_ai_notes_not_page_topics_content_gaps_approval_freshness_whole_site_or_causal_evidence' : SYNTHESIS_MEANING; }
   private get synthesisSourceMeaning() { return this.headings ? 'original_static_heading_pair_untrusted_ai_input_not_generated_analysis_observed_page_topics_content_gaps_provider_permission_or_whole_site_evidence' : 'original_static_pair_untrusted_ai_input_not_generated_analysis_provider_permission_or_whole_site_evidence'; }
 
+  /** C22.1l: same precedence as `request()`, so the estimate names the handler the launch view queues. */
+  protected get collectionHandler() {
+    return this.formats ? 'collect_competitor_page_formats' : this.lighthouse ? 'collect_competitor_lighthouse' : this.dates ? 'collect_competitor_page_dates'
+      : this.destinations ? 'collect_competitor_page_destinations' : this.headings ? 'collect_competitor_page_headings' : this.page ? 'collect_competitor_page'
+      : this.links ? 'collect_competitor_links_root' : this.schema ? 'collect_competitor_schema_root' : 'collect_competitor_root';
+  }
+  protected get synthesisHandler() { return this.topics ? 'classify_competitor_heading_topics' : this.headings ? 'synthesize_competitor_headings_pair' : 'synthesize_competitor_pair'; }
   private get method() { return this.formats ? FORMATS_METHOD : this.lighthouse ? LAB_METHOD : this.dates ? DATES_METHOD : this.destinations ? DESTINATIONS_METHOD : this.headings ? HEADINGS_METHOD : this.page ? PAGE_METHOD : this.links ? LINKS_METHOD : this.schema ? SCHEMA_METHOD : METHOD; }
   readonly ready = signal(false); readonly busy = signal(false); readonly error = signal(''); readonly message = signal('');
   readonly origins = signal<string[]>([]); readonly origin = signal('');
@@ -825,6 +845,11 @@ export class CompetitorRoots implements OnInit {
   readonly firstTopicJobId = signal(0); readonly secondTopicJobId = signal(0);
   readonly topicComparison = signal<Row | null>(null);
   readonly synthesisDetail = signal<Row | null>(null); readonly synthesisEvidence = signal<Row | null>(null);
+  /** C22.1l: what the launch sends minus `selection_digest`/`idempotency_key`, only after a preview; every edit, reload and launch runs `clear()`, which withdraws it. */
+  readonly collectionEstimateInput = computed<Row | null>(() => { if (!this.selection()) return null; try { return this.data(); } catch { return null; } });
+  readonly synthesisEstimateInput = computed<Row | null>(() => {
+    const item = this.topicSelection() || this.synthesisSelection(); return item ? structuredClone(item.selection.input) : null;
+  });
   protected organizationId = 0; protected projectId = 0;
   private epoch = 0; private current: Scope | null = null;
   constructor(private readonly api: AccountApi, private readonly route: ActivatedRoute, private readonly destroyRef: DestroyRef, title: Title) {

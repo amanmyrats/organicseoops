@@ -386,6 +386,15 @@ class FixtureApi {
   topicPairChange: (() => void) | null = null; topicPairPromise: Promise<ApiResult> | null = null;
   afterSynthesisPreview: (() => void) | null = null; afterSynthesisPost: (() => void) | null = null; afterSynthesisDetail: (() => void) | null = null;
   synthDetailPromise: Promise<ApiResult> | null = null; synthPostPromise: Promise<ApiResult> | null = null;
+  estimateCalls: Row[] = [];
+  async projectUsageEstimate(_org: number, project: number, request: Row): Promise<ApiResult> {
+    this.estimateCalls.push(structuredClone(request));
+    return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: request['handler'],
+      provider: String(request['handler']).startsWith('collect_') ? 'competitor_source' : 'ai', units: 1, fits: true, blocked_by: [],
+      commercial: { available: false, reason: 'trial_unavailable' }, internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00',
+        scopes: [{ scope: 'internal_project', unit_limit: 10, used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] },
+      rules: [] } } };
+  }
   async projectAITextCatalog(): Promise<ApiResult> {
     ++this.catalogCalls;
     return { status: 200, body: { models: this.modelRows, accounts: this.accountRows, has_more: false, estimate_units: 1, cost_status: 'unknown' } };
@@ -4098,5 +4107,70 @@ describe('Private competitor interface language draft', () => {
       resolve({ status: 200, body: { language: 'tr', current_ui_language: 'en', current_email_language: 'en' } }); await Promise.resolve();
       expect(component.productLanguage()).toBe('en'); expect(api.commands).toEqual([]);
     } finally { buildEnvironment.production = production; }
+  });
+});
+
+describe('C22.1l usage estimate line on the competitor launches', () => {
+  let api: FixtureApi;
+  beforeEach(() => { api = new FixtureApi(); TestBed.configureTestingModule({ providers: [provideRouter(workspaceRoutes), { provide: AccountApi, useValue: api }] }); });
+  async function screen(path: string) {
+    const harness = await RouterTestingHarness.create(); const component = await harness.navigateByUrl(path, CompetitorRoots);
+    await harness.fixture.whenStable(); await vi.waitFor(() => expect(component.busy()).toBe(false)); return { harness, component, native: harness.routeNativeElement! };
+  }
+  const base = ['origin', 'collection_permission', 'use_permission', 'storage_permission'];
+  it.each([
+    ['/competitor-roots/7/9', 'collect_competitor_root', base],
+    ['/competitor-schema-roots/7/9', 'collect_competitor_schema_root', base],
+    ['/competitor-links-roots/7/9', 'collect_competitor_links_root', base],
+    ['/competitor-pages/7/9', 'collect_competitor_page', [...base, 'url']],
+    ['/competitor-page-headings/7/9', 'collect_competitor_page_headings', [...base, 'url']],
+    ['/competitor-heading-topics/7/9', 'collect_competitor_page_headings', [...base, 'url']],
+    ['/competitor-page-destinations/7/9', 'collect_competitor_page_destinations', [...base, 'url']],
+    ['/competitor-page-dates/7/9', 'collect_competitor_page_dates', [...base, 'url']],
+    ['/competitor-page-formats/7/9', 'collect_competitor_page_formats', [...base, 'url']],
+    ['/competitor-lighthouse/7/9', 'collect_competitor_lighthouse', [...base, 'url', 'strategy', 'provider_processing_permission']],
+  ])('%s checks the previewed collection command as %s and withdraws it on edit and launch', async (path, handler, keys) => {
+    const { harness, component, native } = await screen(path);
+    component.editOrigin(ORIGIN); if (keys.includes('url')) component.editUrl(ORIGIN + '/selected/article');
+    if (keys.includes('strategy')) { component.editStrategy('desktop'); component.editProcessing(true); }
+    component.editPermission('collection', true); component.editPermission('use', true); component.editPermission('storage', true);
+    expect(component.collectionEstimateInput()).toBeNull(); // nothing before the preview
+    await component.preview(); expect(component.selection()).not.toBeNull(); harness.detectChanges();
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    const input = component.collectionEstimateInput()!; expect(Object.keys(input).sort()).toEqual([...keys].sort());
+    expect(api.estimateCalls[0]).toEqual({ handler, input });
+    await vi.waitFor(() => { harness.detectChanges(); expect(native.querySelector('#collection-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(native.querySelector('button[aria-describedby=collection-usage-check]')?.textContent).toContain('Reserve 1 unit and request');
+    await component.launch(); expect(api.commands).toHaveLength(1);
+    const { selection_digest, idempotency_key, ...sent } = api.commands[0];
+    expect(typeof selection_digest).toBe('string'); expect(typeof idempotency_key).toBe('string'); expect(sent).toEqual(input);
+    expect(component.collectionEstimateInput()).toBeNull(); // the launch clears the preview and the line
+    await component.preview(); expect(component.collectionEstimateInput()).toEqual(input);
+    component.editPermission('storage', false); expect(component.collectionEstimateInput()).toBeNull();
+  });
+  it.each([
+    ['/competitor-roots/7/9', 'synthesize_competitor_pair', '#synthesis-usage-check'],
+    ['/competitor-page-headings/7/9', 'synthesize_competitor_headings_pair', '#synthesis-usage-check'],
+    ['/competitor-heading-topics/7/9', 'classify_competitor_heading_topics', '#topic-usage-check'],
+  ])('%s checks the previewed AI command as %s and withdraws it on edit and launch', async (path, handler, region) => {
+    const topics = handler === 'classify_competitor_heading_topics';
+    api.rows = topics ? [{ ...job(), status: 'succeeded' }] : [{ ...job(), id: 22, status: 'succeeded' }, { ...job(), status: 'succeeded' }];
+    if (handler === 'synthesize_competitor_headings_pair') api.pairValue = headingsComparison();
+    const { harness, component, native } = await screen(path); await component.loadSyntheses();
+    if (topics) component.editTopicJob('21'); else { component.editPair('previous', '21'); component.editPair('current', '22'); }
+    component.editSynthesis('permission', true); component.editSynthesis('model', '31'); component.editSynthesis('account', '41'); component.editSynthesis('cost', '1.000001');
+    expect(component.synthesisEstimateInput()).toBeNull();
+    await component.previewSynthesis(); expect(component.synthesisEstimateInput()).toEqual(topics ? topicInput() : aiInput());
+    component.editSynthesis('cost', '2'); expect(component.synthesisEstimateInput()).toBeNull(); // an edit withdraws the line
+    component.editSynthesis('cost', '1.000001'); await component.previewSynthesis(); harness.detectChanges();
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    const input = component.synthesisEstimateInput()!; expect(input).toEqual(topics ? topicInput() : aiInput());
+    expect(api.estimateCalls[0]).toEqual({ handler, input });
+    await vi.waitFor(() => { harness.detectChanges(); expect(native.querySelector(region)?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(native.querySelector(`button[aria-describedby=${region.slice(1)}]`)?.textContent).toContain('Reserve 1 AI unit');
+    await component.launchSynthesis(); expect(api.synthCommands).toHaveLength(1);
+    const { selection_digest, idempotency_key, ...sent } = api.synthCommands[0];
+    expect(typeof selection_digest).toBe('string'); expect(typeof idempotency_key).toBe('string'); expect(sent).toEqual(input);
+    expect(component.synthesisEstimateInput()).toBeNull(); // the launch clears the preview and the line
   });
 });
