@@ -7,6 +7,7 @@ import { AccountApi, ApiResult } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { microseconds } from './utc-date';
 import { safeUrl, same } from './authority-links';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Row = Record<string, unknown>;
 type Job = { id: number; status: string; created_at: string; updated_at: string; cancel_requested: boolean; estimate_units: number; error_category: string };
@@ -385,7 +386,7 @@ const passiveTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-passive-headers', imports: [RouterLink],
+  selector: 'app-passive-headers', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="headers-title">
       <h1 id="headers-title">{{ chain ? t("Exact permitted redirect-chain observations") : httpRedirects ? t("Exact plaintext HTTP Location metadata") : redirects ? t("Exact first-response Location metadata") : resources ? t("Exact static resource-reference candidates") : tls ? t("Exact certificate-date and negotiated TLS observations") : t("Exact public response-header observations") }}</h1>
@@ -459,7 +460,11 @@ const passiveTurkish: Record<string, string> = {
           @if (chain) { <p>{{ t("All original selected origins and verification dates are in the frozen binding, including targets that may never be visited.") }}</p> }
           @else { <p>{{ t("Verification") }} <span lang="en">{{ info.selection.binding['verification_id'] }}</span> {{ t("· original date") }} <span lang="en">{{ info.selection.binding['verified_at'] }}</span>.</p> }
           <details><summary>{{ t("Frozen original source binding and selection digest") }}</summary><pre lang="en"><span lang="en">{{ json(info) }}</span></pre></details>
-          <button type="button" (click)="launch()" [disabled]="busy() || !!pending()">{{ t("Reserve 1 unit and request this exact") }} {{ chain ? t("bounded chain") : tls ? t("handshake") : t("response") }}</button>
+          <div id="passive-usage-check">
+            <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+              [handler]="collectionHandler" [jobInput]="collectionEstimateInput()" />
+          </div>
+          <button type="button" (click)="launch()" [disabled]="busy() || !!pending()" aria-describedby="passive-usage-check">{{ t("Reserve 1 unit and request this exact") }} {{ chain ? t("bounded chain") : tls ? t("handshake") : t("response") }}</button>
         }
         @if (pending()) {
           <p>{{ t("The exact command outcome is uncertain. Binding and request key are frozen in component memory. No automatic replay.") }}</p>
@@ -680,6 +685,17 @@ export class PassiveHeaders implements OnInit {
   protected get chain() { return this.family === 'redirect-chain'; }
   protected get getOnlyUncertainty() { return this.httpRedirects || this.chain; }
   protected get selectableOrigins() { return this.httpRedirects ? this.origins().filter(origin => origin.startsWith('http://')) : this.origins(); }
+  /** C22.1m: same precedence as `request()`, so the estimate names the handler the launch view queues. */
+  protected get collectionHandler() {
+    return this.chain ? 'collect_passive_redirect_chain' : this.httpRedirects ? 'collect_passive_http_redirects' : this.redirects ? 'collect_passive_redirects'
+      : this.resources ? 'collect_passive_resources' : this.tls ? 'collect_passive_tls' : 'collect_passive_headers';
+  }
+  /** C22.1m: what `launch()` sends minus `selection_digest`/`idempotency_key`, only after a preview the launch view accepted and
+   *  while no outcome is uncertain; every edit, reload, route change and acknowledged launch clears the preview and with it the line. */
+  readonly collectionEstimateInput = computed<Row | null>(() => {
+    if (!this.selection() || this.pending()) return null;
+    try { return this.data(); } catch { return null; }
+  });
   private get method() { return this.chain ? CHAIN_METHOD : this.httpRedirects ? HTTP_REDIRECT_METHOD : this.redirects ? REDIRECT_METHOD : this.resources ? RESOURCE_METHOD : this.tls ? TLS_METHOD : METHOD; }
   private get observations() { return this.chain ? ['redirect_chain'] : this.httpRedirects ? ['http_response_location'] : this.redirects ? ['response_location'] : this.resources ? ['static_resource_references'] : this.tls ? ['certificate_dates', 'negotiated_tls'] : ['response_headers']; }
   constructor(private readonly api: AccountApi, private readonly route: ActivatedRoute, private readonly destroyRef: DestroyRef, title: Title) {

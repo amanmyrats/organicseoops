@@ -44,6 +44,15 @@ class SourceApi {
   mentionRows: Record<string, unknown>[] = [mentionSelection()]; mentionReads: number[][] = [];
   mentionPromise: Promise<ApiResult> | null = null; mentionListPromise: Promise<ApiResult> | null = null; mentionCount = 0;
   destinationReads: number[] = []; destinationPromise: Promise<ApiResult> | null = null; destinationCount = 1;
+  estimateCalls: Record<string, unknown>[] = [];
+  async projectUsageEstimate(_org: number, project: number, request: Record<string, unknown>): Promise<ApiResult> {
+    this.estimateCalls.push(structuredClone(request));
+    return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: request['handler'],
+      provider: 'authority_source', units: 1, fits: true, blocked_by: [],
+      commercial: { available: false, reason: 'trial_unavailable' }, internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00',
+        scopes: [{ scope: 'internal_project', unit_limit: 10, used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] },
+      rules: [] } } };
+  }
   context(org: number, project: number, key?: string): ApiResult {
     const current = { ...binding(), assignee_id: this.changed ? 99 : 1, source_url: this.unsafe ? 'javascript:evil()' : SOURCE };
     const jobs = key ? this.rows.filter((row) => row['idempotency_key'] === key) : this.rows;
@@ -580,6 +589,34 @@ describe('Private selected static-link source journey', () => {
     await harness.navigateByUrl('/sources/7/10', AuthorityLinkSources); resolve(old); await pending;
     expect(component.selected()).toBeNull(); expect(component.pending()).toBeNull(); harness.detectChanges();
     expect(harness.routeNativeElement!.textContent).not.toContain(ANCHOR);
+  });
+
+  it('C22.1m checks the exact drafted collection input and withdraws it on edits, an uncertain outcome and launch', async () => {
+    const { harness, component } = await screen(); const native = harness.routeNativeElement!;
+    const change = (node: Element) => node.dispatchEvent(new Event('change', { bubbles: true }));
+    function draft(method = URI_COLLECTION) {
+      const form = native.querySelector('form') as HTMLFormElement;
+      const select = form.elements.namedItem('source') as HTMLSelectElement, permission = form.elements.namedItem('permission') as HTMLInputElement;
+      permission.checked = false; select.value = '21'; change(select); expect(component.collectionEstimateInput()).toBeNull(); // the separate permission is not ticked
+      permission.checked = true; change(permission);
+      (form.elements.namedItem('method') as HTMLSelectElement).value = method; change(form.elements.namedItem('method') as HTMLSelectElement);
+      return { form, permission };
+    }
+    const input = { link_review_id: 21, source_collection_permission: true, collection_method: URI_COLLECTION };
+    const { form, permission } = draft(); expect(component.collectionEstimateInput()).toEqual(input); harness.detectChanges();
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    expect(api.estimateCalls[0]).toEqual({ handler: 'verify_authority_link_source', input });
+    await vi.waitFor(() => { harness.detectChanges(); expect(native.querySelector('#static-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(native.querySelector('button[aria-describedby=static-usage-check]')?.textContent).toContain('Reserve 1 unit and request selected static source');
+    permission.checked = false; change(permission); expect(component.collectionEstimateInput()).toBeNull(); // an edit withdraws the line
+    permission.checked = true; change(permission); expect(component.collectionEstimateInput()).toEqual(input);
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable(); harness.detectChanges();
+    expect(api.commands).toHaveLength(1); const { idempotency_key, ...sent } = api.commands[0];
+    expect(typeof idempotency_key).toBe('string'); expect(sent).toEqual(input);
+    expect(component.collectionEstimateInput()).toBeNull(); // the launch reloads, which clears the draft
+    const next = draft(COLLECTION); expect(component.collectionEstimateInput()).toEqual({ ...input, collection_method: COLLECTION });
+    api.uncertain = true; next.form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable();
+    expect(component.pending()).not.toBeNull(); expect(component.collectionEstimateInput()).toBeNull(); // an uncertain outcome withdraws it
   });
 
   it('keeps invalid unavailable preferences and fresh production static-source interfaces English without commands', async () => {

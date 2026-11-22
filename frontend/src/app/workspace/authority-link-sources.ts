@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi, ApiResult } from '../account/account-api';
 import { isTarget, safeUrl, same } from './authority-links';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { UsageEstimateLine } from './usage-forecast';
 
 type Binding = Record<string, unknown> & { project_id: number; organization_id: number; link_review_id: number;
   source_url: string; source_origin: string; target_url: string; target_evidence: unknown };
@@ -184,7 +185,7 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-authority-link-sources', imports: [RouterLink],
+  selector: 'app-authority-link-sources', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="source-title">
       <h1 id="source-title">{{ t("Selected static-link source verification") }}</h1>
@@ -206,7 +207,7 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
         @if (info.can_collect && !pending()) {
           @if (!info.candidates.length) { <p>{{ t("No current eligible human-approved verification source. Review the exact source and configured allow/block origins first.") }}</p> }
           @else {
-            <form (submit)="launch($event)"><fieldset [disabled]="busy()"><legend>{{ t("Deliberate separately permissioned collection") }}</legend>
+            <form (submit)="launch($event)" (change)="draftCollection($event)"><fieldset [disabled]="busy()"><legend>{{ t("Deliberate separately permissioned collection") }}</legend>
               <label for="static-source">{{ t("Exact current approved human source") }}</label>
               <select id="static-source" name="source" required (change)="choose($event)"><option value="" [attr.lang]="uiLanguage()">{{ t("Select one source") }}</option>
                 @for (row of info.candidates; track row.link_review_id) { <option lang="" [value]="row.link_review_id">{{ t("Review") }} {{ row.link_review_id }} · {{ row.binding.source_url }}</option> }
@@ -222,7 +223,11 @@ const authorityLinkSourcesTurkish: Record<string, string> = {
                 <details><summary>{{ t("Exact current human actors, rights, configuration and separate own-target HTTP evidence") }}</summary><pre><span lang="en">{{ json(row.binding) }}</span></pre></details>
               }
               <label><input type="checkbox" name="permission" required />{{ t("I separately have permission to collect this exact selected source's bounded static HTML and retain minimized matching evidence under the disclosed policy. Human/outreach approval does not grant this permission.") }}</label>
-              <button type="submit" [disabled]="!chosen()">{{ t("Reserve 1 unit and request selected static source") }}</button>
+              <div id="static-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="verify_authority_link_source" [jobInput]="collectionEstimateInput()" />
+              </div>
+              <button type="submit" [disabled]="!chosen()" aria-describedby="static-usage-check">{{ t("Reserve 1 unit and request selected static source") }}</button>
             </fieldset></form>
           }
         }
@@ -353,6 +358,13 @@ export class AuthorityLinkSources implements OnInit {
   readonly mentions = signal<MentionSelection[]>([]); readonly mentionsHasMore = signal(false);
   readonly mentionId = signal(0); readonly mentionJobId = signal(0); readonly mention = signal<Mention | null>(null);
   readonly destination = signal<Destination | null>(null);
+  /** C22.1m: the last valid form draft from `collectionRequest`; shown only while new collection is still allowed, no outcome is
+   *  uncertain and the chosen source is still the drafted one (`reconcile()` can drop `context`/`chosen` without `clear()`). */
+  private readonly collectionDraft = signal<Record<string, unknown> | null>(null);
+  readonly collectionEstimateInput = computed(() => {
+    const draft = this.collectionDraft();
+    return draft && this.context()?.can_collect && !this.pending() && this.chosen()?.link_review_id === draft['link_review_id'] ? draft : null;
+  });
   protected organizationId = 0; protected projectId = 0; protected readonly safeUrl = safeUrl;
   private generation = 0;
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroyRef: DestroyRef, title: Title) {
@@ -377,7 +389,7 @@ export class AuthorityLinkSources implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
   json(value: unknown) { return JSON.stringify(value, null, 2); }
-  private clear() { this.context.set(null); this.selected.set(null); this.chosen.set(null); this.pending.set(null); this.notFound.set(false);
+  private clear() { this.context.set(null); this.selected.set(null); this.chosen.set(null); this.pending.set(null); this.notFound.set(false); this.collectionDraft.set(null);
     this.previousId.set(0); this.currentId.set(0); this.comparison.set(null);
     this.mentions.set([]); this.mentionsHasMore.set(false); this.mentionId.set(0); this.mentionJobId.set(0); this.mention.set(null); this.destination.set(null); }
   private binding(value: unknown): value is Binding {
@@ -665,15 +677,27 @@ export class AuthorityLinkSources implements OnInit {
     finally { if (generation === this.generation) this.loading.set(false); }
   }
   choose(event: Event) { this.chosen.set(this.context()?.candidates.find((row) => String(row.link_review_id) === (event.target as HTMLSelectElement).value) || null); }
+  /** C22.1m: the job input `launch()` sends after its `idempotency_key`; `null` while new collection is unavailable, an outcome is
+   *  uncertain, no source is chosen, the separate permission is not ticked or the method is not one the server offers. */
+  private collectionRequest(form: HTMLFormElement) {
+    const candidate = this.chosen(), fields = new FormData(form), method = fields.get('method');
+    if (this.pending() || !this.context()?.can_collect || !candidate || !fields.has('permission')
+      || typeof method !== 'string' || !parserMethod(method) || !this.context()!.collection_methods.includes(method)) return null;
+    return { candidate, method, input: { link_review_id: candidate.link_review_id, source_collection_permission: true, collection_method: method } };
+  }
+  /** Form-level `change` (after the source select's own `choose`): `checkValidity()` only, never `reportValidity()`. */
+  draftCollection(event: Event) {
+    if (this.busy()) return;
+    const form = event.currentTarget as HTMLFormElement;
+    this.collectionDraft.set(form.checkValidity() ? this.collectionRequest(form)?.input ?? null : null);
+  }
   launch(event: Event) {
-    event.preventDefault(); const form = event.target as HTMLFormElement; const candidate = this.chosen();
-    if (this.busy() || this.pending() || !this.context()?.can_collect || !candidate || !form.reportValidity()
-      || !new FormData(form).has('permission')) return;
+    event.preventDefault(); const form = event.target as HTMLFormElement;
+    if (this.busy() || this.pending() || !this.context()?.can_collect || !this.chosen() || !form.reportValidity()) return;
+    const request = this.collectionRequest(form); if (!request) return;
     const key = crypto.randomUUID();
-    const method = new FormData(form).get('method');
-    if (typeof method !== 'string' || !parserMethod(method) || !this.context()!.collection_methods.includes(method)) return;
-    void this.send(structuredClone({ key, binding: candidate.binding, method,
-      data: { idempotency_key: key, link_review_id: candidate.link_review_id, source_collection_permission: true, collection_method: method } }));
+    void this.send(structuredClone({ key, binding: request.candidate.binding, method: request.method,
+      data: { idempotency_key: key, ...request.input } }));
   }
   async inspect(id: number) {
     if (this.busy() || this.pending()) return;

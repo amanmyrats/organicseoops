@@ -140,6 +140,15 @@ class FixtureApi {
   priorityReads: [string, number, number][] = []; priorityCommands: [string, number, number, Record<string, unknown>][] = [];
   priorityDecision: Record<string, unknown> | null = null; priorityUncertain = false; priorityDrop = false; priorityReadUnavailable = false;
   priorityResult: ApiResult | null = null; priorityPromise: Promise<ApiResult> | null = null; priorityPostPromise: Promise<ApiResult> | null = null;
+  estimateCalls: Record<string, unknown>[] = [];
+  async projectUsageEstimate(_org: number, project: number, request: Record<string, unknown>): Promise<ApiResult> {
+    this.estimateCalls.push(structuredClone(request));
+    return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-20T12:00:00+00:00', handler: request['handler'],
+      provider: 'passive_security', units: 1, fits: true, blocked_by: [],
+      commercial: { available: false, reason: 'trial_unavailable' }, internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00',
+        scopes: [{ scope: 'internal_project', unit_limit: 10, used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] },
+      rules: [] } } };
+  }
   passiveHeaderPriority(org: number, project: number, id: number, finding: number, data?: Record<string, unknown>) { return this.priority('headers', org, project, id, finding, data); }
   passiveResourcePriority(org: number, project: number, id: number, finding: number, data?: Record<string, unknown>) { return this.priority('resources', org, project, id, finding, data); }
   passiveTlsPriority(org: number, project: number, id: number, finding: number, data?: Record<string, unknown>) { return this.priority('tls', org, project, id, finding, data); }
@@ -3386,5 +3395,48 @@ describe('Separate exact passive resource native consumers', () => {
       '/_allauth/browser/v1/auth/session', '/api/organizations/7/projects/9/passive-resources/21/']);
     expect(calls.every(([, options]) => options.cache === 'no-store' && options.credentials === 'same-origin')).toBe(true);
     expect(calls[2][1].method).toBe('POST'); expect(calls[5][1].headers).toHaveProperty('X-CSRFToken'); vi.unstubAllGlobals();
+  });
+});
+
+describe('C22.1m usage estimate line on the passive launches', () => {
+  it.each([
+    ['headers', '/passive-headers/7/9', 'collect_passive_headers', ['response_headers']],
+    ['tls', '/passive-tls/7/9', 'collect_passive_tls', ['certificate_dates', 'negotiated_tls']],
+    ['resources', '/passive-resources/7/9', 'collect_passive_resources', ['static_resource_references']],
+    ['redirects', '/passive-redirects/7/9', 'collect_passive_redirects', ['response_location']],
+    ['http-redirects', '/passive-http-redirects/7/9', 'collect_passive_http_redirects', ['http_response_location']],
+    ['redirect-chain', '/passive-redirect-chain/7/9', 'collect_passive_redirect_chain', ['redirect_chain']],
+  ])('%s checks the previewed command as %s and withdraws it on edit, launch and an uncertain outcome', async (family, path, handler, observations) => {
+    const api = family === 'redirect-chain' ? new ChainFixtureApi() : new FixtureApi();
+    api.tls = family === 'tls'; api.resources = family === 'resources'; api.redirects = family === 'redirects';
+    if (family === 'http-redirects') { api.httpRedirects = true; api.verifications = [verification(), httpVerification()]; }
+    TestBed.configureTestingModule({ providers: [provideRouter(workspaceRoutes), { provide: AccountApi, useValue: api }] });
+    const harness = await RouterTestingHarness.create(); const component = await harness.navigateByUrl(path, PassiveHeaders);
+    await harness.fixture.whenStable(); await vi.waitFor(() => expect(component.ready()).toBe(true)); harness.detectChanges();
+    const native = harness.routeNativeElement!;
+    const expected = family === 'tls' ? { origin: ORIGIN, observations, collection_permission: true }
+      : family === 'redirect-chain' ? chainInput()
+      : { url: (family === 'http-redirects' ? HTTP_ORIGIN : ORIGIN) + '/', observations, collection_permission: true };
+    if (family === 'tls') component.editOrigin(ORIGIN);
+    else if (family === 'redirect-chain') {
+      const data = chainInput(); component.editUrl(data.url);
+      for (const url of data.target_urls) { component.addTarget(); component.editTarget(component.targetUrls().length - 1, url); }
+    } else component.editUrl(String((expected as { url: string }).url));
+    component.editPermission(true);
+    expect(component.collectionEstimateInput()).toBeNull(); // nothing before the preview
+    await component.preview(); expect(component.selection()).not.toBeNull(); harness.detectChanges();
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    expect(component.collectionEstimateInput()).toEqual(expected); expect(api.estimateCalls[0]).toEqual({ handler, input: expected });
+    await vi.waitFor(() => { harness.detectChanges(); expect(native.querySelector('#passive-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(native.querySelector('button[aria-describedby=passive-usage-check]')?.textContent).toContain('Reserve 1 unit and request this exact');
+    await component.launch(); expect(api.commands).toHaveLength(1);
+    const { selection_digest, idempotency_key, ...sent } = api.commands[0];
+    expect(typeof selection_digest).toBe('string'); expect(typeof idempotency_key).toBe('string'); expect(sent).toEqual(expected);
+    expect(component.collectionEstimateInput()).toBeNull(); // the acknowledged launch clears the preview and the line
+    await component.preview(); expect(component.collectionEstimateInput()).toEqual(expected);
+    component.editPermission(false); expect(component.collectionEstimateInput()).toBeNull(); // an edit withdraws it
+    component.editPermission(true); await component.preview(); expect(component.collectionEstimateInput()).toEqual(expected);
+    api.uncertain = true; await component.launch();
+    expect(component.pending()).not.toBeNull(); expect(component.collectionEstimateInput()).toBeNull(); // so does an uncertain outcome
   });
 });
