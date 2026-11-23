@@ -157,6 +157,10 @@ async function setup(options: Options = {}) {
       body: { ...structuredClone(options.metrics ?? metricsBody()), filters: { tag: tag ?? null, device: device ?? null } } as Body })),
     projectRankTrackingVolatility: vi.fn(async (_o: number, _p: number, tag?: string, device?: string) => ({ status: 200,
       body: { ...structuredClone(options.volatility ?? volatilityBody()), filters: { tag: tag ?? null, device: device ?? null } } as Body })),
+    // C27.1b: the title section reads stored data; the page spec only needs it to answer (the section has its own spec).
+    projectRankTrackingTitleRewrites: vi.fn(async () => ({ status: 200, body: { project_id: 9, method: 'serp-title-compare-v1',
+      keywords_sampled: 0, counts: { same: 0, truncated: 0, extended: 0, shortened: 0, rewritten: 0, not_comparable: 0 },
+      rewrite_count: 0, rows: [], rows_truncated: false } as Body })),
     projectRankTrackingAlerts: vi.fn(async () => ({ status: 200, body: structuredClone(options.alerts ?? alertsBody()) })),
     // C22.1: the forecast card reads only for owners and admins.
     projectUsageForecast: vi.fn(async () => ({ status: 200, body: { project_id: 9, forecast: { method: 'usage-forecast-v1',

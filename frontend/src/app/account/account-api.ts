@@ -1734,6 +1734,11 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/volatility/${suffix}`);
   }
 
+  /** C27.1: our crawled title next to the title the latest tracked sample showed, from stored data only (viewer). */
+  projectRankTrackingTitleRewrites(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/title-rewrites/`);
+  }
+
   /** C22.1: no-write unit estimate of one job (and an optional finite repeat) against the current windows; the role is the job's own. */
   projectUsageEstimate(organizationId: number, projectId: number, body: Record<string, unknown>) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/estimate/`, 'POST', body);

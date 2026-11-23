@@ -13,6 +13,7 @@ import { RankTrackingHistory } from './rank-tracking-history';
 import { RankTrackingImport } from './rank-tracking-import';
 import { RankTrackingKeywords } from './rank-tracking-keywords';
 import { RankTrackingMetrics } from './rank-tracking-metrics';
+import { RankTrackingTitleRewrites } from './rank-tracking-title-rewrites';
 import { RankTrackingVolatility } from './rank-tracking-volatility';
 import { UsageForecast } from './usage-forecast';
 import { urlChoice, urlId, viewQuery, writeView } from './url-state';
@@ -34,7 +35,7 @@ const LINK_DEVICES = ['desktop', 'mobile'];
 
 @Component({
   selector: 'app-project-rank-tracking',
-  imports: [RouterLink, RankTrackingCampaign, UsageForecast, RankTrackingMetrics, RankTrackingVolatility, RankTrackingHistory, RankTrackingAlerts, RankTrackingKeywords, RankTrackingImport, MethodNoticeBanner],
+  imports: [RouterLink, RankTrackingCampaign, UsageForecast, RankTrackingMetrics, RankTrackingVolatility, RankTrackingTitleRewrites, RankTrackingHistory, RankTrackingAlerts, RankTrackingKeywords, RankTrackingImport, MethodNoticeBanner],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="rt-title">
       <header class="page-header">
@@ -66,6 +67,8 @@ const LINK_DEVICES = ['desktop', 'mobile'];
         <app-rank-tracking-volatility [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits"
           [linkedDevice]="links().volatility_device" (devicePicked)="pick({ volatility_device: $event })" />
+        <app-rank-tracking-title-rewrites [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+          [keywords]="data.keywords" [markets]="data.markets" />
         <app-rank-tracking-history [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [keywords]="data.keywords" [markets]="data.markets" (changed)="reload()"
           [linked]="links().history" (picked)="pick({ history: $event })" />
