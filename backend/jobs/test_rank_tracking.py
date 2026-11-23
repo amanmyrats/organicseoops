@@ -657,8 +657,10 @@ class RankTrackingSchedulerTests(TransactionTestCase):
         items = [{"type": "ai_overview", "references": [{"url": "https://sched.example.com/guide"},
                                                         {"url": "https://rival.example.org/x"}]},
                  organic(1, "https://rival.example.org/shoes"), {"type": "people_also_ask"},
-                 organic(2, "https://www.sched.example.com/shoes-sale"), organic(4, "https://sched.example.com/shoes"),
+                 organic(2, "https://www.sched.example.com/shoes-sale"),
+                 {**organic(4, "https://sched.example.com/shoes"), "title": " Shoes \n sale | Sched "},
                  organic(11, "https://deep.example.net/")]
+        items[1] = {**items[1], "title": "Rival shoes"}
         self.assertTrue(self.execute(job, items))
         job.refresh_from_db()
         # The stored output only knows the canonical origin; the observation also counts the alias as ours.
@@ -672,7 +674,8 @@ class RankTrackingSchedulerTests(TransactionTestCase):
                          (2, 3, "https://www.sched.example.com/shoes-sale"))
         self.assertEqual(observation.own_results, [
             {"rank_group": 2, "rank_absolute": 3, "url": "https://www.sched.example.com/shoes-sale"},
-            {"rank_group": 4, "rank_absolute": 5, "url": "https://sched.example.com/shoes"}])
+            {"rank_group": 4, "rank_absolute": 5, "url": "https://sched.example.com/shoes",
+             "title": "Shoes sale | Sched"}])  # C27.1a: only our own results keep the shown title.
         self.assertEqual(observation.competitors, [{"rank_group": 1, "rank_absolute": 2,
                                                     "url": "https://rival.example.org/shoes",
                                                     "domain": "rival.example.org"}])

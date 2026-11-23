@@ -23,6 +23,7 @@ from .rank_tracking import (CADENCE_DAYS, DEVICES, MAX_BULK_ROWS, MAX_KEYWORDS, 
                             KeywordConflict, add_keyword, add_keywords, apply_keyword_list, campaign_summary, cost_preview, delete_keyword,
                             keyword_summary, normalize_market, normalize_tags, provider_markets, save_campaign,
                             update_keyword)
+from .serp_titles import project_title_rewrites
 from .serp_volatility import project_volatility
 from .site_health_api import _error, _response
 
@@ -175,6 +176,17 @@ def project_rank_tracking_history(request, organization_id, project_id):
     if keyword is None:
         return _error("Tracked keyword not found.", HTTPStatus.NOT_FOUND)
     return _response({"project_id": project.pk, **keyword_history(project, keyword)})
+
+
+@require_GET
+def project_rank_tracking_title_rewrites(request, organization_id, project_id):
+    """GET (no parameters) serves the C27.1a shown-vs-crawled title comparison from stored samples and crawls (viewer)."""
+    project, error = _authorized_project(request, organization_id, project_id, Action.VIEW_PROJECT)
+    if error:
+        return error
+    if request.GET:
+        return _error("This read takes no parameters.", HTTPStatus.BAD_REQUEST)
+    return _response({"project_id": project.pk, **project_title_rewrites(project)})
 
 
 _KEYWORD_FIELDS = {"keyword", "location_code", "language_code", "device"}

@@ -235,6 +235,25 @@ def _ai_overview(item):
         return unknown
 
 
+TITLE_LIMIT = 200
+
+
+def _title(item):
+    """C27.1a: the result title Google shows, or None. Never raises, so an odd title never fails the paid job.
+
+    The organic item's `title` field is assumed (the provider's docs were not readable from the runner; `TODO.md`
+    Live Verification). Control characters become spaces, whitespace is collapsed and the text is cut at
+    `TITLE_LIMIT`; anything that is not a non-empty string is None.
+    """
+    value = item.get("title")
+    if type(value) is not str:
+        return None
+    # Lone surrogates (U+D800-DFFF) are dropped: PostgreSQL's jsonb refuses them and would fail the paid job's save.
+    text = " ".join("".join(" " if ord(c) < 32 or ord(c) == 127 else "" if 0xD800 <= ord(c) <= 0xDFFF else c
+                            for c in value).split())
+    return text[:TITLE_LIMIT] or None
+
+
 def parse_observation(payload, data):
     try:
         if payload.get("status_code") != 20000 or type(payload.get("tasks")) is not list or len(payload["tasks"]) != 1:
@@ -283,9 +302,13 @@ def parse_observation(payload, data):
                 raise ValueError
             url = item.get("url")
             parts = _url(url)
-            rows.append({"rank_group": rank, "rank_absolute": absolute, "url": url,
+            row = {"rank_group": rank, "rank_absolute": absolute, "url": url,
                 "domain": parts.hostname.lower(), "feature": feature,
-                "matches_origin": normalize_origin(f"{parts.scheme}://{parts.netloc}") == data["origin"]})
+                "matches_origin": normalize_origin(f"{parts.scheme}://{parts.netloc}") == data["origin"]}
+            shown = _title(item)
+            if shown:  # C27.1a, additive: the key is absent when the provider gave no usable title.
+                row["title"] = shown
+            rows.append(row)
         rows.sort(key=lambda row: row["rank_group"])
         output = {"method": METHOD, "provider": "dataforseo", "provider_task_id": task_id,
             "observed_at": observed.isoformat(), "collected_at": timezone.now().isoformat(),
@@ -297,6 +320,10 @@ def parse_observation(payload, data):
             # C03.3, additive: null when the provider returned no AI Overview item.
             "ai_overview": ai_overview,
             "source_sha256": sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()}
+        if len(json.dumps(output).encode()) > 24576:
+            # C27.1a: the additive titles go first, so they never cost an existing fact (the AI Overview citations).
+            for row in rows:
+                row.pop("title", None)
         if ai_overview and len(json.dumps(output).encode()) > 24576:
             output["ai_overview"] = {"state": "unknown", "reference_hosts": [], "reference_hosts_truncated": False}
         if len(json.dumps(output).encode()) > 24576:

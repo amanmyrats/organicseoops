@@ -468,6 +468,8 @@ def record_observation(job):
     for row in sorted(output["rows"], key=lambda row: row["rank_group"]):
         entry = {"rank_group": row["rank_group"], "rank_absolute": row["rank_absolute"], "url": row["url"]}
         if _own(row["url"], origins):
+            if type(row.get("title")) is str and row["title"]:  # C27.1a: ours only; absent before then.
+                entry["title"] = row["title"]
             own.append(entry)
         else:
             competitors.append({**entry, "domain": row["domain"]})
