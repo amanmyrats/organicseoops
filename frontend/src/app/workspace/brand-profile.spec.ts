@@ -157,9 +157,13 @@ describe('AI-suggested brand profile', () => {
     await edit('max_cost_usd', '0.05'); await edit('max_output_tokens', '4097'); // over the model's own 4,096 ceiling
     expect(component.proposalEstimateInput()).toBeNull();
     await edit('max_output_tokens', '2048'); expect(component.proposalEstimateInput()).toEqual(input);
+    const asked = api.estimates.length;
     form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable(); harness.detectChanges();
     expect(api.requests).toHaveLength(1);
     const { idempotency_key, ...body } = api.requests[0]; expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
-    expect(component.proposalEstimateInput()).toBeNull(); // the launch drops the draft
+    // C22.1q: the form keeps its values after the 202, so the line returns with fresh numbers for a second launch.
+    expect(component.proposalEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(api.estimates.length).toBeGreaterThan(asked));
+    expect(api.estimates.at(-1)).toEqual({ handler: 'propose_brand_profile', input });
   });
 });

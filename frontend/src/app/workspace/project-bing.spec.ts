@@ -68,21 +68,25 @@ describe('Bing Webmaster statistics', () => {
     expect([...root.querySelectorAll('.badge.is-warning')].map(badge => badge.textContent?.trim())).toEqual(['Queries: unavailable']);
   });
 
-  it('C22.1n checks the exact drafted sync window per grant and withdraws it outside the validator and after a launch', async () => {
+  it('C22.1n/C22.1q checks the pre-filled and the drafted sync window per grant and withdraws it outside the validator', async () => {
     const { api, component, fixture, root } = await setup();
     const form = root.querySelector('#bing-start-4')!.closest('form') as HTMLFormElement;
     const start = form.elements.namedItem('start') as HTMLInputElement, end = form.elements.namedItem('end') as HTMLInputElement;
     const change = (node: HTMLElement) => { node.dispatchEvent(new Event('change', { bubbles: true })); fixture.detectChanges(); };
-    expect(component.syncEstimateInput(grant as never)).toBeNull(); // pre-filled dates draft nothing until the form changes
+    const fits = () => vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#bing-usage-check-4')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    // C22.1q: the pre-filled suggested window is checked at open, before any field changes.
+    const suggested = { grant_id: 4, date_start: '2026-10-01', date_end: '2026-10-19' };
+    await vi.waitFor(() => { fixture.detectChanges(); expect(component.syncEstimateInput(grant as never)).toEqual(suggested); });
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    expect(api.estimateCalls[0]).toEqual({ handler: 'sync_bing_webmaster', input: suggested }); await fits();
     end.value = '2026-11-01'; change(end); expect(component.syncEstimateInput(grant as never)).toBeNull(); // 32 inclusive days
     end.value = '2026-10-31'; change(end);
     const input = { grant_id: 4, date_start: '2026-10-01', date_end: '2026-10-31' };
     expect(component.syncEstimateInput(grant as never)).toEqual(input);
     expect(component.syncEstimateInput({ ...grant, refresh_unknown: true } as never)).toBeNull();
     expect(component.syncEstimateInput({ ...grant, state: 'verifying' } as never)).toBeNull();
-    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
-    expect(api.estimateCalls[0]).toEqual({ handler: 'sync_bing_webmaster', input });
-    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#bing-usage-check-4')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(2));
+    expect(api.estimateCalls[1]).toEqual({ handler: 'sync_bing_webmaster', input }); await fits();
     expect(root.querySelector('button[aria-describedby=bing-usage-check-4]')?.textContent).toContain('Request sync · 1 internal unit');
     start.value = '2026-11-01'; change(start); expect(component.syncEstimateInput(grant as never)).toBeNull(); // end before start
     start.value = '2026-10-01'; change(start); expect(component.syncEstimateInput(grant as never)).toEqual(input);
@@ -92,7 +96,11 @@ describe('Bing Webmaster statistics', () => {
     const { revision, request_key, ...body } = sent;
     expect(revision).toBe(1); expect(typeof request_key).toBe('string'); expect(body).toEqual(input);
     await vi.waitFor(() => expect(component.message()).toContain('Sync recorded'));
-    expect(component.syncEstimateInput(grant as never)).toBeNull(); // the launch's reload clears every draft
+    // The launch's reload clears every draft, then drafts the shown form again from the dates it holds.
+    await vi.waitFor(() => {
+      fixture.detectChanges(); const shown = root.querySelector<HTMLInputElement>('#bing-end-4')!;
+      expect(component.syncEstimateInput(grant as never)).toEqual({ ...input, date_end: shown.value });
+    });
     TestBed.resetTestingModule();
     const viewer = await setup(access({ can_manage: false }));
     expect(viewer.root.querySelector('#bing-start-4')).toBeNull(); expect(viewer.root.querySelector('app-usage-estimate')).toBeNull();

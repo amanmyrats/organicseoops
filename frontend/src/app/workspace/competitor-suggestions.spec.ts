@@ -199,9 +199,9 @@ describe('Competitor suggestions', () => {
     form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable(); harness.detectChanges();
     expect(api.requests).toHaveLength(1);
     const { idempotency_key, ...body } = api.requests[0]; expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
-    expect(component.checkEstimateInput()).toBeNull(); // the launch drops the draft
-    // A refresh that removes the form (no profile any more) drops a new draft too, so a re-created blank form shows no line.
-    await edit('max_output_tokens', '1024'); expect(component.checkEstimateInput()).toEqual(input);
+    // C22.1q: the still-shown form keeps its values after the 202, so the line stays for a second launch.
+    expect(component.checkEstimateInput()).toEqual(input);
+    // A refresh that removes the form (no profile any more) drops the draft, so a re-created blank form shows no line.
     api.profileConfigured = false; await component.refreshChecks(); harness.detectChanges();
     expect(root.querySelector('.cs-launch')).toBeNull(); expect(component.checkEstimateInput()).toBeNull();
     api.profileConfigured = true; await component.refreshChecks(); harness.detectChanges();

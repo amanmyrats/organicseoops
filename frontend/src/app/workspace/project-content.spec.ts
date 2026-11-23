@@ -431,12 +431,14 @@ describe('Content studio current human role', () => {
       }
       await edit('max_cost_usd', '0.1'); expect(component.generationEstimateInput()).toEqual(input);
       component.newItem(); expect(component.generationEstimateInput()).toBeNull(); // the variant source follows the open record
-      await edit('max_cost_usd'); expect(component.generationEstimateInput()).toEqual(input);
+      // C22.1q: the kept form is drafted again after the re-render, without a change, so the launch never goes out without its line.
+      fixture.detectChanges(); await new Promise((resolve) => setTimeout(resolve)); expect(component.generationEstimateInput()).toEqual(input);
       form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await fixture.whenStable(); fixture.detectChanges();
       expect(api.generateProjectContent).toHaveBeenCalledOnce();
       const { idempotency_key, ...body } = api.generateProjectContent.mock.calls[0][2] as Record<string, unknown>;
       expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
-      expect(component.generationEstimateInput()).toBeNull(); // the launch drops the draft
+      // The launch drops the draft; the form keeps its values, so they are drafted again for a second launch.
+      await vi.waitFor(() => { fixture.detectChanges(); expect(component.generationEstimateInput()).toEqual(input); });
     } finally { fixture.destroy(); }
   });
 

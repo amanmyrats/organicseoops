@@ -1,5 +1,5 @@
 import { reviewedText } from '../translation-review';
-import { Component, DestroyRef, HostListener, OnInit, computed, effect, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, Injector, OnInit, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -284,10 +284,23 @@ export class ProjectBing implements OnInit {
     const data = new FormData(form); return { start: String(data.get('start') ?? ''), end: String(data.get('end') ?? '') };
   }
   /** Form-level `change`: `checkValidity()` only, never `reportValidity()`; `null` where the launch's own checks or the validator refuse. */
-  draftSync(event: Event, grant: Grant) {
-    const form = event.currentTarget as HTMLFormElement, { start, end } = this.formWindow(form);
+  draftSync(event: Event, grant: Grant) { this.draftForm(event.currentTarget as HTMLFormElement, grant); }
+  private draftForm(form: HTMLFormElement, grant: Grant) {
+    const { start, end } = this.formWindow(form);
     const input = !this.busy() && this.syncAllowed(grant) && form.checkValidity() ? syncWindowInput(grant.id, start, end) : null;
     this.syncDrafts.update(({ [grant.id]: _previous, ...rest }) => input ? { ...rest, [grant.id]: input } : rest);
+  }
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef); private readonly injector = inject(Injector);
+  /** C22.1q: after the access load renders, draft every shown grant form from the dates it holds (the pre-filled suggested
+   *  window, or the dates a launch left in a kept form), so a sync never launches without its line; same gates as `draftSync`. */
+  private seedSyncDrafts(generation: number) {
+    afterNextRender(() => {
+      if (!this.current(generation)) return;
+      for (const grant of this.access()?.grants ?? []) {
+        const form = this.host.nativeElement.querySelector<HTMLInputElement>(`#bing-start-${grant.id}`)?.form;
+        if (form) this.draftForm(form, grant);
+      }
+    }, { injector: this.injector });
   }
   private clear() {
     ++this.generation; this.access.set(null); this.history.set(null); this.selected.set(null); this.syncDrafts.set({});
@@ -357,7 +370,7 @@ export class ProjectBing implements OnInit {
         || page.method !== METHOD || !Array.isArray(page.jobs) || page.jobs.length > 20
         || !page.jobs.every((job) => this.validJob(job) && job.evidence === null)
         || page.next_before !== null && (!Number.isSafeInteger(page.next_before) || page.next_before < 1)) throw new Error();
-      this.access.set(grants.body as unknown as Access); this.history.set(page);
+      this.access.set(grants.body as unknown as Access); this.history.set(page); this.seedSyncDrafts(generation);
     } catch { if (this.current(generation)) this.error.set('Bing access or history is unavailable. Refresh to recheck project access.'); }
     finally { if (generation === this.generation) this.loading.set(false); }
   }

@@ -76,13 +76,18 @@ describe('Yandex Webmaster imports and consent', () => {
     expect(assign).toHaveBeenCalledOnce();
   });
 
-  it('C22.1n checks the exact drafted Yandex sync window and withdraws it outside the validator and after a launch', async () => {
+  it('C22.1n/C22.1q checks the pre-filled and the drafted Yandex sync window and withdraws it outside the validator', async () => {
     const { api, fixture, root } = await setup(undefined, { ...consent, grants: [syncGrant] });
     const sync = fixture.debugElement.query(By.directive(ProjectYandexSync)).componentInstance as ProjectYandexSync;
     const form = root.querySelector('#yandex-sync-start-4')!.closest('form') as HTMLFormElement;
     const start = form.elements.namedItem('start') as HTMLInputElement, end = form.elements.namedItem('end') as HTMLInputElement;
     const change = (node: HTMLElement) => { node.dispatchEvent(new Event('change', { bubbles: true })); fixture.detectChanges(); };
-    expect(sync.syncEstimateInput(syncGrant)).toBeNull(); // pre-filled dates draft nothing until the form changes
+    const fits = () => vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#yandex-sync-usage-check-4')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    // C22.1q: the pre-filled suggested window is checked at open, before any field changes.
+    const suggested = { grant_id: 4, date_start: '2026-10-01', date_end: '2026-10-19' };
+    await vi.waitFor(() => { fixture.detectChanges(); expect(sync.syncEstimateInput(syncGrant)).toEqual(suggested); });
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
+    expect(api.estimateCalls[0]).toEqual({ handler: 'sync_yandex_webmaster', input: suggested }); await fits();
     end.value = '2026-11-01'; change(end); expect(sync.syncEstimateInput(syncGrant)).toBeNull(); // 32 inclusive days
     end.value = '2026-10-31'; change(end);
     const input = { grant_id: 4, date_start: '2026-10-01', date_end: '2026-10-31' };
@@ -90,9 +95,8 @@ describe('Yandex Webmaster imports and consent', () => {
     expect(sync.syncEstimateInput({ ...syncGrant, refresh_unknown: true })).toBeNull();
     sync.canManage = false; expect(sync.syncEstimateInput(syncGrant)).toBeNull(); // below MANAGE_PROJECT nothing is shown
     sync.canManage = true; expect(sync.syncEstimateInput(syncGrant)).toEqual(input);
-    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(1));
-    expect(api.estimateCalls[0]).toEqual({ handler: 'sync_yandex_webmaster', input });
-    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#yandex-sync-usage-check-4')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    await vi.waitFor(() => expect(api.estimateCalls).toHaveLength(2));
+    expect(api.estimateCalls[1]).toEqual({ handler: 'sync_yandex_webmaster', input }); await fits();
     expect(root.querySelector('button[aria-describedby=yandex-sync-usage-check-4]')?.textContent).toContain('Request one bounded sync');
     start.value = '2026-11-01'; change(start); expect(sync.syncEstimateInput(syncGrant)).toBeNull(); // end before start
     start.value = '2026-10-01'; change(start); expect(sync.syncEstimateInput(syncGrant)).toEqual(input);
@@ -102,6 +106,12 @@ describe('Yandex Webmaster imports and consent', () => {
     const { revision, request_key, ...body } = sent;
     expect(revision).toBe(2); expect(typeof request_key).toBe('string'); expect(body).toEqual(input);
     await vi.waitFor(() => expect(sync.message()).toContain('Sync recorded'));
-    expect(sync.syncEstimateInput(syncGrant)).toBeNull(); // the launch's reload clears every draft
+    // The launch's reload clears every draft; the kept form is drafted again from the dates it still shows, not the suggested ones.
+    expect(end.value).toBe('2026-10-31');
+    await vi.waitFor(() => { fixture.detectChanges(); expect(sync.syncEstimateInput(syncGrant)).toEqual(input); });
+    // Hidden clears the drafts; visible again drafts the kept form.
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    sync.hidden(); expect(sync.syncEstimateInput(syncGrant)).toBeNull();
+    hidden.mockReturnValue(false); sync.hidden(); expect(sync.syncEstimateInput(syncGrant)).toEqual(input);
   });
 });

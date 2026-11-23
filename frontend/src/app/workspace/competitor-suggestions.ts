@@ -482,7 +482,7 @@ export class CompetitorSuggestions implements OnInit {
       if (generation !== this.generation) return;
       if (result.status === 429) { this.message.set('The AI allowance is unavailable right now.'); return; }
       if (result.status !== 202 || !this.useChecks(result.body)) { this.message.set('The check was not queued. It needs current candidate sites, a configured offer, audience or topics, an eligible model and a bounded budget; only one check runs at a time.'); return; }
-      this.checkDraft.set(null);
+      // C22.1q: a still-shown form keeps its values after a 202, so the draft stays (`useChecks` drops it if the form goes).
       this.message.set('Request queued. Refresh the checks to see whether it finished; nothing is replayed automatically.');
     } catch { if (generation === this.generation) this.message.set('The check was not queued. It needs current candidate sites, a configured offer, audience or topics, an eligible model and a bounded budget; only one check runs at a time.'); }
     finally { if (generation === this.generation) this.busy.set(false); }

@@ -1,5 +1,5 @@
 import { Title } from '@angular/platform-browser';
-import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
@@ -373,6 +373,7 @@ export class ProjectContent implements OnInit {
   /** C22.1o: the last valid draft from `draftGeneration`; shown only while writing is allowed and idle. */
   private readonly generationDraft = signal<Record<string, unknown> | null>(null);
   readonly generationEstimateInput = computed(() => this.canEdit() && !this.busy() ? this.generationDraft() : null);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Private content studio')} — OrganicSEOOps`));
@@ -447,6 +448,7 @@ export class ProjectContent implements OnInit {
   newItem() {
     this.opening++; this.current.set(null); this.generationDraft.set(null); this.history.set([]); this.comparison.set(null); this.evidence.set(null);
     this.nextHistory.set(null); this.sourceState.set(''); this.nextState.set('draft'); this.message.set(''); this.messageDraft.set(null); this.saveError.set('');
+    this.redraftGeneration(); // C22.1q: a kept generation form is drafted again once `current()` has re-rendered it
   }
   async load() {
     const generation = ++this.generation; this.loading.set(true); this.error.set(''); this.newItem();
@@ -519,7 +521,7 @@ export class ProjectContent implements OnInit {
       this.evidence.set(readable ? evidence as Evidence : null);
       this.sourceState.set(readable ? sourceState : 'private_brief_unavailable'); this.nextState.set(this.states()[0] || 'draft');
     } catch { if (generation === this.generation && opening === this.opening) this.message.set('Content revision unavailable. Reload before further edits.'); }
-    finally { if (generation === this.generation && opening === this.opening) this.busy.set(false); }
+    finally { if (generation === this.generation && opening === this.opening) { this.busy.set(false); this.redraftGeneration(); } }
   }
   async save(event: Event) {
     event.preventDefault(); const form = event.target as HTMLFormElement;
@@ -584,11 +586,15 @@ export class ProjectContent implements OnInit {
   }
   /** Form-level `change`, read after the next render (a model change re-renders the accounts and the free-tier tick);
    *  `checkValidity()` only; an edit while busy drops the draft. `null` for a cost ceiling `_max_cost` refuses. */
-  draftGeneration(event: Event) {
-    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+  draftGeneration(event: Event) { this.redraftGeneration(event.currentTarget as HTMLFormElement); }
+  /** C22.1q: also run without an event after `newItem()`, `open()` and a 202, which drop the draft while the form keeps its
+   *  values, so `generate()` never sends without the line; the form is looked up after the render. */
+  private redraftGeneration(changed?: HTMLFormElement) {
+    const generation = this.generation;
     setTimeout(() => {
       if (generation !== this.generation) return;
-      const request = !this.busy() && form.isConnected && this.canEdit() && form.checkValidity() ? this.generationRequest(form) : null;
+      const form = changed ?? this.host.nativeElement.querySelector<HTMLSelectElement>('#generation-brief')?.form;
+      const request = form && !this.busy() && form.isConnected && this.canEdit() && form.checkValidity() ? this.generationRequest(form) : null;
       this.generationDraft.set(request && aiCostCeiling(request.max_cost_usd) ? request : null);
     });
   }
@@ -608,7 +614,7 @@ export class ProjectContent implements OnInit {
         this.setDraftMessage(`Draft request unavailable (${String(response.body['code'] || response.status)}). Check source, model and allowance; refresh history before retrying.`,
           `Taslak isteği kullanılamıyor (${String(response.body['code'] || response.status)}). Kaynağı, modeli ve kullanım hakkını kontrol edin; tekrar denemeden önce geçmişi yenileyin.`); return;
       }
-      this.generationRequestKey = crypto.randomUUID().replaceAll('-', ''); this.generationDraft.set(null);
+      this.generationRequestKey = crypto.randomUUID().replaceAll('-', ''); this.generationDraft.set(null); this.redraftGeneration();
       this.generationJob.set(job); this.generationJobs.set([job, ...this.generationJobs().filter((row) => row.id !== job.id)].slice(0, 20));
       this.message.set('One unverified draft queued. Refresh its status; no publication or approval was requested.');
     } catch { if (generation === this.generation) this.message.set('Draft request outcome unknown. Keep the same selection and inspect history before retrying.'); }

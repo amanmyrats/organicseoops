@@ -404,7 +404,7 @@ export class BrandProfile implements OnInit {
       if (generation !== this.generation) return;
       if (result.status === 429) { this.message.set('The AI allowance is unavailable right now.'); return; }
       if (result.status !== 202 || !this.useJobs(result.body)) { this.message.set('The request was not queued. Choose a finished crawl with page text, an eligible model and a bounded budget; only one request runs at a time.'); return; }
-      this.proposalDraft.set(null);
+      // C22.1q: the form keeps its values after a 202, so the draft stays and the line returns, refetched, once idle.
       this.message.set('Request queued. Refresh the requests to check whether it finished; nothing is replayed automatically.');
     } catch { if (generation === this.generation) this.message.set('The request was not queued. Choose a finished crawl with page text, an eligible model and a bounded budget; only one request runs at a time.'); }
     finally { if (generation === this.generation) this.busy.set(false); }

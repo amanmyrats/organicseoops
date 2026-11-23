@@ -1,5 +1,5 @@
 import { reviewedText } from '../translation-review';
-import { Component, HostListener, Input, OnChanges, OnDestroy, SimpleChanges, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, Injector, Input, OnChanges, OnDestroy, SimpleChanges, afterNextRender, inject, signal } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage } from '../product-language';
 import { syncWindowInput, UsageEstimateLine } from './usage-forecast';
@@ -93,6 +93,7 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
   before: number | null = null; private generation = 0; private destroyed = false;
   /** C22.1n: per grant, the last valid `{grant_id, date_start, date_end}` drafted from that grant's form; cleared by `clear()`. */
   private readonly syncDrafts = signal<Readonly<Record<number, Record<string, unknown>>>>({});
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef); private readonly injector = inject(Injector);
   constructor(private readonly api: AccountApi) {}
   syncEstimateInput(grant: YandexSyncGrant) {
     return this.canManage && grant.state === 'active' && !grant.refresh_unknown && !this.busy() ? this.syncDrafts()[grant.id] ?? null : null;
@@ -102,11 +103,23 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
     const data = new FormData(form); return { start: String(data.get('start') ?? ''), end: String(data.get('end') ?? '') };
   }
   /** Form-level `change`: `checkValidity()` only, never `reportValidity()`; `null` where the launch's own checks or the validator refuse. */
-  draftSync(event: Event, grant: YandexSyncGrant) {
-    const form = event.currentTarget as HTMLFormElement, { start, end } = this.formWindow(form);
+  draftSync(event: Event, grant: YandexSyncGrant) { this.draftForm(event.currentTarget as HTMLFormElement, grant); }
+  private draftForm(form: HTMLFormElement, grant: YandexSyncGrant) {
+    const { start, end } = this.formWindow(form);
     const input = !this.busy() && this.canManage && grant.state === 'active' && !grant.refresh_unknown && form.checkValidity()
       ? syncWindowInput(grant.id, start, end) : null;
     this.syncDrafts.update(({ [grant.id]: _previous, ...rest }) => input ? { ...rest, [grant.id]: input } : rest);
+  }
+  /** C22.1q: draft every shown grant form from the dates it holds now (the pre-filled suggested window, or the dates a
+   *  launch left in it), so a sync never launches without its line; the same gates as `draftSync`. */
+  private draftShownForms() {
+    for (const grant of this.grants) {
+      const form = this.host.nativeElement.querySelector<HTMLInputElement>(`#yandex-sync-start-${grant.id}`)?.form;
+      if (form) this.draftForm(form, grant);
+    }
+  }
+  private seedSyncDrafts(generation: number) {
+    afterNextRender(() => { if (this.current(generation)) this.draftShownForms(); }, { injector: this.injector });
   }
   ngOnChanges(changes?: SimpleChanges) {
     if (changes && Object.keys(changes).every((key) => key === 'language')) return;
@@ -114,7 +127,8 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
   }
   ngOnDestroy() { this.destroyed = true; this.clear(); }
   private clear() { ++this.generation; this.history.set(null); this.selected.set(null); this.busy.set(false); this.loading.set(false); this.error.set(''); this.message.set(''); this.syncDrafts.set({}); }
-  @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
+  /** Hidden clears every draft; the forms stay, so a visible page drafts them again from what they hold. */
+  @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); else if (!this.destroyed) this.draftShownForms(); }
   private current(generation: number) { return generation === this.generation && !this.destroyed && !document.hidden; }
   private validJob(value: unknown): value is Sync {
     if (!value || typeof value !== 'object') return false;
@@ -143,7 +157,7 @@ export class ProjectYandexSync implements OnChanges, OnDestroy {
         || data.next_before !== null && (!Number.isSafeInteger(data.next_before) || data.next_before < 1)) throw new Error();
       this.history.set(data);
     } catch { if (this.current(generation)) this.error.set('API history unavailable. Refresh current project and source access.'); }
-    finally { if (this.current(generation)) this.loading.set(false); }
+    finally { if (this.current(generation)) { this.loading.set(false); this.seedSyncDrafts(generation); } }
   }
   async start(event: Event, grant: YandexSyncGrant) {
     event.preventDefault();
