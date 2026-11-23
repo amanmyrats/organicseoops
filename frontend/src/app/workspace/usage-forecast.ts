@@ -33,6 +33,12 @@ export function syncWindowInput(grantId: number, start: unknown, end: unknown) {
     ? { grant_id: grantId, date_start: start as string, date_end: end as string } : null;
 }
 
+/** C22.1o: the AI `max_cost_usd` check every AI job validator shares (`ai_text._max_cost`): 1–3 digits, up to 6 decimals,
+ *  0 < USD ≤ 100. A number input keeps `1e1` or `.5`, which the server refuses. */
+export function aiCostCeiling(value: unknown) {
+  return typeof value === 'string' && /^\d{1,3}(\.\d{1,6})?$/.test(value) && Number(value) > 0 && Number(value) <= 100;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';

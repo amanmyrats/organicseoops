@@ -43,6 +43,11 @@ async function screen(preference: ApiResult | Error = { status: 200, body: { lan
         brief: null, source_state: 'private_brief_unavailable' }
         : { project_id: 9, items: [revision], next_before: null } })),
     saveProjectContent: vi.fn(), generateProjectContent: vi.fn(),
+    projectUsageEstimate: vi.fn(async (_org: number, project: number, request: Record<string, unknown>): Promise<ApiResult> => ({ status: 200,
+      body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00', handler: request['handler'],
+        provider: 'ai', units: 1, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+        internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+          used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: route.asObservable() } }] });
@@ -392,6 +397,46 @@ describe('Content studio current human role', () => {
         expect(api.generateProjectContent.mock.calls.at(-1)![2].allow_free).toBe(false);
       }
       expect(api.generateProjectContent).toHaveBeenCalledTimes(4);
+    } finally { fixture.destroy(); }
+  });
+
+  it('C22.1o checks the exact draft input and stays quiet for a refused cost, a new record and after the launch', async () => {
+    const { api, fixture, component } = await screen();
+    api.projectResearch.mockResolvedValue({ status: 200, body: { project_id: 9,
+      models: [{ id: 3, provider_id: 5, name: 'Model', access_tier: 'standard', price_known: true, privacy_policy_url: '', max_output_tokens: null }],
+      accounts: [{ id: 4, provider_id: 5, label: 'Account', source: 'platform' }] } });
+    api.generateProjectContent.mockResolvedValue({ status: 202, body: { project_id: 9, job: generationJob } });
+    try {
+      await component.load(); fixture.detectChanges();
+      const native = fixture.nativeElement as HTMLElement;
+      const form = native.querySelector('section[aria-labelledby="content-generation-title"] form') as HTMLFormElement;
+      const field = <T extends HTMLElement>(name: string) => form.elements.namedItem(name) as unknown as T;
+      async function edit(name: string, value?: string) {
+        const node = field<HTMLInputElement>(name); if (value !== undefined) node.value = value;
+        node.dispatchEvent(new Event('change', { bubbles: true })); fixture.detectChanges();
+        await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges();
+      }
+      await edit('brief_id', '75'); await edit('model_id', '3');
+      expect(component.generationEstimateInput()).toBeNull(); // no account chosen yet
+      await edit('account_id', '4');
+      const input = { brief_id: 75, source_revision_id: null, kind: field<HTMLSelectElement>('kind').value, platform: '', model_id: 3,
+        account_id: 4, max_output_tokens: 512, max_cost_usd: '0.1', allow_free: false };
+      expect(component.generationEstimateInput()).toEqual(input);
+      await vi.waitFor(() => expect(api.projectUsageEstimate).toHaveBeenCalledOnce());
+      expect(api.projectUsageEstimate.mock.calls[0][2]).toEqual({ handler: 'generate_content', input });
+      await vi.waitFor(() => { fixture.detectChanges(); expect(native.querySelector('#generation-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+      expect(native.querySelector('button[aria-describedby=generation-usage-check]')?.textContent).toContain('Queue one unverified AI draft');
+      for (const cost of ['0', '1e1', '100.000001', '']) { // `_max_cost` refuses these; a number input keeps `1e1`
+        await edit('max_cost_usd', cost); expect(component.generationEstimateInput(), cost).toBeNull();
+      }
+      await edit('max_cost_usd', '0.1'); expect(component.generationEstimateInput()).toEqual(input);
+      component.newItem(); expect(component.generationEstimateInput()).toBeNull(); // the variant source follows the open record
+      await edit('max_cost_usd'); expect(component.generationEstimateInput()).toEqual(input);
+      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await fixture.whenStable(); fixture.detectChanges();
+      expect(api.generateProjectContent).toHaveBeenCalledOnce();
+      const { idempotency_key, ...body } = api.generateProjectContent.mock.calls[0][2] as Record<string, unknown>;
+      expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+      expect(component.generationEstimateInput()).toBeNull(); // the launch drops the draft
     } finally { fixture.destroy(); }
   });
 

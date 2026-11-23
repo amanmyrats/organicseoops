@@ -50,6 +50,14 @@ class BrandApi {
       { id: 32, project_id: project, handler: 'crawl_site', status: 'failed', created_at: '2026-10-31T00:00:00+00:00' },
       { id: 33, project_id: project, handler: 'audit_performance', status: 'succeeded', created_at: '2026-10-31T00:00:00+00:00' }], has_more: false } };
   }
+  estimates: Record<string, unknown>[] = [];
+  async projectUsageEstimate(_org: number, project: number, request: Record<string, unknown>): Promise<ApiResult> {
+    this.estimates.push(structuredClone(request));
+    return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00',
+      handler: request['handler'], provider: 'ai', units: 1, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+        used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } };
+  }
   async updateProjectOnboarding(_org: number, project: number, data: Record<string, unknown>): Promise<ApiResult> {
     this.patches.push(data);
     if (this.patchStatus === 409) return { status: 409, body: { configuration: { ...this.config, revision: 9 } } };
@@ -123,5 +131,35 @@ describe('AI-suggested brand profile', () => {
     expect(api.requests).toHaveLength(1);
     expect(api.requests[0]).toMatchObject({ crawl_job_id: 31, ai_processing_permission: true, model_id: 2, account_id: 5, max_output_tokens: 2048, max_cost_usd: '0.05' });
     expect(String(api.requests[0]['idempotency_key'])).toMatch(/^[0-9a-f]{32}$/); expect(component.message()).toContain('Request queued');
+  });
+
+  it('C22.1o checks the exact proposal input and stays quiet for an invalid or unticked form and after the launch', async () => {
+    const { component, harness, root } = await screen();
+    const form = root.querySelector<HTMLFormElement>('.bp-launch')!;
+    const field = <T extends HTMLElement>(name: string) => form.elements.namedItem(name) as unknown as T;
+    async function edit(name: string, value?: string) {
+      const node = field<HTMLInputElement>(name); if (value !== undefined) node.value = value;
+      node.dispatchEvent(new Event('change', { bubbles: true })); harness.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve)); harness.detectChanges();
+    }
+    await edit('crawl_job_id', '31'); await edit('model_id', '2'); await edit('account_id', '5'); await edit('max_cost_usd', ' 0.05 ');
+    expect(form.checkValidity()).toBe(false); expect(component.proposalEstimateInput()).toBeNull(); // AI processing not allowed yet
+    field<HTMLInputElement>('ai_processing_permission').checked = true; await edit('ai_processing_permission');
+    const input = { crawl_job_id: 31, ai_processing_permission: true, model_id: 2, account_id: 5, max_output_tokens: 2048, max_cost_usd: '0.05' };
+    expect(component.proposalEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(api.estimates).toHaveLength(1));
+    expect(api.estimates[0]).toEqual({ handler: 'propose_brand_profile', input });
+    await vi.waitFor(() => { harness.detectChanges(); expect(root.querySelector('#bp-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(root.querySelector('button[aria-describedby=bp-usage-check]')?.textContent).toContain('Ask for suggestions (uses one AI unit)');
+    for (const cost of ['0', '0.000000', '1e1', '.5', '100.000001', '1000']) { // no HTML pattern here; `_max_cost` refuses these
+      await edit('max_cost_usd', cost); expect(component.proposalEstimateInput(), cost).toBeNull();
+    }
+    await edit('max_cost_usd', '0.05'); await edit('max_output_tokens', '4097'); // over the model's own 4,096 ceiling
+    expect(component.proposalEstimateInput()).toBeNull();
+    await edit('max_output_tokens', '2048'); expect(component.proposalEstimateInput()).toEqual(input);
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable(); harness.detectChanges();
+    expect(api.requests).toHaveLength(1);
+    const { idempotency_key, ...body } = api.requests[0]; expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+    expect(component.proposalEstimateInput()).toBeNull(); // the launch drops the draft
   });
 });

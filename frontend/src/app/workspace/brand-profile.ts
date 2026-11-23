@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { modelRecommendation } from '../model-recommendations';
+import { UsageEstimateLine, aiCostCeiling } from './usage-forecast';
 
 type Field = 'brand_name' | 'location' | 'service_area' | 'focus_topic' | 'offer' | 'audience';
 type FieldInfo = { configuration_field: string; kind: 'list' | 'text'; max_proposals: number; value_must_appear_in_quote: boolean };
@@ -108,7 +109,7 @@ const brandProfileTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-brand-profile', imports: [RouterLink],
+  selector: 'app-brand-profile', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="brand-profile-title">
       <h1 id="brand-profile-title">{{ t("AI-suggested brand profile") }}</h1>
@@ -122,7 +123,7 @@ const brandProfileTurkish: Record<string, string> = {
         <p>{{ t("Active project") }}: <span lang="">{{ name() }}</span> (<span lang="en">{{ organizationId }}/{{ projectId }}</span>) · {{ t("Setup revision") }} <span lang="en">{{ revision() }}</span></p>
         @if (canManage()) {
           @if (crawls().length && models().length && accounts().length) {
-            <form class="bp-launch" (submit)="ask($event)">
+            <form class="bp-launch" (submit)="ask($event)" (change)="draftProposal($event)">
               <fieldset [disabled]="busy()"><legend>{{ t("Ask for suggestions") }}</legend>
                 <label for="bp-crawl">{{ t("Finished crawl") }}</label>
                 <select id="bp-crawl" name="crawl_job_id" required>
@@ -146,7 +147,11 @@ const brandProfileTurkish: Record<string, string> = {
                 <input id="bp-cost" name="max_cost_usd" inputmode="decimal" maxlength="10" required />
                 <label class="bp-check"><input name="ai_processing_permission" type="checkbox" required />
                   <span>{{ t("I allow the page titles, descriptions, headings, structured-data text and my current profile values to be sent to this model.") }}</span></label>
-                <button type="submit">{{ busy() ? t("Asking…") : t("Ask for suggestions (uses one AI unit)") }}</button>
+                <div id="bp-usage-check">
+                  <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                    handler="propose_brand_profile" [jobInput]="proposalEstimateInput()" />
+                </div>
+                <button type="submit" aria-describedby="bp-usage-check">{{ busy() ? t("Asking…") : t("Ask for suggestions (uses one AI unit)") }}</button>
               </fieldset>
             </form>
           } @else { <p class="bp-empty">{{ t("No finished crawl, eligible model or matching account is available. Run a crawl and configure a priced standard-access model with an account first.") }}</p> }
@@ -239,6 +244,9 @@ export class BrandProfile implements OnInit {
   readonly jobs = signal<Job[]>([]); readonly viewId = signal(0);
   readonly crawls = signal<Crawl[]>([]); readonly models = signal<Model[]>([]); readonly accounts = signal<Account[]>([]);
   readonly modelId = signal(0);
+  /** C22.1o: the last valid draft from `draftProposal`; shown only to owners/admins while idle. */
+  private readonly proposalDraft = signal<Record<string, unknown> | null>(null);
+  readonly proposalEstimateInput = computed(() => this.canManage() && !this.busy() ? this.proposalDraft() : null);
   private readonly edits = signal<Record<string, string>>({});
   private readonly saved = signal<Record<string, boolean>>({});
   readonly view = computed(() => this.jobs().find((job) => job.id === this.viewId()) ?? null);
@@ -306,7 +314,7 @@ export class BrandProfile implements OnInit {
     const generation = ++this.generation;
     this.loading.set(true); this.ready.set(false); this.busy.set(false); this.error.set(''); this.message.set('');
     this.name.set(''); this.canManage.set(false); this.jobs.set([]); this.viewId.set(0); this.crawls.set([]); this.models.set([]);
-    this.accounts.set([]); this.modelId.set(0); this.edits.set({}); this.saved.set({}); this.values.set({}); this.revision.set(0);
+    this.accounts.set([]); this.modelId.set(0); this.proposalDraft.set(null); this.edits.set({}); this.saved.set({}); this.values.set({}); this.revision.set(0);
     try {
       const [context, proposals, research, jobList] = await Promise.all([
         this.api.projectOnboarding(this.organizationId, this.projectId), this.api.brandProfileProposals(this.organizationId, this.projectId),
@@ -359,26 +367,44 @@ export class BrandProfile implements OnInit {
     this.jobs.set(rows); if (!this.view()?.output) this.viewId.set(this.firstShown(rows)); return true;
   }
 
-  async ask(event: SubmitEvent) {
-    event.preventDefault(); const form = event.currentTarget as HTMLFormElement;
-    if (!this.canManage() || this.busy() || !form.reportValidity()) return;
+  /** C22.1o: `ask()`'s checks and the exact body it sends after its `idempotency_key`; `null` where it refuses. */
+  private proposalRequest(form: HTMLFormElement) {
     const input = new FormData(form);
     const crawl = this.crawls().find((row) => row.id === Number(input.get('crawl_job_id')));
     const model = this.models().find((row) => row.id === Number(input.get('model_id')));
     const account = this.matchingAccounts().find((row) => row.id === Number(input.get('account_id')));
     const tokens = Number(input.get('max_output_tokens'));
     if (!crawl || !model || !account || !Number.isSafeInteger(tokens) || tokens < 256 || tokens > 8192
-        || (model.max_output_tokens !== null && tokens > model.max_output_tokens) || input.get('ai_processing_permission') !== 'on') {
+        || (model.max_output_tokens !== null && tokens > model.max_output_tokens) || input.get('ai_processing_permission') !== 'on') return null;
+    return { crawl_job_id: crawl.id, ai_processing_permission: true, model_id: model.id, account_id: account.id,
+      max_output_tokens: tokens, max_cost_usd: String(input.get('max_cost_usd')).trim() };
+  }
+  /** Form-level `change`, read after the next render (a model change re-renders the accounts); `checkValidity()` only.
+   *  Skipped while busy: the disabled fieldset drops its fields. `null` for a cost ceiling `_max_cost` refuses. */
+  draftProposal(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      const request = !this.busy() && form.isConnected && this.canManage() && form.checkValidity() ? this.proposalRequest(form) : null;
+      this.proposalDraft.set(request && aiCostCeiling(request.max_cost_usd) ? request : null);
+    });
+  }
+
+  async ask(event: SubmitEvent) {
+    event.preventDefault(); const form = event.currentTarget as HTMLFormElement;
+    if (!this.canManage() || this.busy() || !form.reportValidity()) return;
+    const data = this.proposalRequest(form);
+    if (!data) {
       this.error.set(''); this.message.set('Choose a crawl, a model, its account, a 256–8,192 token ceiling and a cost ceiling, and allow AI processing.'); return;
     }
     const generation = this.generation; this.busy.set(true); this.error.set(''); this.message.set('');
     try {
       const result = await this.api.brandProfileProposals(this.organizationId, this.projectId, {
-        idempotency_key: crypto.randomUUID().replaceAll('-', ''), crawl_job_id: crawl.id, ai_processing_permission: true,
-        model_id: model.id, account_id: account.id, max_output_tokens: tokens, max_cost_usd: String(input.get('max_cost_usd')).trim() });
+        idempotency_key: crypto.randomUUID().replaceAll('-', ''), ...data });
       if (generation !== this.generation) return;
       if (result.status === 429) { this.message.set('The AI allowance is unavailable right now.'); return; }
       if (result.status !== 202 || !this.useJobs(result.body)) { this.message.set('The request was not queued. Choose a finished crawl with page text, an eligible model and a bounded budget; only one request runs at a time.'); return; }
+      this.proposalDraft.set(null);
       this.message.set('Request queued. Refresh the requests to check whether it finished; nothing is replayed automatically.');
     } catch { if (generation === this.generation) this.message.set('The request was not queued. Choose a finished crawl with page text, an eligible model and a bounded budget; only one request runs at a time.'); }
     finally { if (generation === this.generation) this.busy.set(false); }

@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { ModelUse, modelRecommendation } from '../model-recommendations';
+import { UsageEstimateLine, aiCostCeiling } from './usage-forecast';
 
 type Prompt = { key: string; kind: string; text: string; intent_review_id: number };
 type PromptSet = { id: number; project_id: number; set_id: string; revision: number; label: string; source_current: boolean;
@@ -186,7 +187,7 @@ const visibilitySamplesTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-visibility-samples', imports: [RouterLink],
+  selector: 'app-visibility-samples', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="sample-title">
       <h1 id="sample-title">{{ t("AI answer samples") }}</h1>
@@ -204,7 +205,7 @@ const visibilitySamplesTurkish: Record<string, string> = {
       @if (ready()) {
         <p>{{ t("Active project:") }} <span lang="">{{ name() }}</span> {{ t("(organization") }} <span lang="en">{{ organizationId }}</span>{{ t(", project") }} <span lang="en">{{ projectId }}</span>).</p>
         @if (canLaunch() && currentSets().length && models().length && accounts().length) {
-          <form (submit)="sample($event)">
+          <form (submit)="sample($event)" (change)="draftSample($event)">
             <label for="sample-set">{{ t("Exact-current reviewed prompt set") }}</label><select id="sample-set" name="prompt_set_id" required (change)="chooseSet(+$any($event.target).value)">
               <option value="">{{ t("Choose reviewed methodology") }}</option>@for (row of currentSets(); track row.id) {
                 <option lang="" [value]="row.id" [selected]="row.id === selectedSetId()">{{ row.label }} {{ t("· revision") }} {{ row.revision }} · {{ row.market }}/{{ row.language }}</option>
@@ -227,7 +228,11 @@ const visibilitySamplesTurkish: Record<string, string> = {
             <label for="sample-tokens">{{ t("Output-token ceiling (within reviewed limit") }} <span lang="en">{{ tokenLimit() }}</span>)</label><input id="sample-tokens" name="max_output_tokens" type="number" min="1" [max]="tokenLimit()" required step="1" />
             <label for="sample-cost">{{ t("Maximum estimated USD (within reviewed ceiling") }} <span [attr.lang]="selectedSet()?.policy?.max_cost_usd ? 'en' : uiLanguage()">{{ selectedSet()?.policy?.max_cost_usd || t("choose set") }}</span>)</label><input id="sample-cost" name="max_cost_usd" required inputmode="decimal" maxlength="10" pattern="[0-9]{1,3}(\\.[0-9]{1,6})?" />
             <label><input type="checkbox" name="acknowledge" required /> {{ t("I reviewed the exact prompt, selected account/model, one-attempt costs, privacy and API-only measurement limits.") }}</label>
-            <button type="submit" [disabled]="busy()">{{ t("Reserve one unit and collect one API sample") }}</button>
+            <div id="sample-usage-check">
+              <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                handler="sample_ai_visibility" [jobInput]="sampleEstimateInput()" />
+            </div>
+            <button type="submit" [disabled]="busy()" aria-describedby="sample-usage-check">{{ t("Reserve one unit and collect one API sample") }}</button>
           </form>
         } @else { <p>{{ t("New samples require launch permission, a current reviewed methodology and configured native standard-access model/account. Historical evidence remains viewable with current project-read access.") }}</p> }
         <h2>{{ t("Recent sample attempts") }}</h2>
@@ -328,6 +333,9 @@ export class VisibilitySamples implements OnInit {
   readonly matchDrafts = signal<Match[]>([]); readonly factualDraft = signal('[]');
   readonly matchKinds = ['brand', 'competitor', 'project_domain', 'competitor_domain', 'other_domain']; readonly matchDecisions = ['uncertain', 'confirmed', 'rejected'];
   private pendingReview = { input: '', key: '' };
+  /** C22.1o: the last valid manual-sample draft from `draftSample`; shown only while launching is allowed and idle. */
+  private readonly sampleDraft = signal<Record<string, unknown> | null>(null);
+  readonly sampleEstimateInput = computed(() => this.canLaunch() && !this.busy() ? this.sampleDraft() : null);
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t(this.documentTitle())} — OrganicSEOOps`));
   }
@@ -353,7 +361,7 @@ export class VisibilitySamples implements OnInit {
   async load() {
     const generation = ++this.generation; this.loading.set(true); this.ready.set(false); this.error.set(''); this.message.set(''); this.busy.set(false);
     this.name.set(''); this.canLaunch.set(false); this.sets.set([]); this.models.set([]); this.accounts.set([]); this.jobs.set([]); this.job.set(null);
-    this.selectedSetId.set(0); this.promptKey.set(''); this.modelId.set(0);
+    this.selectedSetId.set(0); this.promptKey.set(''); this.modelId.set(0); this.sampleDraft.set(null);
     this.canReview.set(false); this.entities.set(null); this.entityError.set(''); this.matchDrafts.set([]); this.factualDraft.set('[]'); this.pendingReview = { input: '', key: '' };
     try {
       const context = await this.api.projectOnboarding(this.organizationId, this.projectId);
@@ -376,13 +384,30 @@ export class VisibilitySamples implements OnInit {
     } catch { if (generation === this.generation) this.error.set('Current project sample choices/history unavailable or access revoked.'); }
     finally { if (generation === this.generation) this.loading.set(false); }
   }
+  /** C22.1o: `sample()`'s checks and the exact body it sends before its `idempotency_key`; `null` where it refuses. */
+  private sampleRequest(form: HTMLFormElement) {
+    if (!this.selectedPrompt()) return null;
+    const fields = new FormData(form); const accountId = Number(fields.get('account_id'));
+    if (fields.get('acknowledge') !== 'on' || !this.matchingAccounts().some((row) => row.id === accountId)) return null;
+    return { prompt_set_id: this.selectedSetId(), prompt_key: this.promptKey(), model_id: this.modelId(), account_id: accountId,
+      max_output_tokens: Number(fields.get('max_output_tokens')), max_cost_usd: String(fields.get('max_cost_usd')), acknowledge_api_limits: true };
+  }
+  /** Form-level `change`, read after the next render (a set or model change re-renders the prompts, accounts and token cap);
+   *  `checkValidity()` only; an edit while busy drops the draft. `null` for a cost `_max_cost` refuses (the pattern accepts
+   *  `0` and `999`). The reviewed set's cost ceiling and the 24-hour repeat time stay launch-only. */
+  draftSample(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      const request = !this.busy() && form.isConnected && this.canLaunch() && form.checkValidity() ? this.sampleRequest(form) : null;
+      this.sampleDraft.set(request && aiCostCeiling(request.max_cost_usd) ? request : null);
+    });
+  }
   async sample(event: SubmitEvent) {
     event.preventDefault(); const form = event.currentTarget as HTMLFormElement;
-    if (!form.reportValidity() || this.busy() || !this.canLaunch() || !this.selectedPrompt()) return;
-    const fields = new FormData(form); const accountId = Number(fields.get('account_id'));
-    if (fields.get('acknowledge') !== 'on' || !this.matchingAccounts().some((row) => row.id === accountId)) return;
-    const data = { prompt_set_id: this.selectedSetId(), prompt_key: this.promptKey(), model_id: this.modelId(), account_id: accountId,
-      max_output_tokens: Number(fields.get('max_output_tokens')), max_cost_usd: String(fields.get('max_cost_usd')), acknowledge_api_limits: true };
+    if (!form.reportValidity() || this.busy() || !this.canLaunch()) return;
+    const data = this.sampleRequest(form);
+    if (!data) return;
     const input = JSON.stringify([this.organizationId, this.projectId, data]);
     if (input !== this.pending.input) this.pending = { input, key: crypto.randomUUID() };
     const generation = this.generation; this.busy.set(true); this.error.set('');
@@ -392,7 +417,7 @@ export class VisibilitySamples implements OnInit {
       const row = this.readJob(response.body['job']);
       if (response.status !== 202 || response.body['project_id'] !== this.projectId || !row) { this.error.set(String(response.body['code'] || 'sample_not_confirmed') + ': check current methodology/model/account, budget and24h repeat policy. Retry unchanged inputs with the same request key or inspect history.'); return; }
       this.job.set(row); this.jobs.update((rows) => [row, ...rows.filter((item) => item.id !== row.id)].slice(0, 20));
-      this.message.set('One sample queued. Refresh status; no automatic repeat/fallback.'); form.reset(); this.selectedSetId.set(0); this.promptKey.set(''); this.modelId.set(0);
+      this.message.set('One sample queued. Refresh status; no automatic repeat/fallback.'); form.reset(); this.selectedSetId.set(0); this.promptKey.set(''); this.modelId.set(0); this.sampleDraft.set(null);
       this.pending = { input: '', key: '' };
       if (row.evidence) await this.loadEntities(row.id, generation);
     } catch { if (generation === this.generation) this.error.set('Sample outcome unconfirmed. Inspect history or retry unchanged input with the same request key; never automatically replay.'); }

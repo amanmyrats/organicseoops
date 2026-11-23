@@ -6,6 +6,7 @@ import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
 import { ModelUse, modelRecommendation } from '../model-recommendations';
+import { UsageEstimateLine, aiCostCeiling } from './usage-forecast';
 
 type Revision = { id: number; item_id: number; project_id: number; revision: number; brief_id: number;
   title: string; body: string; meta_description: string; kind: string; state: string; reason: string;
@@ -166,7 +167,7 @@ const projectContentTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-project-content', imports: [RouterLink],
+  selector: 'app-project-content', imports: [RouterLink, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="content-title">
       <h1 id="content-title">{{ t("Content studio") }}</h1>
@@ -241,7 +242,7 @@ const projectContentTurkish: Record<string, string> = {
           <h2 id="content-generation-title">{{ t("Source-grounded AI draft or native social variant") }}</h2>
           <p>{{ t("One internal unit reserves one bounded model attempt. Known provider use is settled even if canceled or rejected. Every generated section, title and metadata remains unverified; original business expertise must be added by a person. A social variant requires the exact current human-approved source and creates a separate unapproved record. No browsing, scheduling, publishing or automatic approval occurs.") }}</p>
           @if (canEdit() && models().length && accounts().length && briefs().length) {
-            <form (submit)="generate($event)">
+            <form (submit)="generate($event)" (change)="draftGeneration($event)">
               <label for="generation-brief">{{ t("Current sourced brief") }}</label>
               <select id="generation-brief" name="brief_id" required>
                 <option value="">{{ t("Choose source brief") }}</option>
@@ -276,7 +277,11 @@ const projectContentTurkish: Record<string, string> = {
                   @if (safeSource(generationModel()?.privacy_policy_url); as href) { <a [href]="href" target="_blank" rel="noopener noreferrer">{{ t("Review provider data policy") }}</a> }</p>
                 <label><input type="checkbox" name="allow_free" required /> {{ t("I explicitly permit this free-tier model's data use for this request.") }}</label>
               }
-              <button type="submit" [disabled]="busy()">{{ t("Queue one unverified AI draft") }}</button>
+              <div id="generation-usage-check">
+                <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                  handler="generate_content" [jobInput]="generationEstimateInput()" />
+              </div>
+              <button type="submit" [disabled]="busy()" aria-describedby="generation-usage-check">{{ t("Queue one unverified AI draft") }}</button>
             </form>
           } @else { <p>{{ t("Generation unavailable: writing permission, sourced brief, configured capable model and scoped provider account are required. Manual content remains available.") }}</p> }
           <h3>{{ t("Recent generation jobs") }}</h3>
@@ -365,6 +370,9 @@ export class ProjectContent implements OnInit {
   readonly models = signal<Model[]>([]); readonly accounts = signal<Account[]>([]); readonly selectedModel = signal(0);
   readonly generationJobs = signal<GenerationJob[]>([]); readonly generationJob = signal<GenerationJob | null>(null);
   readonly platforms = editorialPlatforms;
+  /** C22.1o: the last valid draft from `draftGeneration`; shown only while writing is allowed and idle. */
+  private readonly generationDraft = signal<Record<string, unknown> | null>(null);
+  readonly generationEstimateInput = computed(() => this.canEdit() && !this.busy() ? this.generationDraft() : null);
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Private content studio')} — OrganicSEOOps`));
@@ -437,7 +445,7 @@ export class ProjectContent implements OnInit {
   }
   downloadUrl() { return `${environment.apiBase}/organizations/${this.organizationId}/projects/${this.projectId}/content/${this.current()?.item_id}/download/`; }
   newItem() {
-    this.opening++; this.current.set(null); this.history.set([]); this.comparison.set(null); this.evidence.set(null);
+    this.opening++; this.current.set(null); this.generationDraft.set(null); this.history.set([]); this.comparison.set(null); this.evidence.set(null);
     this.nextHistory.set(null); this.sourceState.set(''); this.nextState.set('draft'); this.message.set(''); this.messageDraft.set(null); this.saveError.set('');
   }
   async load() {
@@ -493,6 +501,7 @@ export class ProjectContent implements OnInit {
   async open(itemId: number, before?: number) {
     const generation = this.generation, opening = ++this.opening;
     if (!before) this.current.set(null);
+    this.generationDraft.set(null); // the variant source, its platform options and the pre-selected brief follow `current()`
     this.evidence.set(null); this.sourceState.set(''); this.comparison.set(null); this.busy.set(true); this.message.set('');
     try {
       const result = await this.api.projectContent(this.organizationId, this.projectId, itemId, before);
@@ -558,9 +567,8 @@ export class ProjectContent implements OnInit {
     } }
     finally { if (generation === this.generation) this.busy.set(false); }
   }
-  async generate(event: Event) {
-    event.preventDefault(); const form = event.target as HTMLFormElement;
-    if (this.busy() || !this.canEdit() || !form.reportValidity()) return;
+  /** C22.1o: `generate()`'s checks and the exact body it sends before its `idempotency_key`; `null` where it refuses. */
+  private generationRequest(form: HTMLFormElement) {
     const input = new FormData(form), platform = String(input.get('platform') || '');
     const current = this.current(), model = this.generationModel();
     const account = this.generationAccounts().find((row) => row.id === Number(input.get('account_id')));
@@ -568,14 +576,31 @@ export class ProjectContent implements OnInit {
     if (!model?.price_known || model.access_tier === 'unknown' || !account || !Number.isSafeInteger(tokens)
         || tokens < 128 || tokens > this.generationTokenLimit() || model.access_tier === 'free' && !input.has('allow_free')
         || platform && (!current || !['approved', 'published'].includes(current.state)
-        || Number(input.get('brief_id')) !== current.brief_id)) { this.message.set('Choose a capable model/account and exact-current approved source for a variant.'); return; }
+        || Number(input.get('brief_id')) !== current.brief_id)) return null;
+    return { brief_id: Number(input.get('brief_id')), source_revision_id: platform ? current!.id : null,
+      kind: platform ? 'social' : String(input.get('kind')), platform, model_id: model.id, account_id: account.id,
+      max_output_tokens: tokens, max_cost_usd: String(input.get('max_cost_usd')),
+      allow_free: model.access_tier === 'free' && input.has('allow_free') };
+  }
+  /** Form-level `change`, read after the next render (a model change re-renders the accounts and the free-tier tick);
+   *  `checkValidity()` only; an edit while busy drops the draft. `null` for a cost ceiling `_max_cost` refuses. */
+  draftGeneration(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      const request = !this.busy() && form.isConnected && this.canEdit() && form.checkValidity() ? this.generationRequest(form) : null;
+      this.generationDraft.set(request && aiCostCeiling(request.max_cost_usd) ? request : null);
+    });
+  }
+  async generate(event: Event) {
+    event.preventDefault(); const form = event.target as HTMLFormElement;
+    if (this.busy() || !this.canEdit() || !form.reportValidity()) return;
+    const data = this.generationRequest(form);
+    if (!data) { this.message.set('Choose a capable model/account and exact-current approved source for a variant.'); return; }
     const generation = this.generation; this.busy.set(true); this.message.set('');
     try {
       const response = await this.api.generateProjectContent(this.organizationId, this.projectId, {
-        brief_id: Number(input.get('brief_id')), source_revision_id: platform ? current!.id : null,
-        kind: platform ? 'social' : String(input.get('kind')), platform, model_id: model.id, account_id: account.id,
-        max_output_tokens: tokens, max_cost_usd: String(input.get('max_cost_usd')),
-        allow_free: model.access_tier === 'free' && input.has('allow_free'), idempotency_key: this.generationRequestKey,
+        ...data, idempotency_key: this.generationRequestKey,
       });
       if (generation !== this.generation) return;
       const job = response.body['job'];
@@ -583,7 +608,7 @@ export class ProjectContent implements OnInit {
         this.setDraftMessage(`Draft request unavailable (${String(response.body['code'] || response.status)}). Check source, model and allowance; refresh history before retrying.`,
           `Taslak isteği kullanılamıyor (${String(response.body['code'] || response.status)}). Kaynağı, modeli ve kullanım hakkını kontrol edin; tekrar denemeden önce geçmişi yenileyin.`); return;
       }
-      this.generationRequestKey = crypto.randomUUID().replaceAll('-', '');
+      this.generationRequestKey = crypto.randomUUID().replaceAll('-', ''); this.generationDraft.set(null);
       this.generationJob.set(job); this.generationJobs.set([job, ...this.generationJobs().filter((row) => row.id !== job.id)].slice(0, 20));
       this.message.set('One unverified draft queued. Refresh its status; no publication or approval was requested.');
     } catch { if (generation === this.generation) this.message.set('Draft request outcome unknown. Keep the same selection and inspect history before retrying.'); }

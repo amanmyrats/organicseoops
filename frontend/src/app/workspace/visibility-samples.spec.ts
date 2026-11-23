@@ -33,6 +33,14 @@ class SampleApi {
         market: 'Turkey', language: 'en', prompts: [this.prompt], policy: { max_output_tokens: 128, max_cost_usd: '0.05' }, repeat_available_at: { neutral: null } }],
       jobs: project === 9 ? [{ ...this.job(), methodology: null, evidence: null }] : [], has_more: false } });
   }
+  estimates: Record<string, unknown>[] = [];
+  projectUsageEstimate(_org: number, project: number, request: Record<string, unknown>): Promise<ApiResult> {
+    this.estimates.push(structuredClone(request));
+    return Promise.resolve({ status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00',
+      handler: request['handler'], provider: 'ai', units: 1, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+        used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } });
+  }
   visibilityEntities(_org: number, project: number, jobId: number, data?: Record<string, unknown>): Promise<ApiResult> {
     if (data) { this.reviewRequests.push(data); this.reviewRevision++; }
     const matches = [{ kind: 'brand', entity: 'project_brand', start: 2, end: 17, decision: 'uncertain', note: 'Review lexical candidate.' }];
@@ -71,6 +79,38 @@ describe('Private manual API-only sample consumer', () => {
     (form.elements.namedItem('acknowledge') as HTMLInputElement).checked = true;
     return form;
   }
+  it('C22.1o checks the exact manual sample input and stays quiet outside the validator, without the tick and after the launch', async () => {
+    const { harness, component } = await screen(); const root = harness.routeNativeElement!;
+    const form = root.querySelector('form')!;
+    const field = <T extends HTMLElement>(name: string) => form.elements.namedItem(name) as unknown as T;
+    async function edit(name: string, value?: string) {
+      const node = field<HTMLInputElement>(name); if (value !== undefined) node.value = value;
+      node.dispatchEvent(new Event('change', { bubbles: true })); harness.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve)); harness.detectChanges();
+    }
+    await edit('prompt_set_id', '1'); await edit('prompt_key', 'neutral'); await edit('model_id', '2'); await edit('account_id', '3');
+    await edit('max_output_tokens', '100'); await edit('max_cost_usd', '0.01');
+    expect(component.sampleEstimateInput()).toBeNull(); // limits not acknowledged yet
+    field<HTMLInputElement>('acknowledge').checked = true; await edit('acknowledge');
+    const input = { prompt_set_id: 1, prompt_key: 'neutral', model_id: 2, account_id: 3, max_output_tokens: 100, max_cost_usd: '0.01',
+      acknowledge_api_limits: true };
+    expect(component.sampleEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(api.estimates).toHaveLength(1));
+    expect(api.estimates[0]).toEqual({ handler: 'sample_ai_visibility', input });
+    await vi.waitFor(() => { harness.detectChanges(); expect(root.querySelector('#sample-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(root.querySelector('button[aria-describedby=sample-usage-check]')?.textContent).toContain('Reserve one unit and collect one API sample');
+    for (const cost of ['0', '0.000000', '999']) { // the HTML pattern accepts these; `_max_cost` wants 0 < USD ≤ 100
+      await edit('max_cost_usd', cost); expect(component.sampleEstimateInput(), cost).toBeNull();
+    }
+    await edit('max_cost_usd', '0.01'); await edit('max_output_tokens', '129'); // over the reviewed set's 128-token cap
+    expect(component.sampleEstimateInput()).toBeNull();
+    await edit('max_output_tokens', '100'); expect(component.sampleEstimateInput()).toEqual(input);
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable(); harness.detectChanges();
+    expect(api.requests).toHaveLength(1);
+    const { idempotency_key, ...body } = api.requests[0]; expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+    expect(component.sampleEstimateInput()).toBeNull(); // the launch resets the form and the draft
+  });
+
   it('rejects malformed visibility roles before source reads and preserves scalar role permissions', async () => {
     const { component, harness } = await screen(); const source = vi.spyOn(api, 'visibilitySamples');
     for (const role of ['owner', 'admin', 'member', 'viewer']) {
