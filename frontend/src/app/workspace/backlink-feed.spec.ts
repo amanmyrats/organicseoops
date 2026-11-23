@@ -31,13 +31,16 @@ function body(overrides: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 type Api = { projectBacklinkChanges: ReturnType<typeof vi.fn> };
-async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS } = {}) {
+async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS; inputs?: Record<string, unknown> } = {}) {
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(BacklinkFeed);
   fixture.componentRef.setInput('organizationId', 7);
   fixture.componentRef.setInput('projectId', 9);
   fixture.componentRef.setInput('snapshots', options.snapshots ?? SNAPSHOTS);
+  for (const [name, value] of Object.entries(options.inputs ?? {})) fixture.componentRef.setInput(name, value);
   if (options.language) fixture.componentRef.setInput('language', options.language);
+  const picked: (number | null)[] = [];
+  fixture.componentInstance.picked.subscribe((id) => picked.push(id));
   fixture.detectChanges();
   await fixture.whenStable(); fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
@@ -45,7 +48,7 @@ async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: t
     (root.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
     await fixture.whenStable(); fixture.detectChanges();
   };
-  return { fixture, root, component: fixture.componentInstance, submit };
+  return { fixture, root, component: fixture.componentInstance, submit, picked };
 }
 const ok = (data: Record<string, unknown> = body()) => ({ projectBacklinkChanges: vi.fn(async () => ({ status: 200, body: data })) });
 
@@ -74,6 +77,26 @@ describe('BacklinkFeed', () => {
       expect.arrayContaining([expect.stringContaining('Reported lost'), expect.stringContaining('Reported new')]));
     for (const heading of Array.from(root.querySelectorAll('h2, h3')).map((h) => h.textContent ?? '')) expect(/\b(verified|confirmed)\b/i.test(heading)).toBe(false);
     expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('C23.1c reads a linked snapshot once when asked, only preselects it otherwise, and drops a stale id', async () => {
+    let api = ok();
+    let view = await render(api, { inputs: { linked: 25, runLinked: true } });
+    await vi.waitFor(() => expect(api.projectBacklinkChanges).toHaveBeenCalledWith(7, 9, 25));
+    expect((view.root.querySelector('#blf-target') as HTMLSelectElement).value).toBe('25');
+    expect(view.picked).toEqual([]);
+    TestBed.resetTestingModule(); api = ok();
+    view = await render(api, { inputs: { linked: 25 } }); // a reload keeps the choice without reading it again
+    expect((view.root.querySelector('#blf-target') as HTMLSelectElement).value).toBe('25');
+    expect(api.projectBacklinkChanges).not.toHaveBeenCalled();
+    const select = view.root.querySelector('#blf-target') as HTMLSelectElement;
+    select.value = '30'; select.dispatchEvent(new Event('change'));
+    expect(view.picked).toEqual([null]);
+    TestBed.resetTestingModule(); api = ok();
+    view = await render(api, { inputs: { linked: 99, runLinked: true } });
+    expect(api.projectBacklinkChanges).not.toHaveBeenCalled();
+    expect((view.root.querySelector('#blf-target') as HTMLSelectElement).value).toBe('30');
+    expect(view.picked).toEqual([null]);
   });
 
   it('applies the best-links filter to flagged rows only, keeps the served counts and never reads an emptied table as no links', async () => {

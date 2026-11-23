@@ -38,13 +38,16 @@ function body(base: number | null, target: number, overrides: Record<string, unk
 }
 
 type Api = { projectBacklinkCompare: ReturnType<typeof vi.fn> };
-async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS } = {}) {
+async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS; inputs?: Record<string, unknown> } = {}) {
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(BacklinkCompare);
   fixture.componentRef.setInput('organizationId', 7);
   fixture.componentRef.setInput('projectId', 9);
   fixture.componentRef.setInput('snapshots', options.snapshots ?? SNAPSHOTS);
+  for (const [name, value] of Object.entries(options.inputs ?? {})) fixture.componentRef.setInput(name, value);
   if (options.language) fixture.componentRef.setInput('language', options.language);
+  const picked: { target: number | null; base: number | null }[] = [];
+  fixture.componentInstance.picked.subscribe((pair) => picked.push(pair));
   fixture.detectChanges();
   await fixture.whenStable(); fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
@@ -52,11 +55,30 @@ async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: t
     (root.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
     await fixture.whenStable(); fixture.detectChanges();
   };
-  return { fixture, root, component: fixture.componentInstance, submit };
+  return { fixture, root, component: fixture.componentInstance, submit, picked };
 }
 const chipTexts = (root: HTMLElement) => Array.from(root.querySelectorAll('app-compare-chip')).map((chip) => chip.textContent?.trim() ?? '');
 
 describe('BacklinkCompare', () => {
+  it('C23.1c restores and runs a linked pair once, writes choices back and drops a base that does not pair', async () => {
+    const answer = () => ({ projectBacklinkCompare: vi.fn(async (_o: number, _p: number, target: number, base?: number) =>
+      ({ status: 200, body: body(base ?? null, target) })) });
+    let api = answer();
+    let view = await render(api, { inputs: { linkedTarget: 20, linkedBase: 30, runLinked: true } });
+    await vi.waitFor(() => expect(api.projectBacklinkCompare).toHaveBeenCalledWith(7, 9, 30, 20)); // the lower id is still the base
+    expect(api.projectBacklinkCompare).toHaveBeenCalledTimes(1);
+    expect([view.component.targetId(), view.component.baseId()]).toEqual([20, 30]);
+    expect(view.picked).toEqual([]);
+    view.component.pickBase(0); view.component.pickTarget(30);
+    expect(view.picked).toEqual([{ target: 20, base: null }, { target: null, base: null }]);
+    TestBed.resetTestingModule(); api = answer();
+    // A competitor snapshot never pairs with the project target: the automatic base stays, nothing runs and the link is corrected.
+    view = await render(api, { inputs: { linkedBase: 25, runLinked: true } });
+    expect(api.projectBacklinkCompare).not.toHaveBeenCalled();
+    expect((view.root.querySelector('#blc-base') as HTMLSelectElement).value).toBe('0');
+    expect(view.picked).toEqual([{ target: null, base: null }]);
+  });
+
   it('pairs only the same target, sends the lower id as base and words sample states without new/lost', async () => {
     const api = { projectBacklinkCompare: vi.fn(async (_o: number, _p: number, target: number, base?: number) =>
       ({ status: 200, body: body(base ?? null, target) })) };

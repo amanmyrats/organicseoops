@@ -2,7 +2,7 @@ import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, HostListener, OnInit, ViewChild, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { BacklinkAnchors } from './backlink-anchors';
@@ -10,6 +10,7 @@ import { BacklinkBroken } from './backlink-broken';
 import { BacklinkFeed } from './backlink-feed';
 import { DomainMetrics } from './domain-metrics';
 import { UsageEstimateLine } from './usage-forecast';
+import { urlId, viewQuery, writeView } from './url-state';
 import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkCompare, BacklinkSnapshotOption, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty } from './backlink-compare';
 
 type Scope = 'project' | 'competitor';
@@ -36,6 +37,9 @@ type Capability = { provider: string; revision: number; limit: number; estimated
   reviewed_until: string; hard_provider_cost_cap: false };
 type Page = { project_id: number; method: string; can_manage: boolean; can_collect: boolean; capabilities: Capability | null;
   targets: Target[]; targets_truncated: boolean; jobs: Job[]; next_before: number | null; live_verified: false; automatic_repeat: false; automatic_pagination: false };
+/** C23.1c: the snapshot each panel shows, keyed as the page link holds it; `null` is the panel default (its first option). */
+type PanelLinks = { compare: number | null; compare_base: number | null; feed: number | null; broken: number | null; anchors: number | null };
+const PANEL_KEYS = ['compare', 'compare_base', 'feed', 'broken', 'anchors'] as const;
 const METHOD = 'dataforseo-backlink-host-sample-v1';
 const DEFINITION = 'https://docs.dataforseo.com/v3/backlinks-backlinks-live/';
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -110,10 +114,14 @@ const safeUrl = (value: unknown): value is string => {
         } @empty { <li>{{ t('No index snapshots on this page. Missing evidence is unknown, not zero backlinks.') }}</li> }</ul>
         @if (data.next_before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load(data.next_before)">{{ t('Older snapshots') }}</button> }
         @if (before !== null) { <button type="button" [disabled]="busy() || loading()" (click)="load()">{{ t('Newest snapshots') }}</button> }
-        <app-backlink-compare [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" />
-        <app-backlink-feed [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" />
-        <app-backlink-broken [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" [canManage]="data.can_manage" />
-        <app-backlink-anchors [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" />
+        <app-backlink-compare [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()"
+          [linkedTarget]="links().compare" [linkedBase]="links().compare_base" [runLinked]="runLinked()" (picked)="pick({ compare: $event.target, compare_base: $event.base })" />
+        <app-backlink-feed [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()"
+          [linked]="links().feed" [runLinked]="runLinked()" (picked)="pick({ feed: $event })" />
+        <app-backlink-broken [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()" [canManage]="data.can_manage"
+          [linked]="links().broken" [runLinked]="runLinked()" (picked)="pick({ broken: $event })" />
+        <app-backlink-anchors [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [snapshots]="compareSnapshots()"
+          [linked]="links().anchors" [runLinked]="runLinked()" (picked)="pick({ anchors: $event })" />
       }
       @for (key of pending(); track key) { <p>{{ t('Unconfirmed request:') }} <span lang="">{{ key }}</span>.
         <button type="button" [disabled]="busy() || loading()" (click)="load(null, key)">{{ t('Look up this request without another paid call') }}</button></p> }
@@ -175,15 +183,36 @@ export class ProjectBacklinks implements OnInit {
   readonly compareSnapshots = computed<BacklinkSnapshotOption[]>(() => (this.page()?.jobs ?? [])
     .filter((job) => job.status === 'succeeded' && job.source_current)
     .map((job) => ({ job_id: job.id, scope: job.selection.scope, hostname: job.source.target_source.hostname, created_at: job.created_at })));
-  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
+  /**
+   * C23.1c: the panels' snapshot choices. The page owns them (the panels are re-created on every reload) and is the only
+   * writer of their keys, so one address write always carries all five. Read once when the project param arrives; a panel
+   * corrects an id its own list does not hold. D435: a linked snapshot that resolves is also read once, on the first list
+   * after the link opened (all four reads are stored-data GETs with no provider call; the broken-link record step never runs).
+   */
+  readonly links = signal<PanelLinks>({ compare: null, compare_base: null, feed: null, broken: null, anchors: null });
+  readonly runLinked = signal(false);
+  private firstList = false;
+  constructor(private readonly route: ActivatedRoute, private readonly router: Router, private readonly api: AccountApi,
+              private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('External backlink index observations')} — OrganicSEOOps`));
   }
   ngOnInit() {
     void this.loadProductLanguage();
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
-      this.clear(); this.organizationId = Number(params.get('organizationId')); this.projectId = Number(params.get('projectId')); void this.load();
+      this.clear(); this.organizationId = Number(params.get('organizationId')); this.projectId = Number(params.get('projectId'));
+      const query = this.route.snapshot.queryParamMap;
+      this.links.set(Object.fromEntries(PANEL_KEYS.map((key) => [key, urlId(query, key)])) as PanelLinks);
+      this.firstList = true;
+      void this.load();
     });
     this.destroy.onDestroy(() => this.clear());
+  }
+  /** A panel's choice, or its correction of a linked id it could not show; the address changes only when a key does. */
+  pick(change: Partial<PanelLinks>) {
+    const current = this.links(), next = { ...current, ...change };
+    if (PANEL_KEYS.every((key) => next[key] === current[key])) return;
+    this.links.set(next);
+    writeView(this.router, viewQuery({ ...next }), this.destroy);
   }
   private async loadProductLanguage() {
     try {
@@ -192,7 +221,7 @@ export class ProjectBacklinks implements OnInit {
     } catch { /* Keep English when the private preference is unavailable. */ }
   }
   private clear() {
-    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.selectionEstimateInput.set(null);
+    ++this.generation; this.form?.nativeElement.reset(); this.page.set(null); this.selected.set(null); this.selectionEstimateInput.set(null); this.runLinked.set(false);
     this.loading.set(false); this.busy.set(false); this.error.set(''); this.message.set('');
   }
   @HostListener('document:visibilitychange') hidden() { if (document.hidden) this.clear(); }
@@ -261,6 +290,7 @@ export class ProjectBacklinks implements OnInit {
         || capability !== null && (!capability || capability.provider !== 'dataforseo' || !positive(capability.revision) || capability.limit !== 20
           || typeof capability.estimated_task_cost_usd !== 'string' || !amount(capability.estimated_task_cost_usd, 1000) || Number(capability.estimated_task_cost_usd) <= 0
           || !stamp(capability.reviewed_until) || capability.hard_provider_cost_cap !== false)) throw new Error();
+      this.runLinked.set(this.firstList); this.firstList = false;
       this.page.set(data);
       if (key && data.jobs.length) {
         for (const [scope, pending] of this.api.backlinkPendingRequests) if (scope.startsWith(this.prefix()) && pending === key) this.api.backlinkPendingRequests.delete(scope);

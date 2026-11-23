@@ -30,13 +30,16 @@ function sparse(reason: string, rows: number): Record<string, unknown> {
 }
 
 type Api = { projectBacklinkAnchors: ReturnType<typeof vi.fn> };
-async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS } = {}) {
+async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS; inputs?: Record<string, unknown> } = {}) {
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(BacklinkAnchors);
   fixture.componentRef.setInput('organizationId', 7);
   fixture.componentRef.setInput('projectId', 9);
   fixture.componentRef.setInput('snapshots', options.snapshots ?? SNAPSHOTS);
+  for (const [name, value] of Object.entries(options.inputs ?? {})) fixture.componentRef.setInput(name, value);
   if (options.language) fixture.componentRef.setInput('language', options.language);
+  const picked: (number | null)[] = [];
+  fixture.componentInstance.picked.subscribe((id) => picked.push(id));
   fixture.detectChanges();
   await fixture.whenStable(); fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
@@ -44,11 +47,26 @@ async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: t
     (root.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
     await fixture.whenStable(); fixture.detectChanges();
   };
-  return { fixture, root, component: fixture.componentInstance, submit };
+  return { fixture, root, component: fixture.componentInstance, submit, picked };
 }
 const ok = (data: Record<string, unknown> = flagged()) => ({ projectBacklinkAnchors: vi.fn(async () => ({ status: 200, body: data })) });
 
 describe('BacklinkAnchors', () => {
+  it('C23.1c reads a linked snapshot once, writes a choice back and drops a stale id', async () => {
+    let api = ok();
+    let view = await render(api, { inputs: { linked: 25, runLinked: true } });
+    await vi.waitFor(() => expect(api.projectBacklinkAnchors).toHaveBeenCalledWith(7, 9, 25));
+    expect(api.projectBacklinkAnchors).toHaveBeenCalledTimes(1);
+    expect(view.picked).toEqual([]);
+    view.component.pick(30); view.component.pick(25);
+    expect(view.picked).toEqual([null, 25]);
+    TestBed.resetTestingModule(); api = ok();
+    view = await render(api, { inputs: { linked: 99, runLinked: true } });
+    expect(api.projectBacklinkAnchors).not.toHaveBeenCalled();
+    expect((view.root.querySelector('#bla-target') as HTMLSelectElement).value).toBe('30');
+    expect(view.picked).toEqual([null]);
+  });
+
   it('loads only on request and shows flags as a prompt to review, with shares beside both counts and draft thresholds', async () => {
     const api = ok();
     const { root, submit } = await render(api);

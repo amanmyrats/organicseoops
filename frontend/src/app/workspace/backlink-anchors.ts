@@ -1,7 +1,7 @@
-import { Component, DestroyRef, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { reviewedText } from '../translation-review';
-import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkSnapshotOption, Side, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty, isSide } from './backlink-compare';
+import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkSnapshotOption, Side, backlinkLinkId, restoreBacklinkPanel, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty, isSide } from './backlink-compare';
 
 const METHOD = 'backlink-anchor-profile-v1';
 /** Mirrors `backlink_anchors.BUCKETS` / `FLAGS` (the served rules are English only). */
@@ -59,7 +59,7 @@ export type AnchorProfile = { project_id: number; method: string; state: 'flagge
         <form class="filter-bar" (submit)="$event.preventDefault(); load()">
           <div class="field">
             <label for="bla-target">{{ t("Snapshot") }}</label>
-            <select id="bla-target" [disabled]="loading()" (change)="target.set(+$any($event.target).value)">
+            <select id="bla-target" [disabled]="loading()" (change)="pick(+$any($event.target).value)">
               @for (item of snapshots(); track item.job_id) {
                 <option [value]="item.job_id" [selected]="item.job_id === targetId()">{{ optionLabel(item) }}</option>
               }
@@ -167,6 +167,12 @@ export class BacklinkAnchors {
   readonly projectId = input.required<number>();
   readonly language = input<'en' | 'tr'>('en');
   readonly snapshots = input<BacklinkSnapshotOption[]>([]);
+  /** C23.1c: the snapshot the page link holds (the parent page owns the address); read once per snapshot list, never tracked. */
+  readonly linked = input<number | null>(null);
+  /** C23.1c: read a linked snapshot that resolved (only on the first list after the link was opened). */
+  readonly runLinked = input(false);
+  /** C23.1c: the snapshot as the link should hold it, after a choice or when a linked id did not resolve. */
+  readonly picked = output<number | null>();
   readonly rules = RULES;
   readonly method = METHOD;
   readonly shareBuckets = SHARE_BUCKETS;
@@ -181,10 +187,12 @@ export class BacklinkAnchors {
     // A changed project or snapshot list drops a result that may no longer match the picker.
     effect(() => {
       this.projectId(); this.snapshots();
-      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); });
+      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); restoreBacklinkPanel(this, this.snapshots()); });
     });
     destroy.onDestroy(() => this.request++);
   }
+
+  pick(value: number) { this.target.set(value); this.picked.emit(backlinkLinkId(this.snapshots(), this.targetId())); }
 
   targetId() {
     const chosen = this.target(), rows = this.snapshots();

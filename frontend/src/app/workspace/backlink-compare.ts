@@ -1,4 +1,4 @@
-import { Component, DestroyRef, computed, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, WritableSignal, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { reviewedText } from '../translation-review';
 import { CompareChip } from './compare-chip';
@@ -6,6 +6,25 @@ import { isWholeProperty, readSourceScope, SOURCE_SCOPE_TURKISH, scopedEmptyText
 
 /** An eligible snapshot the picker may offer: succeeded and `source_current` (C04.1d), newest first as the history lists it. */
 export type BacklinkSnapshotOption = { job_id: number; scope: 'project' | 'competitor'; hostname: string; created_at: string };
+/** C23.1c: the snapshot id a panel puts in the page link: its shown snapshot, or `null` for the panel default (the first option). */
+export function backlinkLinkId(rows: readonly BacklinkSnapshotOption[], id: number | null): number | null {
+  return id !== null && id !== rows[0]?.job_id && rows.some((row) => row.job_id === id) ? id : null;
+}
+/** C23.1c: what the one-snapshot panels (feed, broken links, anchors) share to restore their linked snapshot. */
+type LinkedBacklinkPanel = { linked(): number | null; runLinked(): boolean; target: WritableSignal<number | null>;
+  targetId(): number | null; picked: { emit(id: number | null): void }; load(): Promise<void> };
+/**
+ * Applies a linked snapshot only when `rows` (the panel's own options) holds it; otherwise the panel default stays and the
+ * link is corrected. A linked snapshot that resolved is read when `runLinked` is set (the first list after the link opened).
+ */
+export function restoreBacklinkPanel(panel: LinkedBacklinkPanel, rows: readonly BacklinkSnapshotOption[]) {
+  const linked = panel.linked();
+  if (linked === null) return;
+  if (rows.some((row) => row.job_id === linked)) panel.target.set(linked);
+  const shown = backlinkLinkId(rows, panel.targetId());
+  if (shown !== linked) panel.picked.emit(shown);
+  if (panel.runLinked() && panel.targetId() === linked) void panel.load();
+}
 type PageAttrs = { url_to: string | null; link_kind: string | null; anchor: string | null; anchor_truncated: boolean | null;
   first_seen: string | null; last_seen: string | null; provider_is_new: boolean | null; provider_is_lost: boolean | null;
   provider_dofollow: boolean | null };
@@ -97,7 +116,7 @@ export const MESSAGES = {
           </div>
           <div class="field">
             <label for="blc-base">{{ t("Earlier snapshot") }}</label>
-            <select id="blc-base" [disabled]="loading()" (change)="base.set(+$any($event.target).value)">
+            <select id="blc-base" [disabled]="loading()" (change)="pickBase(+$any($event.target).value)">
               <option value="0" [selected]="baseId() === 0">{{ t("Previous eligible snapshot (automatic)") }}</option>
               @for (item of baseOptions(); track item.job_id) {
                 <option [value]="item.job_id" [selected]="item.job_id === baseId()">{{ optionLabel(item) }}</option>
@@ -223,6 +242,13 @@ export class BacklinkCompare {
   readonly projectId = input.required<number>();
   readonly language = input<'en' | 'tr'>('en');
   readonly snapshots = input<BacklinkSnapshotOption[]>([]);
+  /** C23.1c: the pair the page link holds (the parent page owns the address); read once per snapshot list, never tracked. */
+  readonly linkedTarget = input<number | null>(null);
+  readonly linkedBase = input<number | null>(null);
+  /** C23.1c: compare a linked pair that resolved (only on the first list after the link was opened). */
+  readonly runLinked = input(false);
+  /** C23.1c: the pair as the link should hold it, after a choice or when a linked id did not resolve. */
+  readonly picked = output<{ target: number | null; base: number | null }>();
   readonly rules = RULES;
   readonly method = METHOD;
   readonly target = signal<number | null>(null);
@@ -248,14 +274,29 @@ export class BacklinkCompare {
     // A changed project or snapshot list drops a result that may no longer match the picker.
     effect(() => {
       this.projectId(); this.snapshots();
-      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); });
+      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); this.restore(); });
     });
     destroy.onDestroy(() => this.request++);
   }
 
   t(text: string) { return this.language() === 'tr' ? reviewedText(backlinkCompareTurkish, text) : text; }
 
-  pickTarget(value: number) { this.target.set(value); }
+  /** A linked id is applied only when this list holds it (a base only when it pairs with the target); otherwise the default stays. */
+  private restore() {
+    const target = this.linkedTarget(), base = this.linkedBase();
+    if (target === null && base === null) return;
+    if (target !== null && this.snapshots().some((row) => row.job_id === target)) this.target.set(target);
+    if (base !== null && this.baseOptions().some((row) => row.job_id === base)) this.base.set(base);
+    const view = this.view();
+    if (view.target !== target || view.base !== base) this.picked.emit(view);
+    if (this.runLinked() && (target === null || this.targetId() === target) && (base === null || this.baseId() === base)) void this.compare();
+  }
+
+  private view() { return { target: backlinkLinkId(this.snapshots(), this.targetId()), base: this.baseId() || null }; }
+
+  pickTarget(value: number) { this.target.set(value); this.picked.emit(this.view()); }
+
+  pickBase(value: number) { this.base.set(value); this.picked.emit(this.view()); }
 
   async compare() {
     const chosen = this.targetId(), other = this.baseId();

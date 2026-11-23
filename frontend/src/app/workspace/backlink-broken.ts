@@ -1,7 +1,7 @@
-import { Component, DestroyRef, computed, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { reviewedText } from '../translation-review';
-import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkSnapshotOption, Side, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty, isSide } from './backlink-compare';
+import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkSnapshotOption, Side, backlinkLinkId, restoreBacklinkPanel, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty, isSide } from './backlink-compare';
 
 const METHOD = 'backlink-broken-candidates-v1';
 const ABSENCE = 'a_url_missing_from_the_crawl_or_the_sample_is_never_live_or_fixed';
@@ -62,7 +62,7 @@ export type RecordedBroken = { recorded: number; candidates: number; skipped_out
         <form class="filter-bar" (submit)="$event.preventDefault(); load()">
           <div class="field">
             <label for="blb-target">{{ t("Snapshot") }}</label>
-            <select id="blb-target" [disabled]="loading() || recording()" (change)="target.set(+$any($event.target).value)">
+            <select id="blb-target" [disabled]="loading() || recording()" (change)="pick(+$any($event.target).value)">
               @for (item of ownSnapshots(); track item.job_id) {
                 <option [value]="item.job_id" [selected]="item.job_id === targetId()">{{ optionLabel(item) }}</option>
               }
@@ -172,6 +172,13 @@ export class BacklinkBroken {
   readonly snapshots = input<BacklinkSnapshotOption[]>([]);
   /** Owner/admin only (the server enforces it again); a viewer sees the candidates without the record step. */
   readonly canManage = input(false);
+  /** C23.1c: the snapshot the page link holds (the parent page owns the address); read once per snapshot list, never tracked.
+   *  Only an own-project snapshot resolves; a competitor id falls back like a stale one. */
+  readonly linked = input<number | null>(null);
+  /** C23.1c: read a linked snapshot that resolved (only on the first list after the link was opened); never records. */
+  readonly runLinked = input(false);
+  /** C23.1c: the snapshot as the link should hold it, after a choice or when a linked id did not resolve. */
+  readonly picked = output<number | null>();
   readonly rules = RULES;
   readonly method = METHOD;
   readonly wholePropertyText = BACKLINK_WHOLE_PROPERTY;
@@ -194,12 +201,14 @@ export class BacklinkBroken {
     // A changed project or snapshot list drops a result and a record outcome that may no longer match the picker.
     effect(() => {
       this.projectId(); this.snapshots();
-      untracked(() => this.reset());
+      untracked(() => { this.reset(); restoreBacklinkPanel(this, this.ownSnapshots()); });
     });
     destroy.onDestroy(() => this.request++);
   }
 
   t(text: string) { return this.language() === 'tr' ? reviewedText(backlinkBrokenTurkish, text) : text; }
+
+  pick(value: number) { this.target.set(value); this.picked.emit(backlinkLinkId(this.ownSnapshots(), this.targetId())); }
 
   private reset() {
     this.request++; this.result.set(null); this.message.set(''); this.recordMessage.set(''); this.recorded.set(null);

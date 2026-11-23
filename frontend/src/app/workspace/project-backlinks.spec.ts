@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
@@ -35,8 +35,9 @@ function page(overrides: Record<string, unknown> = {}) {
     jobs: [job()], next_before: null, live_verified: false, automatic_repeat: false, automatic_pagination: false, ...overrides };
 }
 
-async function setup(body: Record<string, unknown> = page()) {
-  const api = { backlinkPendingRequests: new Map<string, string>(), productLanguage: vi.fn(async () => ({ status: 401, body: {} })),
+async function setup(body: Record<string, unknown> = page(), query: Record<string, string> = {}) {
+  const read = () => vi.fn(async () => ({ status: 404, body: {} as Record<string, unknown> }));
+  const api = { projectBacklinkCompare: read(), projectBacklinkChanges: read(), projectBacklinkBroken: read(), projectBacklinkAnchors: read(), backlinkPendingRequests: new Map<string, string>(), productLanguage: vi.fn(async () => ({ status: 401, body: {} })),
     domainMetricsPendingRequests: new Map<string, string>(),
     domainMetrics: vi.fn(async (_o: number, project: number) => ({ status: 200, body: { project_id: project, method: 'dataforseo-backlinks-domain-metrics-v1',
       can_manage: false, can_collect: false, capabilities: null, methodology: {}, candidates: [], jobs: [], next_before: null, live_verified: false,
@@ -54,10 +55,12 @@ async function setup(body: Record<string, unknown> = page()) {
       internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
         used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } as Record<string, unknown> })) };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable(),
+      snapshot: { queryParamMap: convertToParamMap(query) } } }] });
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectBacklinks);
   fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
-  return { api, fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+  return { api, fixture, navigate, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 
 describe('External backlink index observations', () => {
@@ -133,6 +136,42 @@ describe('External backlink index observations', () => {
     expect(component.compareSnapshots()).toEqual([{ job_id: 5, scope: 'project', hostname: 'example.com', created_at: '2026-10-22T10:00:00+00:00' }]);
     const targets = Array.from(root.querySelectorAll<HTMLOptionElement>('#blc-target option')).map((option) => option.value);
     expect(targets).toEqual(['5']);
+  });
+
+  const rival = { ...job(), id: 3, selection: { ...sample, scope: 'competitor', origin: 'https://rival.example' },
+    source: { ...job().source, target_source: { ...proof, scope: 'competitor', origin: 'https://rival.example', hostname: 'rival.example' } } };
+  const history = () => page({ jobs: [job(), { ...job(), id: 4 }, rival] });
+  const linkWrite = (queryParams: Record<string, string | null>) =>
+    expect.objectContaining({ queryParams, queryParamsHandling: 'merge', replaceUrl: true });
+  const value = (root: HTMLElement, id: string) => (root.querySelector(id) as HTMLSelectElement).value;
+
+  it('C23.1c restores linked panel snapshots, reads each resolved one once and drops ids a panel cannot show', async () => {
+    const { api, fixture, navigate, root } = await setup(history(), { org: '7', compare_base: '4', feed: '4', broken: '3', anchors: '99' });
+    await vi.waitFor(() => expect(api.projectBacklinkChanges).toHaveBeenCalledWith(7, 9, 4));
+    expect(api.projectBacklinkCompare).toHaveBeenCalledWith(7, 9, 5, 4);
+    expect(api.projectBacklinkBroken).not.toHaveBeenCalled(); // a competitor snapshot is never a broken-link target
+    expect(api.projectBacklinkAnchors).not.toHaveBeenCalled(); // not on this list: the panel default stays, unread
+    await fixture.whenStable(); fixture.detectChanges();
+    expect([value(root, '#blc-target'), value(root, '#blc-base'), value(root, '#blf-target'), value(root, '#blb-target'), value(root, '#bla-target')])
+      .toEqual(['5', '4', '4', '5', '5']);
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ compare: null, compare_base: '4', feed: '4', broken: null, anchors: null }));
+  });
+
+  it('C23.1c writes all panel keys on each choice and keeps the choices across a reload without reading them', async () => {
+    const { api, component, fixture, navigate, root } = await setup(history(), { org: '7' });
+    expect(navigate).not.toHaveBeenCalled();
+    const choose = (id: string, option: string) => {
+      const select = root.querySelector(id) as HTMLSelectElement; select.value = option; select.dispatchEvent(new Event('change')); fixture.detectChanges();
+    };
+    choose('#bla-target', '4'); choose('#blc-target', '4');
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ compare: '4', compare_base: null, feed: null, broken: null, anchors: '4' }));
+    await component.load(); await fixture.whenStable(); fixture.detectChanges();
+    expect([value(root, '#blc-target'), value(root, '#bla-target'), value(root, '#blf-target')]).toEqual(['4', '4', '5']);
+    expect(navigate).toHaveBeenCalledTimes(2);
+    for (const read of [api.projectBacklinkCompare, api.projectBacklinkChanges, api.projectBacklinkBroken, api.projectBacklinkAnchors]) expect(read).not.toHaveBeenCalled();
+    choose('#bla-target', '5'); // the default leaves the address
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ compare: '4', compare_base: null, feed: null, broken: null, anchors: null }));
   });
 
   it('withholds a snapshot whose links leave the selected host', async () => {

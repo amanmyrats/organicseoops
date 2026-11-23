@@ -1,7 +1,7 @@
-import { Component, DestroyRef, computed, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { reviewedText } from '../translation-review';
-import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkSnapshotOption, Side, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty, isSide } from './backlink-compare';
+import { BACKLINK_SCOPE_TURKISH, BACKLINK_WHOLE_PROPERTY, BacklinkSnapshotOption, Side, backlinkLinkId, restoreBacklinkPanel, backlinkScopeEmptyText, backlinkScopeNotes, backlinkWholeProperty, isSide } from './backlink-compare';
 
 const METHOD = 'backlink-sample-changes-v1';
 const ABSENCE = 'absence_from_sample_never_proves_unlinked_or_lost';
@@ -73,7 +73,7 @@ export function bestLinkMatches(row: Row, filter: BestLinksFilter) {
         <form class="filter-bar" (submit)="$event.preventDefault(); load()">
           <div class="field">
             <label for="blf-target">{{ t("Snapshot") }}</label>
-            <select id="blf-target" [disabled]="loading()" (change)="target.set(+$any($event.target).value)">
+            <select id="blf-target" [disabled]="loading()" (change)="pick(+$any($event.target).value)">
               @for (item of snapshots(); track item.job_id) {
                 <option [value]="item.job_id" [selected]="item.job_id === targetId()">{{ optionLabel(item) }}</option>
               }
@@ -193,6 +193,12 @@ export class BacklinkFeed {
   readonly projectId = input.required<number>();
   readonly language = input<'en' | 'tr'>('en');
   readonly snapshots = input<BacklinkSnapshotOption[]>([]);
+  /** C23.1c: the snapshot the page link holds (the parent page owns the address); read once per snapshot list, never tracked. */
+  readonly linked = input<number | null>(null);
+  /** C23.1c: read a linked snapshot that resolved (only on the first list after the link was opened). */
+  readonly runLinked = input(false);
+  /** C23.1c: the snapshot as the link should hold it, after a choice or when a linked id did not resolve. */
+  readonly picked = output<number | null>();
   readonly rules = RULES;
   readonly method = METHOD;
   readonly reasons = Object.keys(REASON_LABELS);
@@ -214,12 +220,17 @@ export class BacklinkFeed {
     // A changed project or snapshot list drops a result (and a filter) that may no longer match the picker.
     effect(() => {
       this.projectId(); this.snapshots();
-      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); this.filter.set(NO_FILTER); });
+      untracked(() => {
+        this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); this.filter.set(NO_FILTER);
+        restoreBacklinkPanel(this, this.snapshots());
+      });
     });
     destroy.onDestroy(() => this.request++);
   }
 
   t(text: string) { return this.language() === 'tr' ? reviewedText(backlinkFeedTurkish, text) : text; }
+
+  pick(value: number) { this.target.set(value); this.picked.emit(backlinkLinkId(this.snapshots(), this.targetId())); }
 
   setFilter<K extends keyof BestLinksFilter>(key: K, value: BestLinksFilter[K]) { this.filter.update((current) => ({ ...current, [key]: value })); }
 

@@ -32,14 +32,17 @@ const recordedBody = (overrides: Record<string, unknown> = {}) => ({ project_id:
   skipped_out_of_scope: 0, truncated: false, crawl_run_id: 77, status: 'recorded_candidate_evidence_not_prioritized', ...overrides });
 
 type Api = { projectBacklinkBroken: ReturnType<typeof vi.fn>; recordProjectBacklinkBrokenFindings: ReturnType<typeof vi.fn> };
-async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS; canManage?: boolean } = {}) {
+async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: typeof SNAPSHOTS; canManage?: boolean; inputs?: Record<string, unknown> } = {}) {
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(BacklinkBroken);
   fixture.componentRef.setInput('organizationId', 7);
   fixture.componentRef.setInput('projectId', 9);
   fixture.componentRef.setInput('snapshots', options.snapshots ?? SNAPSHOTS);
   fixture.componentRef.setInput('canManage', options.canManage ?? true);
+  for (const [name, value] of Object.entries(options.inputs ?? {})) fixture.componentRef.setInput(name, value);
   if (options.language) fixture.componentRef.setInput('language', options.language);
+  const picked: (number | null)[] = [];
+  fixture.componentInstance.picked.subscribe((id) => picked.push(id));
   fixture.detectChanges();
   await fixture.whenStable(); fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
@@ -47,7 +50,7 @@ async function render(api: Api, options: { language?: 'en' | 'tr'; snapshots?: t
   const submit = async () => { (root.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit')); await settle(); };
   const recordButton = () => Array.from(root.querySelectorAll('button')).find((button) => button.textContent?.includes('Record candidates as findings') || button.textContent?.includes('Adayları bulgu'));
   const record = async () => { (recordButton() as HTMLButtonElement).click(); await settle(); };
-  return { fixture, root, component: fixture.componentInstance, submit, record, recordButton };
+  return { fixture, root, component: fixture.componentInstance, submit, record, recordButton, picked };
 }
 const ok = (data: Record<string, unknown> = body(), recorded: { status: number; body: Record<string, unknown> } = { status: 201, body: recordedBody() }): Api => ({
   projectBacklinkBroken: vi.fn(async () => ({ status: 200, body: data })),
@@ -76,6 +79,26 @@ describe('BacklinkBroken', () => {
     expect(root.querySelector('tbody b, tbody a')).toBeNull();
     expect(root.textContent).toContain('A target the crawl did not fetch is not checked, never live and never fixed.');
     expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('C23.1c reads a linked own-project snapshot once, never records, and drops a competitor or stale id', async () => {
+    const own = [{ ...SNAPSHOTS[0] }, { ...SNAPSHOTS[1] }, { job_id: 20, scope: 'project' as const, hostname: 'example.com', created_at: '2026-11-03T09:00:00Z' }];
+    let api = ok();
+    let view = await render(api, { snapshots: own, inputs: { linked: 20, runLinked: true } });
+    await vi.waitFor(() => expect(api.projectBacklinkBroken).toHaveBeenCalledWith(7, 9, 20));
+    expect(api.projectBacklinkBroken).toHaveBeenCalledTimes(1);
+    expect(api.recordProjectBacklinkBrokenFindings).not.toHaveBeenCalled();
+    expect((view.root.querySelector('#blb-target') as HTMLSelectElement).value).toBe('20');
+    expect(view.picked).toEqual([]);
+    view.component.pick(30);
+    expect(view.picked).toEqual([null]); // the first option is the default and leaves the link
+    for (const linked of [25, 99]) { // a competitor snapshot is never a broken-link target; 99 is not on the list
+      TestBed.resetTestingModule(); api = ok();
+      view = await render(api, { snapshots: own, inputs: { linked, runLinked: true } });
+      expect(api.projectBacklinkBroken).not.toHaveBeenCalled();
+      expect((view.root.querySelector('#blb-target') as HTMLSelectElement).value).toBe('30');
+      expect(view.picked).toEqual([null]);
+    }
   });
 
   it('records candidates for a manager only, shows the outcome with its denominator and skips, and never records twice at once', async () => {
