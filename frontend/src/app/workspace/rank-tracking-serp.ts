@@ -1,5 +1,5 @@
 import { reviewedText } from '../translation-review';
-import { Component, computed, input, signal } from '@angular/core';
+import { Component, computed, effect, input, output, signal, untracked } from '@angular/core';
 import type { MetricRow, SerpFacts } from './rank-tracking-metrics';
 
 /** EN labels only for the SERP item codes seen in the repository's fixtures; any other code is shown as served. */
@@ -98,6 +98,26 @@ export class RankTrackingSerp {
   readonly sampled = computed(() => this.rows().filter((row) => row.serp !== null));
   /** A filter or reload that drops the chosen keyword falls back to the first sampled one. */
   readonly current = computed(() => this.sampled().find((row) => row.keyword_id === this.chosen()) ?? this.sampled()[0] ?? null);
+  /** C23.1d: the keyword from the page link. The address follows the keyword on screen; the first sampled one, the
+   * default, is `null`. The choice itself is kept, so a filter that brings the keyword back shows (and links) it again. */
+  readonly linked = input<number | null>(null);
+  readonly picked = output<number | null>();
+  private linkRead = false;
+
+  constructor() {
+    // This panel exists only while a loaded overview is on screen, so `rows` is always a served list here.
+    effect(() => {
+      const rows = this.sampled(), chosen = this.chosen();
+      untracked(() => {
+        if (!this.linkRead) {
+          this.linkRead = true;
+          const linked = this.linked();
+          if (linked !== null && linked !== chosen && rows.some((row) => row.keyword_id === linked)) { this.chosen.set(linked); return; }
+        }
+        this.picked.emit(chosen !== null && chosen !== rows[0]?.keyword_id && rows.some((row) => row.keyword_id === chosen) ? chosen : null);
+      });
+    });
+  }
 
   t(text: string) { return this.language() === 'tr' ? reviewedText(serpTurkish, text) : text; }
 

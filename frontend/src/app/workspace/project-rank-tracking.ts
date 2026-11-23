@@ -2,7 +2,7 @@ import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { TrackSuggestion, readTrackSuggestion } from './keyword-handoff';
@@ -14,6 +14,7 @@ import { RankTrackingKeywords } from './rank-tracking-keywords';
 import { RankTrackingMetrics } from './rank-tracking-metrics';
 import { RankTrackingVolatility } from './rank-tracking-volatility';
 import { UsageForecast } from './usage-forecast';
+import { urlChoice, urlId, viewQuery, writeView } from './url-state';
 
 export type Actor = 'you' | 'another_member' | null;
 export type Campaign = { cadence: string; interval_days: number; monthly_budget_usd: string; reserved_this_month_usd: string;
@@ -24,6 +25,11 @@ export type Markets = { locations: Record<string, string>; languages: Record<str
 export type Limits = { max_keywords: number; max_tags: number; max_tag_length: number; cadences: string[]; devices: string[];
   max_monthly_budget_usd: string; max_bulk_rows: number; max_gsc_candidates: number };
 export type Settings = { campaign: Campaign | null; keywords: TrackedKeyword[]; provider_available: boolean; markets: Markets | null; limits: Limits };
+/** C23.1d: the child views kept in the address. Never the tag filter: a tag is customer text. */
+type RankLinks = { overview_device: string | null; volatility_device: string | null; history: number | null; serp: number | null };
+const LINK_KEYS = ['overview_device', 'volatility_device', 'history', 'serp'] as const;
+/** `rank_tracking.DEVICES`; a child still checks a linked device against the served `limits.devices`. */
+const LINK_DEVICES = ['desktop', 'mobile'];
 
 @Component({
   selector: 'app-project-rank-tracking',
@@ -52,11 +58,15 @@ export type Settings = { campaign: Campaign | null; keywords: TrackedKeyword[]; 
           <app-usage-forecast [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" />
         }
         <app-rank-tracking-metrics [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
-          [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits" />
+          [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits"
+          [linkedDevice]="links().overview_device" [linkedSerp]="links().serp"
+          (devicePicked)="pick({ overview_device: $event })" (serpPicked)="pick({ serp: $event })" />
         <app-rank-tracking-volatility [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
-          [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits" />
+          [keywords]="data.keywords" [markets]="data.markets" [limits]="data.limits"
+          [linkedDevice]="links().volatility_device" (devicePicked)="pick({ volatility_device: $event })" />
         <app-rank-tracking-history [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
-          [keywords]="data.keywords" [markets]="data.markets" (changed)="reload()" />
+          [keywords]="data.keywords" [markets]="data.markets" (changed)="reload()"
+          [linked]="links().history" (picked)="pick({ history: $event })" />
         <app-rank-tracking-alerts [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
           [keywords]="data.keywords" [markets]="data.markets" />
         <app-rank-tracking-keywords [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
@@ -84,8 +94,15 @@ export class ProjectRankTracking implements OnInit {
   /** C13.3c: keywords from a keyword cluster; they only prefill the add form. */
   readonly suggestion = signal<TrackSuggestion | null>(null);
   readonly canManage = computed(() => ['owner', 'admin'].includes(this.role()));
+  /**
+   * C23.1d: the children's view choices. The page is the only writer of their keys, so one address write always carries
+   * all four. Read once when the project param arrives; each child applies its value on its first list and corrects one
+   * it cannot show. D435: a linked history keyword is also read, as a pick would (a stored-sample GET, no provider call).
+   */
+  readonly links = signal<RankLinks>({ overview_device: null, volatility_device: null, history: null, serp: null });
 
-  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
+  constructor(private readonly route: ActivatedRoute, private readonly router: Router, private readonly api: AccountApi,
+              private readonly destroy: DestroyRef, title: Title) {
     effect(() => title.setTitle(`${this.t('Rank tracking')} — OrganicSEOOps`));
   }
 
@@ -95,9 +112,21 @@ export class ProjectRankTracking implements OnInit {
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
       this.settings.set(null); this.role.set('');
-      this.suggestion.set(readTrackSuggestion(this.route.snapshot.queryParamMap));
+      const query = this.route.snapshot.queryParamMap;
+      this.suggestion.set(readTrackSuggestion(query));
+      const device = (key: string) => urlChoice(query, key, LINK_DEVICES, '') || null;
+      this.links.set({ overview_device: device('overview_device'), volatility_device: device('volatility_device'),
+        history: urlId(query, 'history'), serp: urlId(query, 'serp') });
       void this.load();
     });
+  }
+
+  /** A child's choice, or its correction of a linked value it could not show; the address changes only when a key does. */
+  pick(change: Partial<RankLinks>) {
+    const current = this.links(), next = { ...current, ...change };
+    if (LINK_KEYS.every((key) => next[key] === current[key])) return;
+    this.links.set(next);
+    writeView(this.router, viewQuery({ ...next }), this.destroy);
   }
 
   private async loadProductLanguage() {

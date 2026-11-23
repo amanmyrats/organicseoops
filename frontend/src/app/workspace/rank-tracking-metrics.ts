@@ -1,5 +1,5 @@
 import { reviewedText } from '../translation-review';
-import { Component, DestroyRef, computed, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, WritableSignal, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import type { Limits, Markets, TrackedKeyword } from './project-rank-tracking';
 import { RankTrackingSerp } from './rank-tracking-serp';
@@ -77,6 +77,16 @@ export const METRIC_NOTES: Record<string, string> = {
   gsc_position_never_blended_with_sampled_rank: 'It is shown beside the sampled position and never mixed into it.',
 };
 const RANGES = ['1-3', '4-10', '11-20', '21-50', '51-100'];
+
+/**
+ * C23.1d: applies a linked device filter before the first read when the served devices hold it; otherwise the filter stays
+ * "All devices" and the link is corrected (`null` leaves the address).
+ */
+export function readLinkedDevice(linked: string | null, limits: Limits, device: WritableSignal<string>, picked: { emit(value: string | null): void }) {
+  if (linked === null) return;
+  if (limits.devices.includes(linked)) device.set(linked);
+  else picked.emit(null);
+}
 
 @Component({
   selector: 'app-rank-tracking-metrics',
@@ -213,7 +223,7 @@ const RANGES = ['1-3', '4-10', '11-20', '21-50', '51-100'];
               </table>
             </div>
             <app-rank-tracking-serp [rows]="m.keywords" [configuredCompetitors]="m.configured_competitors" [language]="language()"
-              [describe]="describeRow" [day]="dayText" />
+              [describe]="describeRow" [day]="dayText" [linked]="linkedSerp()" (picked)="serpPicked.emit($event)" />
           }
           <details class="rtm-method">
             <summary>{{ t("How these numbers are calculated") }}</summary>
@@ -254,12 +264,18 @@ export class RankTrackingMetrics {
   readonly keywords = input<TrackedKeyword[]>([]);
   readonly markets = input<Markets | null>(null);
   readonly limits = input.required<Limits>();
+  /** C23.1d: the device and SERP keyword from the page link; the page owns the address, so choices go back as outputs. */
+  readonly linkedDevice = input<string | null>(null);
+  readonly linkedSerp = input<number | null>(null);
+  readonly devicePicked = output<string | null>();
+  readonly serpPicked = output<number | null>();
   readonly ranges = RANGES;
   readonly tag = signal('');
   readonly device = signal('');
   readonly loading = signal(false);
   readonly error = signal('');
   readonly metrics = signal<Metrics | null>(null);
+  private linkRead = false;
   /** Filter options come from the full keyword list: a filtered response cannot list the other tags. */
   readonly tags = computed(() => {
     const seen = new Map<string, string>();
@@ -273,6 +289,7 @@ export class RankTrackingMetrics {
     effect(() => {
       this.keywords(); this.projectId(); this.organizationId();
       untracked(() => {
+        if (!this.linkRead) { this.linkRead = true; readLinkedDevice(this.linkedDevice(), this.limits(), this.device, this.devicePicked); }
         if (this.tag() && !this.tags().includes(this.tag())) this.tag.set('');
         void this.load();
       });
@@ -282,7 +299,9 @@ export class RankTrackingMetrics {
   t(text: string) { return this.language() === 'tr' ? reviewedText(metricsTurkish, text) : text; }
 
   setTag(value: string) { if (value === '' || this.tags().includes(value)) { this.tag.set(value); void this.load(); } }
-  setDevice(value: string) { if (value === '' || this.limits().devices.includes(value)) { this.device.set(value); void this.load(); } }
+  setDevice(value: string) {
+    if (value === '' || this.limits().devices.includes(value)) { this.device.set(value); this.devicePicked.emit(value || null); void this.load(); }
+  }
 
   async load() {
     const generation = ++this.generation, project = this.projectId(), tag = this.tag() || undefined, device = this.device() || undefined;

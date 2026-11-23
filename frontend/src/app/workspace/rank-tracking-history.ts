@@ -143,6 +143,10 @@ export class RankTrackingHistory {
   readonly markets = input<Markets | null>(null);
   /** A picked keyword was deleted elsewhere: the page reads its keyword list again. */
   readonly changed = output<void>();
+  /** C23.1d: the keyword from the page link, applied on the first list when tracked; every change of the pick goes back. */
+  readonly linked = input<number | null>(null);
+  readonly picked = output<number | null>();
+  private linkRead = false;
   readonly selected = signal<number | null>(null);
   readonly loading = signal(false);
   readonly error = signal('');
@@ -156,11 +160,17 @@ export class RankTrackingHistory {
     effect(() => {
       const ids = this.keywords().map((item) => item.keyword_id);
       untracked(() => {
+        if (!this.linkRead) {
+          this.linkRead = true;
+          const linked = this.linked();
+          // A linked keyword is read like a pick (stored samples only); an untracked id is dropped from the address.
+          if (linked !== null) { if (ids.includes(linked)) this.selected.set(linked); else this.picked.emit(null); }
+        }
         const current = this.selected();
         if (current === null) return;
         const generation = ++this.generation;
         if (ids.includes(current)) { void this.load(current, generation); return; }
-        this.selected.set(null); this.data.set(null); this.loading.set(false);
+        this.selected.set(null); this.data.set(null); this.loading.set(false); this.picked.emit(null);
       });
     });
   }
@@ -174,8 +184,8 @@ export class RankTrackingHistory {
   pick(value: string) {
     const id = Number(value), generation = ++this.generation;
     this.error.set(''); this.data.set(null);
-    if (!this.keywords().some((item) => item.keyword_id === id)) { this.selected.set(null); this.loading.set(false); return; }
-    this.selected.set(id);
+    if (!this.keywords().some((item) => item.keyword_id === id)) { this.selected.set(null); this.loading.set(false); this.picked.emit(null); return; }
+    this.selected.set(id); this.picked.emit(id);
     void this.load(id, generation);
   }
 
@@ -187,7 +197,8 @@ export class RankTrackingHistory {
       if (generation !== this.generation || this.destroy.destroyed) return;
       if (result.status === 404) {
         // Clear the pick before the list reloads, so the refreshed list never re-reads the deleted keyword.
-        this.selected.set(null); this.error.set('This keyword is no longer tracked. The list has been refreshed.'); this.changed.emit();
+        this.selected.set(null); this.picked.emit(null);
+        this.error.set('This keyword is no longer tracked. The list has been refreshed.'); this.changed.emit();
         return;
       }
       const data = result.status === 200 ? readHistory(result.body, project, id) : null;

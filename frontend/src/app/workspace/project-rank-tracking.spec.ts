@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
@@ -180,11 +180,13 @@ async function setup(options: Options = {}) {
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
     { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable(),
       snapshot: { queryParamMap: convertToParamMap(options.query ?? {}) } } }] });
+  // C23.1d: the page writes its view into the address; the spy keeps the test router still.
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectRankTracking);
   fixture.detectChanges();
   await vi.waitFor(() => expect(api.projectRankTracking).toHaveBeenCalled());
   await settle(fixture);
-  return { api, fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+  return { api, fixture, navigate, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 async function settle(fixture: { detectChanges(): void }) {
   for (let index = 0; index < 5; index++) { await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); }
@@ -843,7 +845,7 @@ describe('RankTrackingHistory (C03.6f2 rank history chart)', () => {
   });
 
   it('refreshes the list once for a deleted keyword and rejects a malformed or foreign body', async () => {
-    const { root, fixture, api } = await setup();
+    const { root, fixture, api, navigate } = await setup();
     const rth = section(root);
     api.projectRankTrackingHistory.mockImplementationOnce(async () => ({ status: 404, body: {} as Body }));
     await choose(fixture, root, '1');
@@ -851,6 +853,9 @@ describe('RankTrackingHistory (C03.6f2 rank history chart)', () => {
     expect(api.projectRankTracking).toHaveBeenCalledTimes(2);
     expect(api.projectRankTrackingHistory).toHaveBeenCalledTimes(1);
     expect((rth.querySelector('#rth-keyword') as HTMLSelectElement).value).toBe('');
+    // C23.1d: the pick was linked, and the 404 takes it out of the address again.
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: expect.objectContaining({ history: null }) }));
 
     api.projectRankTrackingHistory.mockImplementationOnce(async () => ({ status: 200, body: historyBody({ project_id: 10 }) }));
     await choose(fixture, root, '1');
@@ -1254,5 +1259,72 @@ describe('RankTrackingImport (C03.6d2 Search Console and CSV import)', () => {  
     expect(api.bulkAddProjectTrackedKeywords).toHaveBeenCalledTimes(4);
     expect(root.querySelector('.rti [role="alert"]')).toBeNull();
     expect(text(root.querySelector('.rti caption'))).toBe('Result per keyword');
+  });
+});
+
+describe('ProjectRankTracking (C23.1d shareable links)', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const linkWrite = (queryParams: Record<string, string | null>) =>
+    expect.objectContaining({ queryParams, queryParamsHandling: 'merge', replaceUrl: true });
+  const value = (root: HTMLElement, id: string) => (root.querySelector(id) as HTMLSelectElement).value;
+  const KEYS = ['overview_device', 'volatility_device', 'history', 'serp'];
+
+  it('restores the linked devices and keywords with one read each and writes nothing', async () => {
+    const { api, root, navigate } = await setup({ query: { org: '7', overview_device: 'desktop', volatility_device: 'mobile', history: '2', serp: '2' } });
+    expect(api.projectRankTrackingMetrics).toHaveBeenCalledTimes(1);
+    expect(api.projectRankTrackingMetrics).toHaveBeenCalledWith(7, 9, undefined, 'desktop');
+    expect(api.projectRankTrackingVolatility).toHaveBeenCalledTimes(1);
+    expect(api.projectRankTrackingVolatility).toHaveBeenCalledWith(7, 9, undefined, 'mobile');
+    // D435: a linked keyword's history is read once, as a pick would (stored samples only).
+    expect(api.projectRankTrackingHistory).toHaveBeenCalledTimes(1);
+    expect(api.projectRankTrackingHistory).toHaveBeenCalledWith(7, 9, 2);
+    expect([value(root, '#rtm-device'), value(root, '#rtv-device'), value(root, '#rth-keyword'), value(root, '#rts-keyword')])
+      .toEqual(['desktop', 'mobile', '2', '2']);
+    expect(text(root.querySelector('.rts-when'))).toContain('16 Nov 2026');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('falls back on malformed, unserved or stale values without reading them and cleans the address', async () => {
+    const { api, root, navigate } = await setup({ settings: settingsBody({ limits: { ...limits, devices: ['desktop'] } }),
+      query: { overview_device: 'mobile', volatility_device: ['desktop', 'desktop'], history: '99', serp: '1', tag: 'Brand' } });
+    expect(api.projectRankTrackingMetrics).toHaveBeenCalledTimes(1);
+    expect(api.projectRankTrackingMetrics).toHaveBeenCalledWith(7, 9, undefined, undefined);
+    expect(api.projectRankTrackingVolatility).toHaveBeenCalledWith(7, 9, undefined, undefined);
+    expect(api.projectRankTrackingHistory).not.toHaveBeenCalled();
+    // A tag link is never read: tags are customer text.
+    expect([value(root, '#rtm-tag'), value(root, '#rtm-device'), value(root, '#rtv-device'), value(root, '#rth-keyword'), value(root, '#rts-keyword')])
+      .toEqual(['', '', '', '', '1']);
+    // The served devices lack `mobile`, keyword 99 is not tracked and keyword 1 is the SERP default: all leave the address.
+    expect(navigate).toHaveBeenCalled();
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ overview_device: null, volatility_device: null, history: null, serp: null }));
+  });
+
+  it('writes all four keys on each choice, leaves defaults and the tag out and follows the SERP keyword on screen', async () => {
+    const { api, fixture, root, navigate } = await setup();
+    expect(navigate).not.toHaveBeenCalled();
+    enter(fixture, root.querySelector('#rtm-device'), 'desktop', 'change'); await settle(fixture);
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ overview_device: 'desktop', volatility_device: null, history: null, serp: null }));
+    enter(fixture, root.querySelector('#rtm-tag'), 'Brand', 'change'); await settle(fixture);
+    expect(api.projectRankTrackingMetrics).toHaveBeenLastCalledWith(7, 9, 'Brand', 'desktop');
+    expect(navigate).toHaveBeenCalledTimes(1);
+    enter(fixture, root.querySelector('#rtv-device'), 'mobile', 'change'); await settle(fixture);
+    enter(fixture, root.querySelector('#rth-keyword'), '2', 'change'); await settle(fixture);
+    expect(api.projectRankTrackingHistory).toHaveBeenCalledWith(7, 9, 2);
+    enter(fixture, root.querySelector('#rts-keyword'), '2', 'change'); await settle(fixture);
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ overview_device: 'desktop', volatility_device: 'mobile', history: '2', serp: '2' }));
+    expect(navigate).toHaveBeenCalledTimes(4);
+
+    // A filtered reload without the chosen SERP keyword shows the first one, so the link drops it; it comes back with the keyword.
+    api.projectRankTrackingMetrics.mockResolvedValueOnce({ status: 200, body: metricsBody({}, { keywords: [metricRow(1)], filters: { tag: 'Brand', device: 'mobile' } }) });
+    enter(fixture, root.querySelector('#rtm-device'), 'mobile', 'change'); await settle(fixture);
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ overview_device: 'mobile', volatility_device: 'mobile', history: '2', serp: null }));
+    enter(fixture, root.querySelector('#rtm-device'), '', 'change'); await settle(fixture);
+    expect(value(root, '#rts-keyword')).toBe('2');
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ overview_device: null, volatility_device: 'mobile', history: '2', serp: '2' }));
+
+    enter(fixture, root.querySelector('#rts-keyword'), '1', 'change');
+    enter(fixture, root.querySelector('#rth-keyword'), '', 'change'); await settle(fixture);
+    expect(navigate).toHaveBeenLastCalledWith([], linkWrite({ overview_device: null, volatility_device: 'mobile', history: null, serp: null }));
+    for (const call of navigate.mock.calls) expect(Object.keys((call[1] as { queryParams: object }).queryParams).sort()).toEqual([...KEYS].sort());
   });
 });

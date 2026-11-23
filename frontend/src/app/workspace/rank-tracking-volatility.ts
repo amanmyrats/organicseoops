@@ -1,7 +1,8 @@
 import { reviewedText } from '../translation-review';
-import { Component, DestroyRef, computed, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import type { Limits, Markets, TrackedKeyword } from './project-rank-tracking';
+import { readLinkedDevice } from './rank-tracking-metrics';
 
 /** C21.1 response (`serp_volatility.compute` + `project_id` and `filters`); distances are strings with 3 decimals. */
 export type VolatilityPair = { from_period: string; to_period: string; days_apart: number; distance: string | null; edits: number | null;
@@ -122,6 +123,10 @@ export class RankTrackingVolatility {
   readonly keywords = input<TrackedKeyword[]>([]);
   readonly markets = input<Markets | null>(null);
   readonly limits = input.required<Limits>();
+  /** C23.1d: the device from the page link; the page owns the address, so a choice goes back as an output. */
+  readonly linkedDevice = input<string | null>(null);
+  readonly devicePicked = output<string | null>();
+  private linkRead = false;
   readonly tag = signal('');
   readonly device = signal('');
   readonly loading = signal(false);
@@ -139,6 +144,7 @@ export class RankTrackingVolatility {
     effect(() => {
       this.keywords(); this.projectId(); this.organizationId();
       untracked(() => {
+        if (!this.linkRead) { this.linkRead = true; readLinkedDevice(this.linkedDevice(), this.limits(), this.device, this.devicePicked); }
         if (this.tag() && !this.tags().includes(this.tag())) this.tag.set('');
         void this.load();
       });
@@ -152,7 +158,9 @@ export class RankTrackingVolatility {
   }
 
   setTag(value: string) { if (value === '' || this.tags().includes(value)) { this.tag.set(value); void this.load(); } }
-  setDevice(value: string) { if (value === '' || this.limits().devices.includes(value)) { this.device.set(value); void this.load(); } }
+  setDevice(value: string) {
+    if (value === '' || this.limits().devices.includes(value)) { this.device.set(value); this.devicePicked.emit(value || null); void this.load(); }
+  }
 
   async load() {
     const generation = ++this.generation, project = this.projectId(), tag = this.tag() || undefined, device = this.device() || undefined;
