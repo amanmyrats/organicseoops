@@ -48,6 +48,10 @@ describe('Private comparable API history', () => {
     const { harness, component } = await screen({ status: 200, body: { language, current_ui_language: 'en', current_email_language: 'en' } }); const text = harness.routeNativeElement!.textContent!;
     expect(TestBed.inject(Title).getTitle()).toBe(language === 'tr' ? 'Özel karşılaştırılabilir API gözlem geçmişi — OrganicSEOOps' : 'Private comparable API observation history — OrganicSEOOps');
     expect(text).toContain('requested model, returned model, max output tokens, entity context sha256');
+    // C24.1c: this page's dated method banner (competitor names in the review context), in the page language, and only that one.
+    const notices = harness.routeNativeElement!.querySelectorAll('aside.method-notice');
+    expect(notices.length).toBe(1); expect(notices[0].getAttribute('lang')).toBe(language);
+    expect(notices[0].textContent).toContain(language === 'tr' ? 'Rakip marka adları' : 'Competitor brand names');
     expect(text).toContain((language === 'tr' ? 'Özgün toplama ' : 'Original collection ') + '2026-09-30T10:01:00Z'); expect(text).toContain((language === 'tr' ? 'Son insan incelemesi ' : 'Latest human review ') + '2026-10-01T11:00:00Z');
     expect(text).toContain(language === 'tr' ? 'Geçmiş sayfası grupları oran paydaları değildir' : 'History-page groups are not rate denominators'); expect(text).toContain(language === 'tr' ? 'kullanılamıyor; sıfır değildir' : 'unavailable, not zero');
     expect(harness.routeNativeElement!.querySelector('a[href="/app/visibility-samples/7/9/8"]')).not.toBeNull();

@@ -6,6 +6,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { TrackSuggestion, readTrackSuggestion } from './keyword-handoff';
+import { MethodNoticeBanner } from './method-notice';
 import { RankTrackingAlerts } from './rank-tracking-alerts';
 import { RankTrackingCampaign } from './rank-tracking-campaign';
 import { RankTrackingHistory } from './rank-tracking-history';
@@ -33,7 +34,7 @@ const LINK_DEVICES = ['desktop', 'mobile'];
 
 @Component({
   selector: 'app-project-rank-tracking',
-  imports: [RouterLink, RankTrackingCampaign, UsageForecast, RankTrackingMetrics, RankTrackingVolatility, RankTrackingHistory, RankTrackingAlerts, RankTrackingKeywords, RankTrackingImport],
+  imports: [RouterLink, RankTrackingCampaign, UsageForecast, RankTrackingMetrics, RankTrackingVolatility, RankTrackingHistory, RankTrackingAlerts, RankTrackingKeywords, RankTrackingImport, MethodNoticeBanner],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="rt-title">
       <header class="page-header">
@@ -42,6 +43,7 @@ const LINK_DEVICES = ['desktop', 'mobile'];
         <h1 id="rt-title" tabindex="-1">{{ t("Rank tracking") }}</h1>
         <p class="lead">{{ t("Track chosen keywords with repeated paid search result samples on a schedule you set, under a monthly budget cap. Each sample is the returned top 10 for one market and device, not a universal rank.") }}</p>
       </header>
+      <app-method-notice segment="rank-tracking" [language]="uiLanguage()" />
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (loading()) {
         <div class="stack" aria-hidden="true"><span class="skeleton skeleton-title"></span><span class="skeleton skeleton-text"></span><span class="skeleton skeleton-short"></span></div>

@@ -217,6 +217,9 @@ describe('Site health page', () => {
     const { api, root } = await setup();
     expect(api.projectSiteHealth).toHaveBeenCalledWith(7, 9);
     expect(api.projectSiteHealthDetail).toHaveBeenCalledExactlyOnceWith(7, 9, 12);
+    // C24.1c: this page's dated method banner (the method version), and only that one.
+    expect(root.querySelectorAll('aside.method-notice').length).toBe(1);
+    expect(text(root.querySelector('aside.method-notice'))).toContain('site-health-v1');
     const score = root.querySelector('.sh-score')!;
     expect(score.classList).toContain('band-good');
     expect(text(score.querySelector('.sh-score-value'))).toBe('72/ 100');

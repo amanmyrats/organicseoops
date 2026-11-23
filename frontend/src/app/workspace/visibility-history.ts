@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
+import { MethodNoticeBanner } from './method-notice';
 import { VisibilityCompare } from './visibility-compare';
 
 type Observation = { id: number; project_id: number; comparison_key: string; context: Record<string, unknown>;
@@ -69,7 +70,7 @@ const visibilityHistoryTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-visibility-history', imports: [RouterLink, VisibilityCompare],
+  selector: 'app-visibility-history', imports: [RouterLink, VisibilityCompare, MethodNoticeBanner],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="history-title">
       <h1 id="history-title">{{ t("AI answer history") }}</h1>
@@ -78,6 +79,7 @@ const visibilityHistoryTurkish: Record<string, string> = {
         <a [routerLink]="['/app/visibility-samples', organizationId, projectId]">{{ t("Samples and exact-methodology rates") }}</a> ·
         <a [routerLink]="['/app/visibility-discoverability', organizationId, projectId]">{{ t("Source-supported discoverability proposals") }}</a> ·
         <a [routerLink]="['/app/visibility-manual', organizationId, projectId]">{{ t("Separate human reports and denominators") }}</a></p>
+      <app-method-notice segment="ai-visibility" [language]="uiLanguage()" />
       <p>{{ t("Native API samples are not consumer ChatGPT sessions, global share, visits or causal improvement. Changed prompt, model, account, token ceiling or entity-review context creates a different comparison group. History-page groups are not rate denominators. Inspect sample evidence for exact-methodology eligible IDs, numerators and denominators.") }}</p>
       @if (loading()) { <p role="status" class="is-loading">{{ t("Loading private observation page.") }}</p> }
       @if (error()) { <p role="alert" [attr.lang]="t(error()) === error() ? 'en' : uiLanguage()">{{ t(error()) }}</p> }

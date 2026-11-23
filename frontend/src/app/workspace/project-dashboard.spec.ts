@@ -167,6 +167,22 @@ describe('Project dashboard site health tile', () => {
   });
 });
 
+describe('Project dashboard "What\'s new" card (C24.1d)', () => {
+  beforeEach(() => localStorage.removeItem('organicseoops.whats-new-dismissed'));
+  afterEach(() => { vi.restoreAllMocks(); localStorage.removeItem('organicseoops.whats-new-dismissed'); });
+
+  it('shows the card in the page language and keeps a dismissal for the next visit', async () => {
+    const { root } = await setup({ language: 'tr' });
+    const card = root.querySelector('app-whats-new section');
+    expect(card?.getAttribute('lang')).toBe('tr');
+    expect(text(card?.querySelector('h2'))).toBe('Yenilikler');
+    (card!.querySelector('li button') as HTMLButtonElement).click();
+    TestBed.resetTestingModule();
+    const next = await setup();
+    expect(next.root.querySelectorAll('app-whats-new li').length).toBe(2);
+  });
+});
+
 describe('Project dashboard shareable filters (C23.1)', () => {
   afterEach(() => vi.restoreAllMocks());
   const review = (priority: string) => ({ priority, estimated_effort: 'low', business_relevance: 'high', review_reason: 'Checked' });

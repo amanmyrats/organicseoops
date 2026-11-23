@@ -211,6 +211,9 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
     expect(api.projectRankTracking).toHaveBeenCalledWith(7, 9);
     expect(api.projectRankTrackingCostPreview).toHaveBeenCalledWith(7, 9, undefined, undefined);
     expect(text(root.querySelector('h1'))).toBe('Rank tracking');
+    // C24.1c: this page's dated method banner (the device split), and only that one.
+    expect(Array.from(root.querySelectorAll('aside.method-notice')).map(text)).toEqual([expect.stringContaining('since Nov 16, 2026')]);
+    expect(text(root.querySelector('aside.method-notice'))).toContain('Desktop and mobile are tracked as separate series');
     expect(text(root.querySelector('.rtc-state'))).toContain('On');
     expect(text(root.querySelector('.rtc-state'))).toContain('Weekly · cap USD 25 per month');
     expect(text(root)).toContain('switched on by another member');

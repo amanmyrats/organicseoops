@@ -10,6 +10,7 @@ import { environment } from '../../environments/environment';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { BAND_LABELS, pick } from './site-health-copy';
 import { SetupCard } from './setup-card';
+import { WhatsNewCard } from './whats-new';
 import { buildSetupSteps, canReadVerifications, SetupRaw, SetupStep } from './setup-progress';
 
 type Source = { id: number; provider: string; state: string; scope_current: boolean; data_status?: string;
@@ -57,7 +58,7 @@ export function readHealth(body: Record<string, unknown>, project: number): Heal
 
 @Component({
   selector: 'app-project-dashboard',
-  imports: [RouterLink, SearchPerformance, SetupCard],
+  imports: [RouterLink, SearchPerformance, SetupCard, WhatsNewCard],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="dashboard-title">
       <h1 id="dashboard-title">{{ t("Dashboard") }}</h1>
@@ -70,6 +71,7 @@ export function readHealth(body: Record<string, unknown>, project: number): Heal
         <p class="dash-access-note">{{ t("Trial expiry or read-only access is not evidence deletion or a reason to start new paid work.") }}</p>
         @if (accessError()) { <p role="alert" class="alert alert-warning">{{ t("Entitlement state unavailable; do not assume this project can launch work.") }}</p> }
         <app-setup-card [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()" [steps]="setupSteps()" />
+        <app-whats-new [language]="uiLanguage()" />
         <ul class="metric-grid dash-metrics" [attr.aria-label]="t('Project at a glance')">
           <li class="metric-tile"><span class="metric-label">{{ t("Current sources") }}</span>
             <span class="metric-value">{{ sourceError() ? '—' : currentSourceCount() + ' / ' + sources().length }}</span>

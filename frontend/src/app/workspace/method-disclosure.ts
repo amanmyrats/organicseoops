@@ -10,6 +10,73 @@ export type MethodEntry = { en: MethodCopy; tr: MethodCopy };
 /** Date the copy below was last checked against the code. Update it whenever any entry changes. */
 export const METHOD_REVIEWED = '2026-11-23';
 
+/** Pages that can carry a dated method banner (C24.1c); a notice is shown only on its own page. */
+export type NoticeSegment = 'site-health' | 'rank-tracking' | 'ai-visibility';
+export type MethodNotice = { segment: NoticeSegment; since: string; en: string; tr: string };
+
+/**
+ * Dated notices for method changes (C24.1c). Each entry says what changed, since when (the ISO date the change was
+ * made in this product, taken from the runner log) and what that means for older figures. Add an entry only when a
+ * method change makes older and newer figures differ; it is never fetched and carries no price or promise.
+ */
+export const METHOD_NOTICES: readonly MethodNotice[] = [
+  {
+    segment: 'site-health', since: '2026-11-16',
+    en: 'Scores use the method version site-health-v1 (formula and weights below). A score from any other method version would not be comparable with these and is never mixed into this trend or a crawl comparison.',
+    tr: 'Puanlar site-health-v1 yöntem sürümünü kullanır (formül ve ağırlıklar aşağıdadır). Başka bir yöntem sürümüyle hesaplanmış puan bunlarla karşılaştırılamaz ve bu eğilime ya da tarama karşılaştırmasına hiçbir zaman karıştırılmaz.',
+  },
+  {
+    segment: 'rank-tracking', since: '2026-11-16',
+    en: 'Desktop and mobile are tracked as separate series: the same keyword on two devices is two rows with their own samples. Positions from different devices, markets or languages are not comparable and are never combined.',
+    tr: 'Masaüstü ve mobil ayrı seriler olarak izlenir: iki cihazdaki aynı anahtar kelime, kendi örnekleri olan iki satırdır. Farklı cihaz, pazar veya dillerdeki konumlar karşılaştırılamaz ve hiçbir zaman birleştirilmez.',
+  },
+  {
+    segment: 'ai-visibility', since: '2026-11-17',
+    en: 'Competitor brand names are now part of the entity-review context. A review made with names configured belongs to a different comparison group than one made without them, so rates from before and after are not directly comparable.',
+    tr: 'Rakip marka adları artık varlık incelemesi bağlamının parçasıdır. Adlar yapılandırılmışken yapılan bir inceleme, adlar olmadan yapılandan farklı bir karşılaştırma grubuna girer; bu yüzden öncesi ve sonrasının oranları doğrudan karşılaştırılamaz.',
+  },
+];
+
+/** The notices for one page, newest first. */
+export function noticesFor(segment: NoticeSegment): MethodNotice[] {
+  return METHOD_NOTICES.filter((notice) => notice.segment === segment).sort((a, b) => b.since.localeCompare(a.since));
+}
+
+/** One "What's new" entry (C24.1d): a stable `id` (the dismissal key), the ISO day it shipped and EN/TR text. */
+export type WhatsNewEntry = { id: string; since: string; en: string; tr: string };
+
+/**
+ * Product changes people can see, newest first on screen (C24.1d). Static copy, never fetched. Each entry says only
+ * what the code does, with the ISO day taken from the runner log, and carries no price, promise or outcome claim.
+ * Never reuse an `id`: a dismissed id stays dismissed in that browser.
+ */
+export const WHATS_NEW: readonly WhatsNewEntry[] = [
+  {
+    id: 'shareable-views', since: '2026-11-23',
+    en: 'The filters and comparisons you pick on Site health, backlinks, rank tracking, crawl statistics and the dashboard are now kept in the page address. Copy the address to reopen the same view; a link never carries free text.',
+    tr: 'Site sağlığı, geri bağlantılar, sıralama takibi, tarama istatistikleri ve panoda seçtiğiniz filtreler ve karşılaştırmalar artık sayfa adresinde tutulur. Aynı görünümü yeniden açmak için adresi kopyalayın; bağlantı hiçbir zaman serbest metin taşımaz.',
+  },
+  {
+    id: 'data-summaries', since: '2026-11-23',
+    en: 'Search performance, the Site health score trend, the issue histories and rank history now have a “Data summary”: a short trend sentence and a table of the plotted values, for reading the numbers without the chart.',
+    tr: 'Arama performansı, Site sağlığı puan eğilimi, sorun geçmişleri ve sıralama geçmişinde artık bir “Veri özeti” var: kısa bir eğilim cümlesi ve çizilen değerlerin tablosu; sayıları grafik olmadan okumak için.',
+  },
+  {
+    id: 'method-panels', since: '2026-11-23',
+    en: 'Every project section now has a closed “How it works” panel under its tabs: what the section measures, where its data comes from and what its limits are. Pages whose method changed also show a dated note.',
+    tr: 'Her proje bölümünün sekmelerinin altında artık kapalı bir “Nasıl çalışır” paneli var: bölümün neyi ölçtüğü, verilerin nereden geldiği ve sınırları. Yöntemi değişen sayfalar ayrıca tarihli bir not gösterir.',
+  },
+];
+
+/** The most entries the card lists at once; older ones stay in the list for a later release to retire. */
+export const WHATS_NEW_SHOWN = 3;
+
+/** Entries not yet dismissed in this browser, newest first (ties keep list order), at most `WHATS_NEW_SHOWN`. */
+export function visibleWhatsNew(dismissed: readonly string[]): WhatsNewEntry[] {
+  return WHATS_NEW.filter((entry) => !dismissed.includes(entry.id))
+    .sort((a, b) => b.since.localeCompare(a.since)).slice(0, WHATS_NEW_SHOWN);
+}
+
 export const sectionMethod: Readonly<Record<string, MethodEntry>> = {
   overview: {
     en: {

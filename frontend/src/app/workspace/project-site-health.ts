@@ -11,6 +11,7 @@ import { AREA_LABELS, AREA_NOT_IN_CRAWL, BAND_LABELS, EVIDENCE_CHECKS, ISSUE_COP
 import { CrawlOption, CrawlPagesCompare, PagesLink } from './crawl-pages-compare';
 import { CustomRow, SiteHealthCustomIssues, isCustomRow } from './site-health-custom-issues';
 import { DataSummary } from './data-summary';
+import { MethodNoticeBanner } from './method-notice';
 import { History, SPARK_HEIGHT, SPARK_WIDTH, historyTable, sparkline } from './site-health-spark';
 
 const METHOD = 'site-health-v1';
@@ -60,7 +61,7 @@ export { sparkline } from './site-health-spark';
 
 @Component({
   selector: 'app-project-site-health',
-  imports: [RouterLink, SiteHealthCustomIssues, CrawlPagesCompare, DataSummary],
+  imports: [RouterLink, SiteHealthCustomIssues, CrawlPagesCompare, DataSummary, MethodNoticeBanner],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="sh-title">
       <header class="page-header">
@@ -69,6 +70,7 @@ export { sparkline } from './site-health-spark';
         <h1 id="sh-title">{{ t("Site health") }}</h1>
         <p class="lead">{{ t("One score per crawl, from the pages that crawl evaluated, with every issue, why it matters and how to fix it. The formula is open below.") }}</p>
       </header>
+      <app-method-notice segment="site-health" [language]="uiLanguage()" />
       @if (error()) { <p role="alert">{{ t(error()) }}</p> }
       @if (message()) { <p role="status" class="alert alert-success">{{ t(message()) }}</p> }
       @if (loading()) {
