@@ -274,7 +274,11 @@ CLAUDE_ARGS=(
     "Bash(A11Y_CHANNEL=* npm *)" "Bash(python3 -m py_compile *)"
     "Bash(scripts/agent-cron.sh pause*)" "Bash(./scripts/agent-cron.sh pause*)"
     "Bash(git status*)" "Bash(git diff*)" "Bash(git log*)" "Bash(git show*)"
-  --disallowedTools "AskUserQuestion" "Bash(git commit*)" "Bash(git push*)" "Bash(git reset*)"
+  # Bare tool names remove the tool from the session, schema included (~15K tokens per request);
+  # runners never use these and don't-ask mode would deny them anyway. Skills stay: runners call
+  # the remember skill for context handoffs.
+  --disallowedTools "AskUserQuestion" "Artifact" "Workflow" "ScheduleWakeup" "SendFeedback"
+    "ReportFindings" "ListAgents" "Bash(git commit*)" "Bash(git push*)" "Bash(git reset*)"
     "Bash(git checkout*)" "Bash(git switch*)" "Bash(git restore*)" "Bash(git stash*)" "Bash(rm -rf*)"
     "Bash(ssh *)" "Bash(gh *)" "Bash(curl *)" "Bash(./backend-dev.sh down*)"
     "Read(./.credentials/**)" "Read(./backend/.env*)" "Read(./.env)" "Read(./.env.check-*)"
