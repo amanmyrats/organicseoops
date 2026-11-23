@@ -256,6 +256,136 @@ class ProjectReadApiTests(TransactionTestCase):
         self.assertIsNotNone(ProjectReadToken.objects.get(pk=live.pk).revoked_at)
         self.assertEqual(self.read(path, live_token).status_code, 401)
 
+    def mcp(self, token, message, client=None, **headers):
+        """POST one MCP message the way a Streamable HTTP client does (CSRF checks on, as for a browser session)."""
+        extra = {"HTTP_ACCEPT": "application/json, text/event-stream", **headers}
+        if token is not None:
+            extra["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        data = message if isinstance(message, str) else json.dumps(message)
+        return (client or Client(enforce_csrf_checks=True)).post(
+            "/api/read/v1/mcp/", data=data, content_type=extra.pop("content_type", "application/json"), **extra)
+
+    def rpc(self, token, method, params=None, message_id=1):
+        message = {"jsonrpc": "2.0", "id": message_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        response = self.mcp(token, message)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()["jsonrpc"], response.json()["id"]), ("2.0", message_id))
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertNotIn("Mcp-Session-Id", response)
+        self.assertFalse(response.cookies)
+        return response.json()
+
+    def test_mcp_transport_initialize_and_tools_list_match_the_resource_table(self):
+        from .read_mcp import LATEST_PROTOCOL_VERSION, TOOLS, path_arguments
+        from .read_api import RESOURCES
+        _row, token = self.issued()
+        initialize = {"protocolVersion": "2025-06-18", "capabilities": {},
+                      "clientInfo": {"name": "test-client", "version": "1"}}
+        # No bearer, a bad one, or only a logged-in session: one 401 with a Bearer challenge.
+        session = self.client_for(self.owner)
+        for presented, client in ((None, None), (token[:-1], None), (None, session)):
+            denied = self.mcp(presented, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize},
+                              client=client)
+            self.assertEqual((denied.status_code, denied.json()), (401, {"errors": [{"code": "token_unavailable"}]}))
+            self.assertIn("Bearer", denied["WWW-Authenticate"])
+        # Stateless JSON mode: no SSE stream on GET and no session to DELETE.
+        for method in ("get", "delete"):
+            response = getattr(Client(), method)("/api/read/v1/mcp/", HTTP_AUTHORIZATION=f"Bearer {token}")
+            self.assertEqual((response.status_code, response["Allow"]), (405, "POST"), method)
+        # Version negotiation: a supported version is echoed, an unknown one gets the latest.
+        result = self.rpc(token, "initialize", initialize)["result"]
+        self.assertEqual((result["protocolVersion"], result["capabilities"], result["serverInfo"]["name"]),
+                         ("2025-06-18", {"tools": {"listChanged": False}}, "organicseoops-read"))
+        self.assertEqual(self.rpc(token, "initialize", {**initialize, "protocolVersion": "1999-01-01"})["result"][
+            "protocolVersion"], LATEST_PROTOCOL_VERSION)
+        self.assertEqual(self.rpc(token, "ping")["result"], {})
+        # Notifications get 202 with no body.
+        accepted = self.mcp(token, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertEqual((accepted.status_code, accepted.content), (202, b""))
+        # Transport and JSON-RPC refusals.
+        message = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+        self.assertEqual(self.mcp(token, message, HTTP_ACCEPT="application/json").status_code, 406)
+        self.assertEqual(self.mcp(token, message, content_type="text/plain").status_code, 415)
+        self.assertEqual(self.mcp(token, "{not json").json()["error"]["code"], -32700)
+        self.assertEqual(self.mcp(token, [message]).json()["error"]["code"], -32600)
+        self.assertEqual(self.mcp(token, {**message, "id": True}).status_code, 400)
+        self.assertEqual(self.mcp(token, message, HTTP_MCP_PROTOCOL_VERSION="1999-01-01").status_code, 400)
+        self.assertEqual(self.mcp(token, message, HTTP_MCP_PROTOCOL_VERSION="2025-11-25").status_code, 200)
+        self.assertEqual(self.rpc(token, "resources/list")["error"]["code"], -32601)
+        # tools/list maps 1:1 to the read API resource table, with exactly its allowed keys and path ids.
+        tools = self.rpc(token, "tools/list")["result"]["tools"]
+        self.assertEqual(sorted(TOOLS.values()), sorted(RESOURCES))
+        self.assertEqual(len(tools), len(RESOURCES))
+        for tool in tools:
+            resource = TOOLS[tool["name"]]
+            self.assertEqual(set(tool["inputSchema"]["properties"]),
+                             set(RESOURCES[resource][1]) | set(path_arguments(resource)), resource)
+            self.assertTrue(set(path_arguments(resource)) <= set(tool["inputSchema"].get("required", [])), resource)
+            self.assertEqual((tool["inputSchema"]["type"], tool["annotations"]["readOnlyHint"]), ("object", True))
+
+    def test_mcp_tool_calls_read_the_token_project_only_and_never_write(self):
+        from django.core.exceptions import PermissionDenied
+        from .models import SiteHealthSnapshot
+        from .read_api import serve_resource
+        row, token = self.issued()
+        keyword, _action, connection = self.stored_rows(self.project, self.owner)
+        stranger, foreign_project, foreign_snapshot = self.foreign()
+        foreign_keyword, _foreign_action, foreign_connection = self.stored_rows(foreign_project, stranger)
+        before = (SiteHealthSnapshot.objects.count(), JobRun.objects.count(), ActionReview.objects.count())
+
+        def call(name, arguments=None):
+            params = {"name": name} if arguments is None else {"name": name, "arguments": arguments}
+            return self.rpc(token, "tools/call", params)
+
+        def ok(name, arguments=None):
+            result = call(name, arguments)["result"]
+            self.assertNotIn("isError", result, (name, result))
+            data = json.loads(result["content"][0]["text"])
+            self.assertEqual((result["content"][0]["type"], data["project_id"]), ("text", self.project.pk), name)
+            return data
+
+        def failed(name, arguments=None):
+            result = call(name, arguments)["result"]
+            self.assertIs(result["isError"], True, (name, arguments))
+            return result["content"][0]["text"]
+
+        summary = ok("project")
+        self.assertEqual(summary["search_console_sources"][0]["connection_id"], connection.pk)
+        crawl = self.snapshot.crawl_run_id
+        self.assertEqual([item["crawl_run_id"] for item in ok("site_health")["snapshots"]], [crawl])
+        ok("site_health_detail", {"crawl_run_id": crawl})
+        self.assertEqual([item["keyword_id"] for item in ok("rank_tracking")["keywords"]], [keyword.pk])
+        ok("rank_tracking_metrics", {"device": "desktop"})
+        ok("rank_tracking_history", {"keyword_id": keyword.pk})
+        ok("actions")
+        ok("crawl_statistics", {"crawl": crawl})
+        ok("search_performance", {"connection_id": connection.pk, "days": 28})
+        # Another project's ids are not found through this token.
+        self.assertIn("HTTP 404", failed("site_health_detail", {"crawl_run_id": foreign_snapshot.crawl_run_id}))
+        self.assertIn("HTTP 404", failed("rank_tracking_history", {"keyword_id": foreign_keyword.pk}))
+        self.assertIn("HTTP 404", failed("search_performance", {"connection_id": foreign_connection.pk}))
+        self.assertIn("HTTP 404", failed("crawl_statistics", {"crawl": foreign_snapshot.crawl_run_id}))
+        self.assertIn("HTTP 404", failed("site_health_compare", {"base": foreign_snapshot.crawl_run_id,
+                                                                 "target": crawl}))
+        # Arguments must match the input schema exactly; an unknown tool is a protocol error.
+        for name, arguments in (("project", {"project_id": self.project.pk}), ("site_health_detail", {}),
+                                ("site_health_detail", {"crawl_run_id": str(crawl)}),
+                                ("rank_tracking_metrics", {"device": "tablet"}),
+                                ("search_performance", {"connection_id": connection.pk, "days": 30}),
+                                ("actions", ["x"])):
+            failed(name, arguments)
+        self.assertEqual(call("delete_project")["error"]["code"], -32602)
+        # Nothing was built, queued or changed by any call; the shared reader refuses a non-GET request.
+        self.assertEqual((SiteHealthSnapshot.objects.count(), JobRun.objects.count(), ActionReview.objects.count()),
+                         before)
+        with self.assertRaises(PermissionDenied):
+            serve_resource(RequestFactory().post("/api/read/v1/mcp/"), row, "site-health")
+        # A demoted creator stops the token for MCP too.
+        OrganizationMembership.objects.filter(user=self.owner).update(role=MembershipRole.MEMBER)
+        self.assertEqual(self.mcp(token, {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}).status_code, 401)
+
     def test_tokens_are_exported_without_secret_fields_and_erased_with_their_own_organization_only(self):
         from tenancy.customer_export import project_customer_rows
         from tenancy.deletion import (delete_customer_database_records, prepare_customer_data_deletion,

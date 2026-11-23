@@ -93,6 +93,7 @@ from .bot_log_api import project_bot_logs
 from .bot_log_ingest_api import project_bot_log_ingest_credential_revoke, project_bot_log_ingest_credentials
 from .bot_log_push import bot_log_push
 from .read_api import project_read_token_revoke, project_read_tokens, read_resource
+from .read_mcp import read_mcp
 from .authority_api import project_authority_prospects
 from .authority_links_api import project_authority_links
 from .authority_link_collection_api import project_static_destination_candidate, project_static_link_comparison, project_static_link_sources, project_static_mention_candidates
@@ -388,6 +389,8 @@ urlpatterns = [
          name="read-api-crawl-statistics"),
     path("read/v1/search-performance/<int:connection_id>/", read_resource, {"resource": "search-performance"},
          name="read-api-search-performance"),
+    # C26.1c: the same resources as read-only MCP tools (stateless Streamable HTTP, JSON responses).
+    path("read/v1/mcp/", read_mcp, name="read-api-mcp"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-discoverability/", project_visibility_discoverability, name="project-visibility-discoverability"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/", project_visibility_history, name="project-visibility-history"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/compare/", project_visibility_compare, name="project-visibility-compare"),

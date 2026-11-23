@@ -38,7 +38,8 @@ MANAGE_RATE_ACTION = "project_read_token"
 
 # resource name -> (reused GET view or None for the built-in project summary, allowed query keys, path).
 # C26.1b: each added view was checked to read stored rows only (no snapshot build, job, write or provider call).
-# Their POST branches are unreachable here because `read_resource` is GET-only.
+# Their POST branches are unreachable: `read_resource` is GET-only, MCP tool calls (C26.1c) build a fresh GET request,
+# and `serve_resource` refuses any other method.
 RESOURCES = {
     "project": (None, frozenset(), "/api/read/v1/project/"),
     "site-health": (project_site_health, frozenset({"segment"}), "/api/read/v1/site-health/"),
@@ -146,18 +147,37 @@ def _read_error(code, status):
     return _read_response({"errors": [{"code": code}]}, status)
 
 
-@require_GET
-def read_resource(request, resource, **kwargs):
-    view, allowed, _path = RESOURCES[resource]
+def bearer_token_row(request):
+    """(token row, None) for a valid bearer within the rate limit, else (None, the 401/429 response).
+
+    Shared by the REST read API and the C26.1c MCP endpoint, one rate budget per token for both.
+    """
     header = request.headers.get("Authorization", "")
     try:
         # One indistinguishable denial for a missing, malformed, unknown, expired, revoked or no-longer-authorized
         # token; the session user of a logged-in browser is never consulted.
         row = authenticate(header[len("Bearer "):] if header.startswith("Bearer ") else None)
     except PermissionDenied:
-        return _read_error("token_unavailable", HTTPStatus.UNAUTHORIZED)
+        return None, _read_error("token_unavailable", HTTPStatus.UNAUTHORIZED)
     if not ratelimit.consume(request, action=RATE_ACTION, key=f"read-token:{row.pk}"):
-        return _read_error("rate_limited", HTTPStatus.TOO_MANY_REQUESTS)
+        return None, _read_error("rate_limited", HTTPStatus.TOO_MANY_REQUESTS)
+    return row, None
+
+
+@require_GET
+def read_resource(request, resource, **kwargs):
+    row, error = bearer_token_row(request)
+    if error:
+        return error
+    return serve_resource(request, row, resource, **kwargs)
+
+
+def serve_resource(request, row, resource, **kwargs):
+    """One `RESOURCES` read for an authenticated token row. `request` must be a GET request (C26.1c builds a fresh
+    one per tool call), so the reused views' POST branches are never reached."""
+    if request.method != "GET":
+        raise PermissionDenied("Read resources are GET-only.")
+    view, allowed, _path = RESOURCES[resource]
     if set(request.GET) - allowed:
         return _read_error("unsupported_query_parameter", HTTPStatus.BAD_REQUEST)
     project = row.project
