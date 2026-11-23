@@ -284,6 +284,7 @@ class AccountApiStub {
   leftOrganizations: number[] = [];
   projectsHandler?: (organizationId: number) => Promise<ApiResult>;
   organizationsHandler?: () => Promise<ApiResult>;
+  projectOrganizerHandler?: (organizationId: number) => Promise<ApiResult>;
   teamHandler?: (organizationId: number) => Promise<ApiResult>;
   sessionResult: ApiResult = { status: 200, body: { data: [
     { id: 1, user_agent: 'Current browser', ip: '127.0.0.1', created_at: 1, is_current: true },
@@ -637,6 +638,10 @@ class AccountApiStub {
   }
   projects(organizationId: number) {
     return this.projectsHandler ? this.projectsHandler(organizationId) : Promise.resolve(this.projectsResult);
+  }
+  // Opt-in (C23.1d2): without a handler the overview keeps its old "organizer unavailable" path.
+  projectOrganizer(organizationId: number): Promise<ApiResult> {
+    return this.projectOrganizerHandler ? this.projectOrganizerHandler(organizationId) : Promise.reject(new Error('not stubbed'));
   }
   team(organizationId: number) {
     return this.teamHandler ? this.teamHandler(organizationId) : Promise.resolve(this.teamResult);
@@ -2724,6 +2729,41 @@ describe('public/account/app route boundaries', () => {
     expect(element.textContent).not.toContain(tr ? 'elle yapılan eylem kaydı yok' : 'No manual action is recorded');
     await harness.navigateByUrl('/app/actions/7/10'); await harness.fixture.whenStable(); harness.fixture.detectChanges();
     expect(component.assignedToMe()).toBe(false);
+  });
+
+  it('keeps the assigned-to-me filter in the address as mine=1 only (C23.1d2)', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    const row = (id: string, review: number, assignee: number | null) => ({ action_id: id, action_review_id: review,
+      revision: 2, state: 'accepted', action_kind: 'refresh', source_type: 'intent', source_id: 91, source_current: true,
+      affected_urls: ['https://example.invalid/page'], assignee_id: assignee,
+      acceptance_criteria: `Criteria ${review}.`, reason: 'Owner approved this action.',
+      change_summary: '', verification_note: '', outcome_note: '', implemented_at: null,
+      verified_at: null, outcome_reviewed_at: null, execution: 'human_only_no_website_change' });
+    api.actionRows = [row('a64070a5-91a1-4198-9556-651ab00c1201', 501, 7), row('a64070a5-91a1-4198-9556-651ab00c1202', 502, 8)];
+    const router = TestBed.inject(Router);
+    const harness = await RouterTestingHarness.create('/app/actions/7/9?mine=1');
+    await harness.fixture.whenStable(); harness.fixture.detectChanges();
+    const element = harness.routeNativeElement!;
+    const filter = () => element.querySelector<HTMLInputElement>('#actions-assigned-to-me')!;
+    const shown = () => element.querySelectorAll('ul[aria-label] > li').length;
+    const settle = async () => { await harness.fixture.whenStable(); harness.fixture.detectChanges(); };
+    // An opened link restores the filter without writing anything.
+    expect(filter().checked).toBe(true);
+    expect(shown()).toBe(1);
+    expect(router.url).toBe('/app/actions/7/9?mine=1');
+    filter().checked = false; filter().dispatchEvent(new Event('change')); await settle();
+    expect(shown()).toBe(2);
+    expect(router.url).toBe('/app/actions/7/9');
+    filter().checked = true; filter().dispatchEvent(new Event('change')); await settle();
+    expect(router.url).toBe('/app/actions/7/9?mine=1');
+    // A malformed or repeated value falls back to all actions; a project switch reads the new address.
+    const component = harness.routeDebugElement!.componentInstance;
+    for (const url of ['/app/actions/7/10?mine=yes', '/app/actions/7/9?mine=1&mine=1']) {
+      await harness.navigateByUrl(url); await settle();
+      expect(component.assignedToMe()).toBe(false);
+    }
+    await harness.navigateByUrl('/app/actions/7/10?mine=1'); await settle();
+    expect(component.assignedToMe()).toBe(true);
   });
 
   it.each(['en', 'tr'] as const)('records only comparable complete page exports and labels zero versus unknown outcomes (%s)', async (language) => {
@@ -9952,6 +9992,67 @@ describe('public/account/app route boundaries', () => {
     expect(root.querySelector('.eyebrow')?.textContent).toContain('Second organization');
     expect(root.querySelector('.ov-panel:not([hidden]) #project-selector')).not.toBeNull();
     expect(root.querySelector('.ov-panel:not([hidden]) #leave-password')).not.toBeNull();
+  });
+
+  it('keeps the project folder filter in the address for the organization it belongs to (C23.1d2)', async () => {
+    const api = TestBed.inject(AccountApi) as unknown as AccountApiStub;
+    api.organizationsResult = { status: 200, body: { organizations: [
+      { id: 1, name: 'First organization', role: 'owner' },
+      { id: 2, name: 'Second organization', role: 'owner' },
+    ] } };
+    let projectReads = 0;
+    api.projectsHandler = (organizationId) => {
+      projectReads++;
+      return Promise.resolve({ status: 200, body: { projects: [1, 2].map((n) => ({
+        id: organizationId * 10 + n, organization_id: organizationId, name: `Project ${organizationId * 10 + n}`,
+        canonical_origin: 'https://project.example', aliases: [], access_restricted: false, role: 'owner' })) } });
+    };
+    // Folders are private per membership: organization 1 has none of organization 2's folder ids.
+    api.projectOrganizerHandler = (organizationId) => Promise.resolve({ status: 200, body: organizationId === 2
+      ? { max_folders: 20, has_more: false,
+        folders: [{ folder_id: 7, name: 'Clients', project_count: 1 }, { folder_id: 8, name: 'Empty', project_count: 0 }],
+        projects: [{ project_id: 21, starred: true, folder_id: 7 }, { project_id: 22, starred: false, folder_id: null }] }
+      : { max_folders: 20, has_more: false, folders: [], projects: [{ project_id: 11, starred: true, folder_id: null }] } });
+    const router = TestBed.inject(Router);
+    const harness = await RouterTestingHarness.create('/app?org=2&folder=7');
+    const settle = async () => { await harness.fixture.whenStable(); harness.fixture.detectChanges(); };
+    await settle();
+    const root = harness.routeNativeElement!;
+    const names = () => Array.from(root.querySelectorAll('.ov-project-name')).map((node) => node.textContent!.trim());
+    const folder = () => root.querySelector<HTMLSelectElement>('#project-folder-filter')!;
+    const pick = async (value: string) => { folder().value = value; folder().dispatchEvent(new Event('change')); await settle(); };
+    // The link opens on its folder, with no extra write and one projects read.
+    expect(folder().value).toBe('7');
+    expect(names()).toEqual(['Project 21']);
+    expect(router.url).toBe('/app?org=2&folder=7');
+    await pick('unfiled');
+    expect(names()).toEqual(['Project 22']);
+    expect(router.url).toBe('/app?org=2&folder=unfiled');
+    await pick('8');
+    expect(router.url).toBe('/app?org=2&folder=8');
+    expect(names()).toEqual([]);
+    root.querySelector<HTMLButtonElement>('.ov-empty button')!.click(); await settle();
+    expect(names()).toEqual(['Project 21', 'Project 22']);
+    expect(router.url).toBe('/app?org=2');
+    expect(projectReads).toBe(1);
+    // Switching organization drops the folder from the address in the same navigation.
+    await pick('7');
+    const selector = root.querySelector<HTMLSelectElement>('#organization-selector')!;
+    selector.value = '1'; selector.dispatchEvent(new Event('change', { bubbles: true })); await settle();
+    expect(router.url).toBe('/app?org=1');
+    expect(folder().value).toBe('all');
+    // A folder id that does not resolve, or a malformed value, falls back to all and leaves the address.
+    await harness.navigateByUrl('/app?org=2&folder=99'); await settle();
+    expect(names()).toEqual(['Project 21', 'Project 22']);
+    expect(router.url).toBe('/app?org=2');
+    await harness.navigateByUrl('/app?org=1&folder=Clients'); await settle();
+    expect(names()).toEqual(['Project 11', 'Project 12']);
+    expect(router.url).toBe('/app?org=1');
+    // An address that changes the organization brings its own folder (back/forward or a shared link).
+    await harness.navigateByUrl('/app?org=2&folder=starred'); await settle();
+    expect(folder().value).toBe('starred');
+    expect(names()).toEqual(['Project 21']);
+    expect(router.url).toBe('/app?org=2&folder=starred');
   });
 
   it('clears stale project context and ignores a delayed previous organization response', async () => {

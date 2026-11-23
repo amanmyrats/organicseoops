@@ -1,9 +1,10 @@
 import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
-import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
+import { Component, DestroyRef, effect, inject, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
+import { urlChoice, viewQuery, writeView } from './url-state';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 
 type ActionRow = { action_id: string; action_review_id: number; revision: number; state: string; action_kind: string;
@@ -80,7 +81,7 @@ const nextStates: Record<string, string[]> = {
           <div class="filter-bar action-filter">
             <label class="check-row" for="actions-assigned-to-me">
               <input id="actions-assigned-to-me" type="checkbox" [checked]="assignedToMe()"
-                (change)="assignedToMe.set($any($event.target).checked)" />
+                (change)="setAssignedToMe($any($event.target).checked)" />
               {{ t("Show only actions assigned to me") }}</label>
             <p class="muted">{{ assignedSummary() }}</p>
           </div>
@@ -270,6 +271,7 @@ export class ActionWorkflow implements OnInit {
   private generation = 0;
   private requestKey = '';
   private pendingOperation = '';
+  private readonly router = inject(Router);
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi,
               private readonly destroyRef: DestroyRef, title: Title) {
@@ -437,13 +439,21 @@ export class ActionWorkflow implements OnInit {
       this.generation++;
       this.clearAuditSource(); this.demo.set(false);
       this.actions.set([]); this.historyRows.set([]); this.sources.set([]); this.assignees.set([]);
-      this.memberEmails.set(new Map()); this.assignedToMe.set(false);
+      // C23.1d2: `mine=1` in the address opens the page filtered to the actions assigned to the viewer.
+      this.memberEmails.set(new Map());
+      this.assignedToMe.set(urlChoice(this.route.snapshot.queryParamMap, 'mine', ['1'] as const, '') === '1');
       this.currentUserId.set(0); this.canApprove.set(false); this.message.set(''); this.error.set('');
       this.busy.set(false); this.requestKey = ''; this.pendingOperation = '';
       if (Number.isSafeInteger(this.organizationId) && this.organizationId > 0
           && Number.isSafeInteger(this.projectId) && this.projectId > 0) void this.load();
       else { this.loading.set(false); this.error.set('Select an authorized project.'); }
     });
+  }
+
+  /** The assigned-to-me checkbox; the choice is kept in the address as `mine=1` (off is the default and stays out). */
+  setAssignedToMe(checked: boolean) {
+    this.assignedToMe.set(checked);
+    writeView(this.router, viewQuery({ mine: checked ? '1' : null }), this.destroyRef);
   }
 
   private async loadProductLanguage() {

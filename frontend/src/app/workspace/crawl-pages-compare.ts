@@ -1,10 +1,12 @@
-import { Component, computed, effect, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { reviewedText } from '../translation-review';
 import { CompareChip, isCompareState } from './compare-chip';
 
 /** A completed crawl the picker may offer (site-health `snapshots` + `unscored_crawls`, newest first). */
 export type CrawlOption = { crawl_run_id: number; crawl_completed_at: string | null };
+/** C23.1e: the page compare's choices as the Site health link holds them (`pages_base`/`pages_target`); `null` is the default. */
+export type PagesLink = { base: number | null; target: number | null };
 type Observation = { observation: string; status_code: number | null };
 type Row = { url: string; state: string; base: Observation | null; target: Observation };
 type Side = { crawl_run_id: number; crawl_completed_at: string; status: string; coverage_state: string; coverage_reasons: string[];
@@ -175,6 +177,13 @@ export class CrawlPagesCompare {
   readonly language = input<'en' | 'tr'>('en');
   readonly crawls = input<CrawlOption[]>([]);
   readonly segmentName = input<string | null>(null);
+  /** C23.1e: the pair a link (or an earlier choice before a reload) names; applied only when this list holds it. */
+  readonly linkedBase = input<number | null>(null);
+  readonly linkedTarget = input<number | null>(null);
+  /** C23.1e: compare a linked pair that resolved (only on the first list after the link opened, once per panel). */
+  readonly runLinked = input(false);
+  /** C23.1e: the choices as the link should hold them, after a pick or when a linked id did not resolve. */
+  readonly picked = output<PagesLink>();
   readonly rules = RULES;
   readonly fetchFailedNote = FETCH_FAILED_NOTE;
   readonly method = METHOD;
@@ -197,21 +206,41 @@ export class CrawlPagesCompare {
     return data ? data.rows.filter((row) => this.showUnchanged() || row.state !== 'unchanged') : null;
   });
   private request = 0;
+  private ranLinked = false;
 
-  constructor(private readonly api: AccountApi) {
+  constructor(private readonly api: AccountApi, destroy: DestroyRef) {
     // A changed project or crawl list drops a result that may no longer match the picker.
     effect(() => {
       this.projectId(); this.crawls();
-      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); });
+      untracked(() => { this.request++; this.result.set(null); this.message.set(''); this.loading.set(false); this.restoreLinked(); });
     });
+    destroy.onDestroy(() => this.request++);
   }
 
   t(text: string) { return this.language() === 'tr' ? reviewedText(crawlPagesTurkish, text) : text; }
+
+  /** The explicit choices; a base the target took over (or a side on its default) stays out of the link. */
+  view(): PagesLink {
+    const base = this.known(this.base());
+    return { base: base !== null && base === this.baseId() ? base : null, target: this.known(this.target()) };
+  }
+
+  /** A linked id is applied only when this list holds it (a base only when it differs from the target); otherwise the default stays. */
+  private restoreLinked() {
+    const base = this.linkedBase(), target = this.linkedTarget();
+    if (base === null && target === null) return;
+    if (this.known(target) !== null) this.target.set(target);
+    if (this.known(base) !== null && base !== this.targetId()) this.base.set(base);
+    const view = this.view();
+    if (view.base !== base || view.target !== target) { this.picked.emit(view); return; }
+    if (this.runLinked() && !this.ranLinked) { this.ranLinked = true; void this.compare(); }
+  }
 
   pick(side: 'base' | 'target', value: number) {
     const other = side === 'base' ? this.targetId() : this.baseId();
     if (value === other) (side === 'base' ? this.target : this.base).set(side === 'base' ? this.baseId() : this.targetId());
     (side === 'base' ? this.base : this.target).set(value);
+    this.picked.emit(this.view());
   }
 
   async compare() {

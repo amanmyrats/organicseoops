@@ -2,7 +2,8 @@ import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, ElementRef, inject, OnInit, computed, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
+import { urlChoice, urlId, viewQuery, writeView } from './url-state';
 import { AccountApi, ApiResult, InvitationInfo, OrganizationInfo, OwnershipTransferInfo, ProjectInfo, TeamMemberInfo, TrialInfo } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { environment } from '../../environments/environment';
@@ -349,7 +350,7 @@ const allTurkish: Record<string, string> = { ...overviewTurkish, ...organizerTur
             @if (!shownProjects().length) {
               <div class="empty-state ov-empty">
                 <strong>{{ t("No projects match this filter.") }}</strong>
-                <button type="button" class="secondary-button" (click)="folderFilter.set('all')">{{ t("Show all projects") }}</button>
+                <button type="button" class="secondary-button" (click)="pickFolder('all')">{{ t("Show all projects") }}</button>
               </div>
             }
             <ul class="ov-projects" [attr.aria-label]="t('Projects')">
@@ -679,6 +680,8 @@ export class Overview implements OnInit {
   readonly pendingFolderDelete = signal<number | null>(null);
   readonly shownProjects = computed(() => visibleProjects(this.projects(), this.organizer(), this.folderFilter()));
   private organizerRequest = 0;
+  /** A folder from the address, held until the named organization's organizer loads (C23.1d2). */
+  private linkedFolder: { organizationId: number | undefined; folder: FolderFilter } | null = null;
   private readonly route = inject(ActivatedRoute);
   private organizationRequest = 0;
   private projectRequest = 0;
@@ -698,9 +701,16 @@ export class Overview implements OnInit {
       this.activeTab.set(tab === 'team' || tab === 'settings' ? tab : 'projects');
       const organizationId = Number(params.get('org'));
       const preferred = Number.isSafeInteger(organizationId) && organizationId > 0 ? organizationId : undefined;
-      if (first) { first = false; void this.loadOrganizations(preferred); }
-      else if (preferred && preferred !== this.activeOrganization()?.id
-        && this.organizations().some((item) => item.id === preferred)) this.selectOrganizationId(preferred);
+      if (first) {
+        first = false;
+        this.linkFolder(preferred, params);
+        void this.loadOrganizations(preferred);
+      } else if (preferred && preferred !== this.activeOrganization()?.id
+        && this.organizations().some((item) => item.id === preferred)) {
+        this.selectOrganizationId(preferred);
+        // C23.1d2 (D435): an address that changes the organization (back/forward, a shell link) brings its own folder.
+        this.linkFolder(preferred, params);
+      }
     });
   }
 
@@ -767,10 +777,12 @@ export class Overview implements OnInit {
   selectOrganization(event: Event) {
     const id = Number((event.target as HTMLSelectElement).value);
     this.selectOrganizationId(id);
-    void this.router.navigate([], { relativeTo: this.route, queryParams: { org: id }, queryParamsHandling: 'merge', replaceUrl: true });
+    // Folders are private to one membership, so the old organization's folder never follows into the new one.
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { org: id, folder: null }, queryParamsHandling: 'merge', replaceUrl: true });
   }
 
   private selectOrganizationId(id: number) {
+    this.linkedFolder = null;
     const organization = this.organizations().find((item) => item.id === id) || null;
     this.activeOrganization.set(organization);
     this.clearStatus();
@@ -1239,7 +1251,33 @@ export class Overview implements OnInit {
 
   setFolderFilter(event: Event) {
     const value = (event.target as HTMLSelectElement).value;
-    this.folderFilter.set(value === 'all' || value === 'starred' || value === 'unfiled' ? value : Number(value));
+    this.pickFolder(value === 'all' || value === 'starred' || value === 'unfiled' ? value : Number(value));
+  }
+
+  /** The person's folder choice (the select or "Show all projects"); it replaces any folder still held from a link. */
+  pickFolder(value: FolderFilter) {
+    this.linkedFolder = null;
+    this.folderFilter.set(value);
+    this.syncFolder();
+  }
+
+  /**
+   * C23.1d2: `folder` in the address is `starred`, `unfiled` or a folder id (`all` is the default and stays out).
+   * `clearProjects()` resets the filter before the organizer arrives, so the linked value is held until
+   * `loadOrganizer` can check it, and only for the organization the link named.
+   */
+  private linkFolder(organizationId: number | undefined, params: ParamMap) {
+    const choice = urlChoice(params, 'folder', ['starred', 'unfiled'] as const, '') || urlId(params, 'folder');
+    this.linkedFolder = choice ? { organizationId, folder: choice } : null;
+  }
+
+  /** Writes the shown folder only when the address holds something else, so an unchanged view never navigates. */
+  private syncFolder() {
+    const filter = this.folderFilter();
+    const wanted = filter === 'all' ? null : String(filter);
+    const held = this.route.snapshot.queryParamMap.getAll('folder');
+    if (wanted === null ? !held.length : held.length === 1 && held[0] === wanted) return;
+    writeView(this.router, viewQuery({ folder: wanted }), this.destroy);
   }
 
   /** Stars and folders are optional: when they fail to load, the projects list still works unfiled. */
@@ -1251,11 +1289,26 @@ export class Overview implements OnInit {
       const organizer = result.status === 200 ? readOrganizer(result.body) : null;
       if (organizer) {
         this.organizer.set(organizer);
-        this.folderFilter.update((filter) => validFilter(organizer, filter));
-      } else if (!quiet) this.showError('Folders and stars are temporarily unavailable. Try again.');
+        const linked = this.takeLinkedFolder(organizationId);
+        this.folderFilter.update((filter) => validFilter(organizer, linked ?? filter));
+      } else {
+        this.takeLinkedFolder(organizationId);
+        if (!quiet) this.showError('Folders and stars are temporarily unavailable. Try again.');
+      }
+      this.syncFolder();
     } catch {
-      if (request === this.organizerRequest && !quiet) this.showError('Folders and stars are temporarily unavailable. Try again.');
+      if (request !== this.organizerRequest) return;
+      this.takeLinkedFolder(organizationId);
+      this.syncFolder();
+      if (!quiet) this.showError('Folders and stars are temporarily unavailable. Try again.');
     }
+  }
+
+  /** The linked folder for this organization, used once; a link for another organization is dropped (D435). */
+  private takeLinkedFolder(organizationId: number): FolderFilter | null {
+    const linked = this.linkedFolder;
+    this.linkedFolder = null;
+    return linked && (linked.organizationId === undefined || linked.organizationId === organizationId) ? linked.folder : null;
   }
 
   async toggleStar(project: ProjectInfo) {

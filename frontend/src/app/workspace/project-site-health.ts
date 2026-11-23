@@ -8,7 +8,7 @@ import { urlChoice, urlId, viewQuery, writeView } from './url-state';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AREA_LABELS, AREA_NOT_IN_CRAWL, BAND_LABELS, EVIDENCE_CHECKS, ISSUE_COPY, IssueCopy, METHOD_RULES, SEVERITY_LABELS, SITE_LEVEL_CHECKS, aiThresholdsText,
   pick } from './site-health-copy';
-import { CrawlOption, CrawlPagesCompare } from './crawl-pages-compare';
+import { CrawlOption, CrawlPagesCompare, PagesLink } from './crawl-pages-compare';
 import { CustomRow, SiteHealthCustomIssues, isCustomRow } from './site-health-custom-issues';
 import { History, SPARK_HEIGHT, SPARK_WIDTH, sparkline } from './site-health-spark';
 
@@ -530,7 +530,8 @@ export { sparkline } from './site-health-spark';
 
         @if (pageCompareCrawls().length) {
           <app-crawl-pages-compare [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
-            [crawls]="pageCompareCrawls()" [segmentName]="data.segment?.name ?? null" />
+            [crawls]="pageCompareCrawls()" [segmentName]="data.segment?.name ?? null"
+            [linkedBase]="pagesLink().base" [linkedTarget]="pagesLink().target" [runLinked]="pagesRun()" (picked)="pickPages($event)" />
         }
 
         <details class="card sh-method">
@@ -691,6 +692,13 @@ export class ProjectSiteHealth implements OnInit {
 
   /** C23.1: view state read from the link (`crawl`, `segment`, `severity`, `area`), consumed by the first crawl that opens. */
   private wanted: { severity: string; area: string } = { severity: 'all', area: 'all' };
+  /** C23.1e: the score compare pair a link names (`base`/`target`), consumed by the first list that loads. */
+  private wantedCompare: { base: number | null; target: number | null } | null = null;
+  /** C23.1e: the page compare's choices (`pages_base`/`pages_target`), kept across reloads and fed back to the re-created panel. */
+  readonly pagesLink = signal<PagesLink>({ base: null, target: null });
+  /** C23.1e: the page compare runs a linked pair only on the first list after the link opened. */
+  readonly pagesRun = signal(false);
+  private pagesRunPending = false;
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef,
               private readonly host: ElementRef<HTMLElement>, title: Title, private readonly router: Router) {
@@ -705,14 +713,51 @@ export class ProjectSiteHealth implements OnInit {
       const query = this.route.snapshot.queryParamMap;
       this.segmentId.set(urlId(query, 'segment')); this.segmentName.set(''); this.segmentPath.set('');
       this.wanted = { severity: urlChoice(query, 'severity', SEVERITIES, 'all'), area: urlChoice(query, 'area', AREAS, 'all') };
+      const base = urlId(query, 'base'), target = urlId(query, 'target');
+      this.wantedCompare = base === null && target === null ? null : { base, target };
+      this.pagesLink.set({ base: urlId(query, 'pages_base'), target: urlId(query, 'pages_target') });
+      this.pagesRunPending = this.pagesLink().base !== null || this.pagesLink().target !== null;
       void this.load(urlId(query, 'crawl'));
     });
   }
 
   /** The shareable link holds ids and fixed choices only (never URLs, names or reasons); defaults are left out. */
   private syncUrl() {
+    const compare = this.compareLink(), pages = this.pagesLink();
     writeView(this.router, viewQuery({ crawl: this.selected(), segment: this.segmentId(),
-      severity: this.severityFilter(), area: this.areaFilter() }, { severity: 'all', area: 'all' }), this.destroy);
+      severity: this.severityFilter(), area: this.areaFilter(), base: compare.base, target: compare.target,
+      pages_base: pages.base, pages_target: pages.target }, { severity: 'all', area: 'all' }), this.destroy);
+  }
+
+  /** The score compare's own choices; a side left on its default (or a base the target overrode) stays out of the link. */
+  private compareLink() {
+    const base = this.stored(this.compareBase()), target = this.stored(this.compareTarget());
+    return { base: base !== null && base === this.compareBaseId() ? base : null, target };
+  }
+
+  /** The page compare's choice, or its correction of a linked pair it could not show; written only when it changes. */
+  pickPages(view: PagesLink) {
+    const current = this.pagesLink();
+    if (current.base === view.base && current.target === view.target) return;
+    this.pagesLink.set(view);
+    this.syncUrl();
+  }
+
+  /**
+   * Applies a linked score compare pair to the list that just loaded (scored crawls only; an equal base is dropped) and
+   * returns it when every linked side resolved, so the caller runs that comparison once.
+   */
+  private applyLinkedCompare(): { base: number; target: number } | null {
+    const linked = this.wantedCompare;
+    this.wantedCompare = null;
+    if (!linked) return null;
+    const target = this.stored(linked.target), base = this.stored(linked.base);
+    if (target !== null) this.compareTarget.set(target);
+    if (base !== null && base !== this.compareTargetId()) this.compareBase.set(base);
+    const view = this.compareLink();
+    if (view.base !== linked.base || view.target !== linked.target) return null;
+    const pair = { base: this.compareBaseId(), target: this.compareTargetId() };
+    return pair.base !== null && pair.target !== null ? { base: pair.base, target: pair.target } : null;
   }
 
   setFilter(kind: 'severity' | 'area', value: string) {
@@ -737,7 +782,7 @@ export class ProjectSiteHealth implements OnInit {
     this.suppressions.set(null); this.suppressionsError.set(false); this.revokeError.set('');
     this.suppressFor.set(null); this.suppressScope.set(''); this.suppressReason.set(''); this.formError.set('');
     this.compareBase.set(null); this.compareTarget.set(null); this.comparison.set(null);
-    this.compareLoading.set(false); this.compareError.set('');
+    this.compareLoading.set(false); this.compareError.set(''); this.pagesRun.set(false);
     this.segmentGeneration++; this.segments.set(null); this.segmentsError.set(false); this.segmentError.set(''); this.segmentFormError.set('');
   }
 
@@ -770,8 +815,14 @@ export class ProjectSiteHealth implements OnInit {
         this.role.set(row && row['is_suspended'] !== true && typeof row['role'] === 'string' ? row['role'] : '');
       }
       this.list.set(data);
+      this.pagesRun.set(this.pagesRunPending); this.pagesRunPending = false;
       const first = data.snapshots.find((item) => item.crawl_run_id === select) ?? data.snapshots[0];
+      // The compare target defaults to the crawl on screen, so a linked pair is applied once that crawl is known.
+      if (first) this.selected.set(first.crawl_run_id);
+      const linked = this.applyLinkedCompare();
       if (first) { void this.selectCrawl(first.crawl_run_id); void this.loadSuppressions(); }
+      // After selectCrawl, whose start drops a comparison built on defaults: a linked pair that resolved is read once.
+      if (linked) void this.compare(linked.base, linked.target);
     } catch {
       if (generation === this.generation) this.error.set('Site health is unavailable for this project.');
     } finally {
@@ -790,9 +841,9 @@ export class ProjectSiteHealth implements OnInit {
       // A link's filters apply to the first crawl that opens; choosing another crawl starts from all issues again.
       this.severityFilter.set(this.wanted.severity); this.areaFilter.set(this.wanted.area);
       this.wanted = { severity: 'all', area: 'all' };
-      this.syncUrl();
       // The compare defaults follow the crawl on screen, so a result built on them no longer matches the selects.
       if (this.compareBase() === null || this.compareTarget() === null) this.clearComparison();
+      this.syncUrl();
     }
     try {
       const result = await this.api.projectSiteHealthDetail(this.organizationId, project, crawl, ...this.segmentArg());
@@ -1052,6 +1103,7 @@ export class ProjectSiteHealth implements OnInit {
     if (value === other) (side === 'base' ? this.compareTarget : this.compareBase).set(current);
     (side === 'base' ? this.compareBase : this.compareTarget).set(value);
     this.clearComparison();
+    this.syncUrl();
   }
   /** A shown result always matches the two selects; a changed choice drops it until Compare runs again. */
   private clearComparison() {

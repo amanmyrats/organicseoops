@@ -1,8 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
-import { COUNTED, CrawlPagesCompare, FETCH_FAILED_NOTE, MESSAGES, OBSERVATION_LABELS, REASON_LABELS, RULES, STATE_LABELS, crawlPagesTurkish,
-  readPagesCompare } from './crawl-pages-compare';
+import { COUNTED, CrawlPagesCompare, FETCH_FAILED_NOTE, MESSAGES, OBSERVATION_LABELS, PagesLink, REASON_LABELS, RULES, STATE_LABELS,
+  crawlPagesTurkish, readPagesCompare } from './crawl-pages-compare';
 
 const CRAWLS = [
   { crawl_run_id: 30, crawl_completed_at: '2026-11-10T09:00:00Z' },
@@ -25,7 +25,8 @@ function body(base: number, target: number, overrides: Record<string, unknown> =
     ], methodology: { method: 'crawl-pages-compare-v1', rules: [] }, ...overrides };
 }
 
-async function render(api: { projectCrawlPagesCompare: ReturnType<typeof vi.fn> }, options: { language?: 'en' | 'tr'; segment?: string } = {}) {
+type Linked = { base: number | null; target: number | null; run: boolean; picked: (view: PagesLink) => void };
+async function render(api: { projectCrawlPagesCompare: ReturnType<typeof vi.fn> }, options: { language?: 'en' | 'tr'; segment?: string; linked?: Linked } = {}) {
   TestBed.configureTestingModule({ providers: [{ provide: AccountApi, useValue: api }] });
   const fixture = TestBed.createComponent(CrawlPagesCompare);
   fixture.componentRef.setInput('organizationId', 7);
@@ -33,6 +34,12 @@ async function render(api: { projectCrawlPagesCompare: ReturnType<typeof vi.fn> 
   fixture.componentRef.setInput('crawls', CRAWLS);
   if (options.language) fixture.componentRef.setInput('language', options.language);
   if (options.segment) fixture.componentRef.setInput('segmentName', options.segment);
+  if (options.linked) {
+    fixture.componentRef.setInput('linkedBase', options.linked.base);
+    fixture.componentRef.setInput('linkedTarget', options.linked.target);
+    fixture.componentRef.setInput('runLinked', options.linked.run);
+    fixture.componentInstance.picked.subscribe(options.linked.picked);
+  }
   fixture.detectChanges();
   await fixture.whenStable(); fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
@@ -44,6 +51,36 @@ async function render(api: { projectCrawlPagesCompare: ReturnType<typeof vi.fn> 
 }
 
 describe('CrawlPagesCompare', () => {
+  it('C23.1e: compares a linked pair once, corrects a pair its list cannot show and reports every pick', async () => {
+    const api = { projectCrawlPagesCompare: vi.fn(async (_o: number, _p: number, target: number, base: number) => ({ status: 200, body: body(base, target) })) };
+    const picked = vi.fn();
+    const { root, fixture, component } = await render(api, { linked: { base: 10, target: 20, run: true, picked } });
+    expect(api.projectCrawlPagesCompare).toHaveBeenCalledExactlyOnceWith(7, 9, 20, 10);
+    expect(picked).not.toHaveBeenCalled();
+    expect((root.querySelector('#cpc-base') as HTMLSelectElement).value).toBe('10');
+    expect((root.querySelector('#cpc-target') as HTMLSelectElement).value).toBe('20');
+    expect(root.querySelector('.cpc-sides')).not.toBeNull();
+    // A new crawl list (as after a suppression refresh) keeps the pair but never compares it again.
+    fixture.componentRef.setInput('crawls', [...CRAWLS]); fixture.detectChanges(); await fixture.whenStable();
+    expect(api.projectCrawlPagesCompare).toHaveBeenCalledOnce();
+    expect(component.view()).toEqual({ base: 10, target: 20 });
+    component.pick('target', 10); fixture.detectChanges();
+    expect(picked).toHaveBeenLastCalledWith({ base: 20, target: 10 });
+
+    TestBed.resetTestingModule();
+    const stale = vi.fn(), fresh = { projectCrawlPagesCompare: vi.fn() };
+    const second = await render(fresh, { linked: { base: 99, target: 30, run: true, picked: stale } });
+    expect(fresh.projectCrawlPagesCompare).not.toHaveBeenCalled();
+    expect(stale).toHaveBeenCalledExactlyOnceWith({ base: null, target: 30 });
+    expect(second.component.baseId()).toBe(20);
+    // Without the run flag (a reload), a linked pair is only preselected.
+    TestBed.resetTestingModule();
+    const quiet = { projectCrawlPagesCompare: vi.fn() };
+    const third = await render(quiet, { linked: { base: 10, target: 30, run: false, picked: vi.fn() } });
+    expect(quiet.projectCrawlPagesCompare).not.toHaveBeenCalled();
+    expect(third.component.view()).toEqual({ base: 10, target: 30 });
+  });
+
   it('compares on submit only, sends the earlier crawl as base, and words membership states without new/lost', async () => {
     const api = { projectCrawlPagesCompare: vi.fn(async (_o: number, _p: number, target: number, base: number) => ({ status: 200, body: body(base, target) })) };
     const { root, submit, fixture, component } = await render(api, { segment: 'Blog' });

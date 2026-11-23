@@ -129,6 +129,17 @@ function compareBody(base = 11, target = 12, extra: Record<string, unknown> = {}
     ], ...extra };
 }
 
+/** C23.1e: the four compare keys every Site health write carries, empty when no compare choice was made. */
+const NO_COMPARE = { base: null, target: null, pages_base: null, pages_target: null };
+function pagesBody(base: number | null, target: number) {
+  const side = (crawl: number) => ({ crawl_run_id: crawl, crawl_completed_at: at(crawl), status: 'succeeded', coverage_state: 'complete_for_crawl_scope',
+    coverage_reasons: [], pages_attempted: 20, page_limit: 25 });
+  return { project_id: 9, method: 'crawl-pages-compare-v1', base: base === null ? null : side(base), target: side(target),
+    seeds_match: base === null ? null : true, counts: { new: 1 },
+    rows: [{ url: 'https://site.example/new', state: 'new', base: base === null ? null : { observation: 'not_a_page', status_code: 404 },
+      target: { observation: 'page', status_code: 200 } }] };
+}
+
 function segmentRow(id: number, extra: Record<string, unknown> = {}) {
   return { segment_id: id, name: id === 5 ? 'Blog' : 'Docs', path_prefix: id === 5 ? '/blog' : '/docs', created_by: id === 5 ? 'you' : 'another_member',
     created_at: at(10), ...extra };
@@ -167,6 +178,8 @@ async function setup(options: Options = {}) {
       ({ status: 200, body: { project_id: 9, suppression: suppressionRow(id, { active: false, revoked_by: 'you', revoked_at: at(14) }) } as Record<string, unknown> })),
     compareProjectSiteHealth: vi.fn(async (_organization: number, _project: number, base: number, target: number, segment?: number) =>
       ({ status: 200, body: echo(compareBody(base, target), segment) as Record<string, unknown> })),
+    projectCrawlPagesCompare: vi.fn(async (_organization: number, _project: number, target: number, base?: number) =>
+      ({ status: 200, body: pagesBody(base ?? null, target) as Record<string, unknown> })),
     projectSiteHealthCustomIssues: vi.fn(async () => ({ status: options.customStatus ?? 200,
       body: (options.customIssues ?? customBody({ custom_issues: [] })) as Record<string, unknown> })),
     createProjectSiteHealthCustomIssue: vi.fn(async (_organization: number, _project: number, name: string, severity: string, conditions: unknown[]) =>
@@ -339,11 +352,11 @@ describe('Site health page', () => {
     expect((root.querySelector('#sh-segment') as HTMLSelectElement).value).toBe('5');
     expect((root.querySelector('#sh-severity') as HTMLSelectElement).value).toBe('all');
     expect(Array.from(root.querySelectorAll('.sh-issues h3')).map(text)).toEqual(['Pages with very few internal links']);
-    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '11', segment: '5', severity: null, area: 'internal_links' },
-      queryParamsHandling: 'merge', replaceUrl: true }));
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '11', segment: '5', severity: null, area: 'internal_links',
+      ...NO_COMPARE }, queryParamsHandling: 'merge', replaceUrl: true }));
     enter(fixture, root.querySelector('#sh-severity'), 'warning');
-    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '11', segment: '5', severity: 'warning', area: 'internal_links' },
-      queryParamsHandling: 'merge', replaceUrl: true }));
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '11', segment: '5', severity: 'warning', area: 'internal_links',
+      ...NO_COMPARE }, queryParamsHandling: 'merge', replaceUrl: true }));
     for (const call of navigate.mock.calls) {
       for (const value of Object.values((call[1] as { queryParams: Record<string, string | null> }).queryParams)) expect(value === null || /^[a-z0-9_]+$/.test(value)).toBe(true);
     }
@@ -355,8 +368,58 @@ describe('Site health page', () => {
     expect(api.projectSiteHealthDetail).toHaveBeenCalledExactlyOnceWith(7, 9, 12);
     expect(component.severityFilter()).toBe('all');
     expect(component.areaFilter()).toBe('all');
-    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '12', segment: null, severity: null, area: null },
-      queryParamsHandling: 'merge', replaceUrl: true }));
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '12', segment: null, severity: null, area: null,
+      ...NO_COMPARE }, queryParamsHandling: 'merge', replaceUrl: true }));
+  });
+
+  it('C23.1e: restores and runs both compares from the link once, keeps the page pair across a reload and writes choices back', async () => {
+    const { api, navigate, fixture, root } = await setup({ query: { base: '12', target: '11', pages_base: '11', pages_target: '13' } });
+    await settle(fixture);
+    expect(api.compareProjectSiteHealth).toHaveBeenCalledExactlyOnceWith(7, 9, 12, 11);
+    expect(text(root.querySelector('.sh-compare-crawls'))).toBe('First crawl: 12 Nov 2026, 10:00 UTC · Second crawl: 11 Nov 2026, 10:00 UTC');
+    expect((root.querySelector('#sh-base') as HTMLSelectElement).value).toBe('12');
+    expect((root.querySelector('#sh-target') as HTMLSelectElement).value).toBe('11');
+    // The page compare sends the earlier crawl (lower in the newest-first list) as base.
+    expect(api.projectCrawlPagesCompare).toHaveBeenCalledExactlyOnceWith(7, 9, 13, 11);
+    expect(root.querySelector('.cpc-sides')).not.toBeNull();
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '12', segment: null, severity: null, area: null,
+      base: '12', target: '11', pages_base: '11', pages_target: '13' } }));
+
+    // A segment change reloads the page: the score compare starts over, the whole-site page pair is kept, nothing runs again.
+    enter(fixture, root.querySelector('#sh-segment'), '5');
+    await settle(fixture);
+    expect(api.compareProjectSiteHealth).toHaveBeenCalledOnce();
+    expect(api.projectCrawlPagesCompare).toHaveBeenCalledOnce();
+    expect((root.querySelector('#cpc-base') as HTMLSelectElement).value).toBe('11');
+    expect((root.querySelector('#cpc-target') as HTMLSelectElement).value).toBe('13');
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '12', segment: '5', severity: null, area: null,
+      base: null, target: null, pages_base: '11', pages_target: '13' } }));
+
+    // Choices are written back; picking the other side's crawl swaps the two.
+    enter(fixture, root.querySelector('#sh-target'), '11');
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: expect.objectContaining({ base: '12', target: '11' }) }));
+    enter(fixture, root.querySelector('#cpc-target'), '12');
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: expect.objectContaining({ pages_base: '11', pages_target: '12' }) }));
+    expect(api.compareProjectSiteHealth).toHaveBeenCalledOnce();
+    expect(api.projectCrawlPagesCompare).toHaveBeenCalledOnce();
+  });
+
+  it('C23.1e: never reads a stale, unscored or equal compare pair from a link and cleans it from the address', async () => {
+    const { api, navigate, root } = await setup({ query: { base: '13', target: '999', pages_base: '12', pages_target: '12' } });
+    expect(api.compareProjectSiteHealth).not.toHaveBeenCalled();
+    expect(api.projectCrawlPagesCompare).not.toHaveBeenCalled();
+    expect((root.querySelector('#sh-target') as HTMLSelectElement).value).toBe('12');
+    expect((root.querySelector('#cpc-target') as HTMLSelectElement).value).toBe('12');
+    expect((root.querySelector('#cpc-base') as HTMLSelectElement).value).toBe('11');
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '12', segment: null, severity: null, area: null,
+      base: null, target: null, pages_base: null, pages_target: '12' } }));
+
+    // One linked side is enough: the other keeps its default and the pair is compared.
+    TestBed.resetTestingModule();
+    const fresh = await setup({ query: { base: '11', target: ['11', '12'] } });
+    await settle(fresh.fixture);
+    expect(fresh.api.compareProjectSiteHealth).toHaveBeenCalledExactlyOnceWith(7, 9, 11, 12);
+    expect(fresh.navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: expect.objectContaining({ base: '11', target: null }) }));
   });
 
   it('switches crawls and keeps a missing previous crawl without change counts', async () => {
