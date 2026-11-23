@@ -2856,3 +2856,4 @@ from .report_summary_models import ProjectReportSummary  # noqa: E402,F401
 from .report_schedule_models import (ProjectReportPendingDelivery, ProjectReportSchedule,  # noqa: E402,F401
                                      ProjectReportScheduleRun)
 from .keyword_cluster_review_models import KeywordClusterReview  # noqa: E402,F401
+from .read_api_models import ProjectReadToken  # noqa: E402,F401

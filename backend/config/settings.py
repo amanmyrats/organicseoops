@@ -434,6 +434,9 @@ ACCOUNT_RATE_LIMITS = {
     "bot_log_ingest_credential": "20/h/user,60/h/ip",
     # C15.1c2: per credential, never per IP (provider egress IPs are shared across customers); cadence pending confirmation.
     "bot_log_ingest_push": "60/h/key",
+    # C26.1a: per read token (a client may share egress IPs with other customers).
+    "project_read_api": "600/h/key",
+    "project_read_token": "20/h/user,60/h/ip",
     "yandex_csv_import": "10/h/user,30/h/ip",
     "yandex_sync": "10/h/user,30/h/ip",
     "bing_sync": "10/h/user,30/h/ip",

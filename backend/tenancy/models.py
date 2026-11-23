@@ -1611,6 +1611,8 @@ class AuditEventType(models.TextChoices):
     GA4_MEASUREMENT_REVIEWED = "ga4.measurement_reviewed", "GA4 measurement definition reviewed"
     REPORT_SHARE_CREATED = "report.share_created", "One private report bearer share created"
     REPORT_SHARE_REVOKED = "report.share_revoked", "Report share revoked"
+    READ_TOKEN_CREATED = "read_token.created", "Project read API token issued"
+    READ_TOKEN_REVOKED = "read_token.revoked", "Project read API token revoked"
     SUPPORT_REQUEST_ACCESSED = "support.request_accessed", "Staff accessed scoped support request"
     SUPPORT_REQUEST_UPDATED = "support.request_updated", "Staff updated scoped support request"
     STAFF_JOB_INSPECTED = "job.staff_inspected", "Staff inspected exact scoped job status"

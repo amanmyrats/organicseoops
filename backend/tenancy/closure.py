@@ -113,7 +113,10 @@ def close_organization_locally(*, organization, actor, request, request_id=""):
         from jobs.models import BotLogIngestCredential  # C15.1c1: pushed bot logs stop at closure
         BotLogIngestCredential.objects.filter(project__organization=organization, revoked_at__isnull=True).update(
             revoked_at=now, revoked_by=actor)
-        connections = IntegrationConnection.objects.filter(project__organization=organization).exclude(
+        from jobs.models import ProjectReadToken  # C26.1a: the read API stops at closure
+        ProjectReadToken.objects.filter(project__organization=organization, revoked_at__isnull=True).update(
+            revoked_at=now, revoked_by=actor)
+        connections =IntegrationConnection.objects.filter(project__organization=organization).exclude(
             state=IntegrationConnection.State.DISCONNECTED).update(
                 state=IntegrationConnection.State.DISCONNECTED, updated_at=now)
         BusinessProfileOAuthIntent.objects.filter(organization=organization, status="pending").update(status="denied", used_at=now)

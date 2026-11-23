@@ -92,6 +92,7 @@ from .visibility_discoverability_api import project_visibility_discoverability
 from .bot_log_api import project_bot_logs
 from .bot_log_ingest_api import project_bot_log_ingest_credential_revoke, project_bot_log_ingest_credentials
 from .bot_log_push import bot_log_push
+from .read_api import project_read_token_revoke, project_read_tokens, read_resource
 from .authority_api import project_authority_prospects
 from .authority_links_api import project_authority_links
 from .authority_link_collection_api import project_static_destination_candidate, project_static_link_comparison, project_static_link_sources, project_static_mention_candidates
@@ -365,6 +366,28 @@ urlpatterns = [
          project_bot_log_ingest_credential_revoke, name="project-bot-log-ingest-credential-revoke"),
     # C15.1c2: bearer-token push; the credential, not the path, names the project.
     path("bot-log-ingest/push/", bot_log_push, name="bot-log-ingest-push"),
+    # C26.1a: read tokens (owner/admin session) and the bearer read API, whose token alone names the project.
+    path("organizations/<int:organization_id>/projects/<int:project_id>/read-tokens/", project_read_tokens,
+         name="project-read-tokens"),
+    path("organizations/<int:organization_id>/projects/<int:project_id>/read-tokens/<int:token_id>/revoke/",
+         project_read_token_revoke, name="project-read-token-revoke"),
+    path("read/v1/project/", read_resource, {"resource": "project"}, name="read-api-project"),
+    path("read/v1/site-health/", read_resource, {"resource": "site-health"}, name="read-api-site-health"),
+    path("read/v1/site-health/compare/", read_resource, {"resource": "site-health-compare"},
+         name="read-api-site-health-compare"),
+    path("read/v1/site-health/<int:crawl_run_id>/", read_resource, {"resource": "site-health-detail"},
+         name="read-api-site-health-detail"),
+    # C26.1b: more stored-data reads through the same bearer token.
+    path("read/v1/rank-tracking/", read_resource, {"resource": "rank-tracking"}, name="read-api-rank-tracking"),
+    path("read/v1/rank-tracking/metrics/", read_resource, {"resource": "rank-tracking-metrics"},
+         name="read-api-rank-tracking-metrics"),
+    path("read/v1/rank-tracking/history/", read_resource, {"resource": "rank-tracking-history"},
+         name="read-api-rank-tracking-history"),
+    path("read/v1/actions/", read_resource, {"resource": "actions"}, name="read-api-actions"),
+    path("read/v1/crawl-statistics/", read_resource, {"resource": "crawl-statistics"},
+         name="read-api-crawl-statistics"),
+    path("read/v1/search-performance/<int:connection_id>/", read_resource, {"resource": "search-performance"},
+         name="read-api-search-performance"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-discoverability/", project_visibility_discoverability, name="project-visibility-discoverability"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/", project_visibility_history, name="project-visibility-history"),
     path("organizations/<int:organization_id>/projects/<int:project_id>/visibility-history/compare/", project_visibility_compare, name="project-visibility-compare"),
