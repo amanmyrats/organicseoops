@@ -2,7 +2,8 @@ import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, EventEmitter, OnInit, Output, computed, input, signal } from '@angular/core';
 import { AccountApi } from '../account/account-api';
 import { FIELD_LABELS, OPERATOR_LABELS, SEVERITY_LABELS, pick } from './site-health-copy';
-import { History, SPARK_HEIGHT, SPARK_WIDTH, sparkline } from './site-health-spark';
+import { History, SPARK_HEIGHT, SPARK_WIDTH, historyTable, sparkline } from './site-health-spark';
+import { DataSummary } from './data-summary';
 
 type Actor = 'you' | 'another_member' | null;
 type Condition = { field: string; operator: string; value: string | number | null };
@@ -22,6 +23,7 @@ type Item = { id: number; name: string; severity: string; conditions: Condition[
 
 @Component({
   selector: 'app-site-health-custom-issues',
+  imports: [DataSummary],
   template: `
     <section aria-labelledby="shc-title">
       <div class="cluster shc-head"><h2 id="shc-title" tabindex="-1">{{ t("Custom issues") }}</h2><span class="badge">{{ t("Not scored") }}</span></div>
@@ -99,6 +101,10 @@ type Item = { id: number; name: string; severity: string; conditions: Condition[
               <span>{{ t(canManage() ? "Add one below to list the pages that match your own conditions." : "An owner or admin can add custom issues.") }}</span></li>
           }
         </ul>
+        @if (historySummary(); as summary) {
+          <app-data-summary [name]="t('Matching URLs per custom issue in the last crawls')" [columns]="summary.columns"
+            [rows]="summary.rows" [note]="t(historyNote)" [language]="language()" />
+        }
       }
       @if (canManage()) { @if (definitions(); as defs) {
         @if (defs.rows.length >= defs.max) {
@@ -201,10 +207,13 @@ export class SiteHealthCustomIssues implements OnInit {
   /** The crawl on screen's evaluated custom issues; null while that crawl is loading or unavailable. */
   readonly rows = input<CustomRow[] | null>(null);
   readonly segmentName = input<string | null>(null);
+  /** C24.1b2: the column label of each crawl in the rows' histories, oldest first (from the page's score history). */
+  readonly crawls = input<string[]>([]);
   /** A custom issue was saved or deleted: the parent reloads the crawl on screen in place. */
   @Output() readonly changed = new EventEmitter<void>();
   readonly sparkWidth = SPARK_WIDTH;
   readonly sparkHeight = SPARK_HEIGHT;
+  readonly historyNote = 'One row per custom issue listed above, oldest crawl first. “no evaluated page” means that crawl evaluated no page to match: a gap, not zero. The trend compares the first and the last crawl with evaluated pages.';
   private generation = 0;
   readonly definitions = signal<Definitions | null>(null);
   readonly definitionsError = signal(false);
@@ -224,6 +233,10 @@ export class SiteHealthCustomIssues implements OnInit {
     return this.definitionsError() ? rows.map((row) => ({ id: row.custom_issue_id, name: row.name, severity: row.severity,
       conditions: row.conditions, definition: null, row })) : [];
   });
+  /** C24.1b2: matching URLs of every listed custom issue that draws a sparkline, one table under the list. */
+  readonly historySummary = computed(() => historyTable(this.crawls(),
+    this.items().flatMap((item) => item.row?.state === 'evaluated' && item.row.history.length > 1 ? [{ name: item.name, history: item.row.history, lang: '' }] : []),
+    { first: this.t('Custom issue'), trend: this.t('Trend'), missing: this.t('no evaluated page'), atLeast: '', noTrend: '' }, this.language()));
 
   constructor(private readonly api: AccountApi, private readonly destroy: DestroyRef, private readonly host: ElementRef<HTMLElement>) {}
 
@@ -494,5 +507,9 @@ export const customIssuesTurkish: Readonly<Record<string, string>> = {
   'another member': 'başka bir üye',
   'a former member': 'ayrılmış bir üye',
   'no evaluated page': 'değerlendirilen sayfa yok',
+  'Matching URLs per custom issue in the last crawls': 'Son taramalarda özel sorun başına eşleşen URL sayısı',
+  'Custom issue': 'Özel sorun',
+  'Trend': 'Eğilim',
+  'One row per custom issue listed above, oldest crawl first. “no evaluated page” means that crawl evaluated no page to match: a gap, not zero. The trend compares the first and the last crawl with evaluated pages.': 'Yukarıda listelenen her özel sorun için bir satır; en eski tarama önce gelir. “değerlendirilen sayfa yok”, o taramanın eşleştirilecek hiçbir sayfayı değerlendirmediği anlamına gelir: bu bir boşluktur, sıfır değildir. Eğilim, sayfa değerlendirilen ilk ve son taramayı karşılaştırır.',
   'Date unknown': 'Tarih bilinmiyor',
 };

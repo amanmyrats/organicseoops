@@ -11,7 +11,7 @@ import { AREA_LABELS, AREA_NOT_IN_CRAWL, BAND_LABELS, EVIDENCE_CHECKS, ISSUE_COP
 import { CrawlOption, CrawlPagesCompare, PagesLink } from './crawl-pages-compare';
 import { CustomRow, SiteHealthCustomIssues, isCustomRow } from './site-health-custom-issues';
 import { DataSummary } from './data-summary';
-import { History, SPARK_HEIGHT, SPARK_WIDTH, sparkline } from './site-health-spark';
+import { History, SPARK_HEIGHT, SPARK_WIDTH, historyTable, sparkline } from './site-health-spark';
 
 const METHOD = 'site-health-v1';
 export const AREAS = ['crawlability', 'https_tls', 'international', 'performance', 'internal_links', 'schema', 'on_page', 'ai_readiness'] as const;
@@ -305,6 +305,10 @@ export { sparkline } from './site-health-spark';
                   </li>
                 }
               </ul>
+              @if (issueSummary(); as summary) {
+                <app-data-summary [name]="t('Affected URLs per issue in the last crawls')" [columns]="summary.columns"
+                  [rows]="summary.rows" [note]="t(historyNote)" [language]="uiLanguage()" />
+              }
             </section>
 
             @if (d.fixed_issue_types.length) {
@@ -333,7 +337,7 @@ export { sparkline } from './site-health-spark';
           <!-- Outside the detail block so a crawl switch never discards an editor draft. -->
           <app-site-health-custom-issues [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
             [canManage]="canManage()" [rows]="detail()?.custom_issues ?? null" [segmentName]="data.segment?.name ?? null"
-            (changed)="customChanged()" />
+            [crawls]="crawlLabels()" (changed)="customChanged()" />
 
           @if (data.snapshots.length > 1) {
             <section aria-labelledby="sh-compare-title">
@@ -620,6 +624,7 @@ export class ProjectSiteHealth implements OnInit {
   readonly severities = SEVERITIES;
   readonly sparkWidth = SPARK_WIDTH;
   readonly sparkHeight = SPARK_HEIGHT;
+  readonly historyNote = 'One row per issue listed above, oldest crawl first. “not run” means the check did not run in that crawl: a gap, not zero. The trend compares the first and the last crawl in which the check ran; a count marked “at least” is a lower bound and gets no trend.';
   organizationId = 0;
   projectId = 0;
   private generation = 0;
@@ -642,6 +647,14 @@ export class ProjectSiteHealth implements OnInit {
         cells: [this.when(item.crawl_completed_at), item.score === null ? this.bandLabel(item.band) : `${item.score} / 100`] })),
       values: this.scoreValues(detail) };
   });
+  /** C24.1b2: the crawls of the score history, oldest first; the issue and custom-issue histories use the same crawls. */
+  readonly crawlLabels = computed(() => (this.detail()?.score_history ?? []).map((item) => `${this.t('Crawl')} #${item.crawl_run_id}`));
+  /** C24.1b2: affected URLs of every issue row on screen that draws a sparkline, one page-level table. */
+  readonly issueSummary = computed(() => historyTable(this.crawlLabels(),
+    this.filteredIssues().filter((issue) => issue.history.length > 1)
+      .map((issue) => ({ name: this.issueCopy(issue.issue_type).title, history: issue.history, lowerBound: issue.affected_exact === false })),
+    { first: this.t('Issue'), trend: this.t('Trend'), missing: this.t('not run'), atLeast: this.t('at least'),
+      noTrend: this.t('Lower bound: no trend') }, this.uiLanguage()));
   readonly detailLoading = signal(false);
   readonly detailError = signal(false);
   readonly severityFilter = signal('all');
@@ -1324,6 +1337,11 @@ export const siteHealthTurkish: Readonly<Record<string, string>> = {
   "This crawl's health score is unavailable. Try again or choose another crawl.": 'Bu taramanın sağlık puanı kullanılamıyor. Yeniden deneyin veya başka bir tarama seçin.',
   'Health score': 'Sağlık puanı',
   'Health score in the last crawls': 'Son taramalardaki sağlık puanı',
+  'Affected URLs per issue in the last crawls': 'Son taramalarda sorun başına etkilenen URL sayısı',
+  'Issue': 'Sorun',
+  'Trend': 'Eğilim',
+  'Lower bound: no trend': 'Alt sınır: eğilim yok',
+  'One row per issue listed above, oldest crawl first. “not run” means the check did not run in that crawl: a gap, not zero. The trend compares the first and the last crawl in which the check ran; a count marked “at least” is a lower bound and gets no trend.': 'Yukarıda listelenen her sorun için bir satır; en eski tarama önce gelir. “çalışmadı”, kontrolün o taramada çalışmadığı anlamına gelir: bu bir boşluktur, sıfır değildir. Eğilim, kontrolün çalıştığı ilk ve son taramayı karşılaştırır; “en az” ile işaretlenen sayı bir alt sınırdır ve eğilim gösterilmez.',
   'No page was evaluated in this crawl, so there is no score. This is not a clean result.': 'Bu taramada hiçbir sayfa değerlendirilmedi, bu yüzden puan yok. Bu, sorunsuz bir sonuç anlamına gelmez.',
   'Score in the last crawls, oldest first:': 'Son taramalardaki puan, en eskiden başlayarak:',
   'Last': 'Son',

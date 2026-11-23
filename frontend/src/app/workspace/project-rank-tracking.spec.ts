@@ -556,7 +556,12 @@ describe('ProjectRankTracking (C03.6a setup)', () => {
       'This app opened no draft pull request for this project since the oldest period shown.',
       'Gap: no sample in the latest completed period of the current schedule.', 'Rule', 'A change marker this page does not describe yet, {date}.',
       'No schedule is saved, so gaps are judged against the default schedule: one sample every {days} days.',
-      'Gaps are judged against the current schedule: one sample a day.', 'Scheduled sampling is off right now.', 'location', 'Desktop']) {
+      'Gaps are judged against the current schedule: one sample a day.', 'Scheduled sampling is off right now.', 'location', 'Desktop',
+      'No sample of the {count} shown was in the returned top 10.', 'Only one sample was in the returned top 10: position {position} (period from {period}).',
+      'Moved up from position {first} (period from {firstAt}) to position {last} (period from {lastAt}). Best position {best}, worst {worst}.',
+      'Moved down from position {first} (period from {firstAt}) to position {last} (period from {lastAt}). Best position {best}, worst {worst}.',
+      'Position {first} in the first and the last sample in the top 10 (periods from {firstAt} and {lastAt}). Best position {best}, worst {worst}.',
+      '{outside} of {total} samples were not in the returned top 10: they are samples, not gaps, and are left out of this comparison.']) {
       expect(Object.hasOwn(historyTurkish, value), value).toBe(true);
     }
     for (const value of [...Object.values(VOLATILITY_FORMULAS), ...Object.values(VOLATILITY_REASONS), ...Object.values(VOLATILITY_NOTES),
@@ -790,6 +795,9 @@ describe('RankTrackingHistory (C03.6f2 rank history chart)', () => {
       '2 Nov 2026 3 Nov 2026 Not in the returned top 10 —',
       'Draft pull request opened by this app on 9 Nov 2026 (not a merge or deployment).',
       '9 Nov 2026 10 Nov 2026 3 https://site.example/shoes/']);
+    // C24.1b2: the trend compares the first and last top-10 samples; the sample outside the top 10 is counted apart, never a gap.
+    expect(text(rth.querySelector('.rth-trend'))).toBe('Moved up from position 6 (period from 12 Oct 2026) to position 3 (period from 9 Nov 2026). '
+      + 'Best position 3, worst 6. 1 of 4 samples were not in the returned top 10: they are samples, not gaps, and are left out of this comparison.');
     expect(rth.querySelector('caption')).not.toBeNull();
     expect(rth.querySelector('tbody .rth-url')?.getAttribute('lang')).toBe('');
     expect(text(rth)).toContain('Merges and deployments are not tracked, so a marker never means the site changed.');
@@ -831,6 +839,7 @@ describe('RankTrackingHistory (C03.6f2 rank history chart)', () => {
     expect(chart.querySelectorAll('.rth-miss').length).toBe(1);
     expect(chart.querySelectorAll('.rth-gap').length).toBe(1);
     expect(text(Array.from(rth.querySelectorAll('tbody tr')).at(-1))).toBe('Gap: no sample in the latest completed period of the current schedule.');
+    expect(text(rth.querySelector('.rth-trend'))).toBe('No sample of the 1 shown was in the returned top 10.');
 
     // One sample in the current period: no divide by zero, the dot sits in the middle.
     api.projectRankTrackingHistory.mockImplementationOnce(async () => ({ status: 200, body: historyBody({
@@ -842,6 +851,26 @@ describe('RankTrackingHistory (C03.6f2 rank history chart)', () => {
     expect(text(rth)).toContain('Gaps are judged against the current schedule: one sample a day. Scheduled sampling is off right now.');
     expect(rth.querySelector('svg.rth-chart circle')?.getAttribute('cx')).toBe('212');
     expect(text(rth)).toContain('This app opened no draft pull request for this project since the oldest period shown.');
+    expect(text(rth.querySelector('.rth-trend'))).toBe('Only one sample was in the returned top 10: position 2 (period from 16 Nov 2026).');
+  });
+
+  it('C24.1b2: words the trend of the top-10 samples by direction in the results, in English and Turkish', async () => {
+    const { root, fixture, api } = await setup();
+    const rth = section(root);
+    api.projectRankTrackingHistory.mockImplementationOnce(async () => ({ status: 200, body: historyBody({
+      points: [point(51, '2026-10-12', 2), point(52, '2026-10-19', 9)], events: [] }) }));
+    await choose(fixture, root, '1');
+    expect(text(rth.querySelector('.rth-trend'))).toBe('Moved down from position 2 (period from 12 Oct 2026) to position 9 (period from 19 Oct 2026). Best position 2, worst 9.');
+    api.projectRankTrackingHistory.mockImplementationOnce(async () => ({ status: 200, body: historyBody({
+      points: [point(51, '2026-10-12', 5), point(52, '2026-10-19', 1), point(53, '2026-10-26', 5)], events: [] }) }));
+    await choose(fixture, root, '1');
+    expect(text(rth.querySelector('.rth-trend'))).toBe('Position 5 in the first and the last sample in the top 10 (periods from 12 Oct 2026 and 26 Oct 2026). Best position 1, worst 5.');
+    TestBed.resetTestingModule();
+    const turkish = await setup({ language: 'tr' });
+    await choose(turkish.fixture, turkish.root, '1');
+    const trend = text(section(turkish.root).querySelector('.rth-trend'));
+    expect(trend).toMatch(/^6\. konumdan \(.+ başlangıçlı dönem\) 3\. konuma \(.+ başlangıçlı dönem\) yükseldi\. En iyi konum: 3, en kötü: 6\. /);
+    expect(trend).toContain('4 örnekten 1 tanesi dönen ilk 10’da değildi: bunlar boşluk değil örnektir ve bu karşılaştırmaya dahil edilmez.');
   });
 
   it('refreshes the list once for a deleted keyword and rejects a malformed or foreign body', async () => {

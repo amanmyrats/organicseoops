@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { DataSummary, trendFacts, trendSentence } from './data-summary';
+import { DataSummary, trendCell, trendFacts, trendSentence } from './data-summary';
 
 const points = (...values: (number | null)[]) => values.map((value, index) => ({ label: `P${index + 1}`, value }));
 
@@ -23,6 +23,19 @@ describe('trendFacts and trendSentence', () => {
     expect(trendSentence(trendFacts(points(5, 5)), 'tr')).toBe('İlk ve son değer aynı: 5 (P1 ve P2). En düşük: 5, en yüksek: 5.');
     expect(trendSentence(trendFacts(points(null)), 'tr')).toBe('Bu tablodaki hiçbir satırda değer yok.');
     expect(trendSentence(trendFacts(points(8)), 'tr')).toBe('Yalnızca bir satırda değer var: 8 (P1).');
+  });
+
+  it('C24.1b2: gives one short trend cell per series, skipping gaps, in English and Turkish', () => {
+    expect(trendCell([null, 2, 3], 'en')).toBe('Rose: 2 → 3');
+    expect(trendCell([1200, null, 800], 'en')).toBe('Fell: 1,200 → 800');
+    expect(trendCell([1, 4, 1], 'en')).toBe('Same: 1 → 1');
+    expect(trendCell([null, 5], 'en')).toBe('One value only');
+    expect(trendCell([null, null], 'en')).toBe('No value');
+    expect(trendCell([1200, null, 800], 'tr')).toBe('Düştü: 1.200 → 800');
+    expect(trendCell([2, 3], 'tr')).toBe('Yükseldi: 2 → 3');
+    expect(trendCell([3, 3], 'tr')).toBe('Aynı: 3 → 3');
+    expect(trendCell([7], 'tr')).toBe('Yalnızca bir değer');
+    expect(trendCell([], 'tr')).toBe('Değer yok');
   });
 });
 
@@ -60,5 +73,21 @@ describe('DataSummary', () => {
     expect(root.querySelector('summary')?.textContent?.trim()).toBe('Veri özeti: Daily clicks');
     expect(root.querySelector('.ds-trend')?.textContent).toBe(
       'Yükseldi. İlk değer: 4 (Oct 1). Son değer: 6 (Oct 3). En düşük: 4, en yüksek: 6. 3 satırdan 1 tanesinde değer yok: bu bir boşluktur, sıfır değildir.');
+  });
+
+  it('C24.1b2: shows the page note instead of a trend sentence for a table of several series, and nothing without one', () => {
+    const fixture = TestBed.createComponent(DataSummary);
+    fixture.componentRef.setInput('name', 'Affected URLs per issue');
+    fixture.componentRef.setInput('columns', ['Issue', 'Crawl #1', 'Crawl #2', 'Trend']);
+    fixture.componentRef.setInput('rows', [{ label: 'Broken links', cells: ['1', '3', 'Rose: 1 → 3'] }, { label: 'My filter', lang: '', cells: ['2', '2', 'Same: 2 → 2'] }]);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.ds-trend')).toBeNull();
+    // A customer-text label is marked as having no language; a product label inherits the summary's.
+    expect(Array.from(root.querySelectorAll('tbody th')).map((cell) => cell.getAttribute('lang'))).toEqual([null, '']);
+    fixture.componentRef.setInput('note', 'One row per issue.');
+    fixture.detectChanges();
+    expect(root.querySelector('.ds-trend')?.textContent).toBe('One row per issue.');
+    expect(Array.from(root.querySelectorAll('tbody tr:first-child td')).map((cell) => cell.textContent)).toEqual(['1', '3', 'Rose: 1 → 3']);
   });
 });

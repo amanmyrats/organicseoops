@@ -505,6 +505,56 @@ describe('Site health page', () => {
     expect(text(gapSummary.querySelector('.ds-trend'))).toBe('Only one row has a value: 80 (Crawl #11). 1 of 2 rows have no value: a gap, not zero.');
   });
 
+  it('C24.1b2: lists the issue and custom-issue histories in one closed data summary per list, by crawl, with gaps and trends', async () => {
+    const issues = [issue('observed_http_error_candidate', 'crawlability', 'error', { history: [null, 2, 3] }),
+      issue('raw_title_short_candidate', 'on_page', 'warning', { history: [4, 4, 1] }),
+      issue('weakly_connected_candidate', 'internal_links', 'notice', { history: [1, 1, 1] }),
+      issue('raw_meta_description_missing_candidate', 'on_page', 'warning', { history: [3] }),
+      // A segment count past the stored URL cut-off is a lower bound: "at least" and no trend direction.
+      issue('raw_title_excessive_candidate', 'on_page', 'notice', { affected_exact: false, active_urls: 4, history: [1, 2, 4] })];
+    const cells = (node: Element | null) => Array.from(node?.querySelectorAll('tbody tr') ?? []).map((row) => Array.from(row.children).map(text));
+    const title = (name: string) => ISSUE_COPY[name].en.title;
+    const { root, fixture } = await setup({ role: 'member', customIssues: customBody(),
+      detail: (crawl) => detailBody(crawl, { issues, custom_issues: customRows() }) });
+    const summary = root.querySelector('[aria-labelledby="sh-issues-title"] app-data-summary details') as HTMLDetailsElement;
+    expect(summary.open).toBe(false);
+    expect(text(summary.querySelector('summary'))).toBe('Data summary: Affected URLs per issue in the last crawls');
+    expect(Array.from(summary.querySelectorAll('thead th')).map(text)).toEqual(['Issue', 'Crawl #10', 'Crawl #11', 'Crawl #12', 'Trend']);
+    // A check that did not run is a labelled gap, never a zero; an issue without a sparkline (one crawl) has no row.
+    expect(cells(summary)).toEqual([[title('observed_http_error_candidate'), 'not run', '2', '3', 'Rose: 2 → 3'],
+      [title('raw_title_short_candidate'), '4', '4', '1', 'Fell: 4 → 1'], [title('weakly_connected_candidate'), '1', '1', '1', 'Same: 1 → 1'],
+      [title('raw_title_excessive_candidate'), '1', '2', 'at least 4', 'Lower bound: no trend']]);
+    expect(text(summary.querySelector('.ds-trend'))).toContain('“not run” means the check did not run in that crawl: a gap, not zero.');
+    expect(text(summary.querySelector('.ds-trend'))).toContain('a count marked “at least” is a lower bound and gets no trend.');
+    // The table follows the issue filters like the list above it.
+    enter(fixture, root.querySelector('#sh-severity'), 'error');
+    expect(cells(root.querySelector('[aria-labelledby="sh-issues-title"] app-data-summary'))).toEqual([[title('observed_http_error_candidate'), 'not run', '2', '3', 'Rose: 2 → 3']]);
+    // Custom issues: only evaluated rows with a sparkline; a crawl without evaluated pages is a labelled gap.
+    const custom = root.querySelector('[aria-labelledby="shc-title"] app-data-summary details') as HTMLDetailsElement;
+    expect(custom.open).toBe(false);
+    expect(text(custom.querySelector('summary'))).toBe('Data summary: Matching URLs per custom issue in the last crawls');
+    expect(Array.from(custom.querySelectorAll('thead th')).map(text)).toEqual(['Custom issue', 'Crawl #10', 'Crawl #11', 'Crawl #12', 'Trend']);
+    expect(cells(custom)).toEqual([['Thin blog titles', 'no evaluated page', '3', '2', 'Fell: 3 → 2']]);
+    expect(custom.querySelector('tbody th')?.getAttribute('lang')).toBe('');
+    TestBed.resetTestingModule();
+    const turkish = await setup({ role: 'member', language: 'tr', customIssues: customBody(),
+      detail: (crawl) => detailBody(crawl, { issues, custom_issues: customRows() }) });
+    const trSummary = turkish.root.querySelector('[aria-labelledby="sh-issues-title"] app-data-summary')!;
+    expect(text(trSummary.querySelector('summary'))).toBe('Veri özeti: Son taramalarda sorun başına etkilenen URL sayısı');
+    expect(Array.from(trSummary.querySelectorAll('thead th')).map(text)).toEqual(['Sorun', 'Tarama #10', 'Tarama #11', 'Tarama #12', 'Eğilim']);
+    expect(cells(trSummary)[0].slice(1)).toEqual(['çalışmadı', '2', '3', 'Yükseldi: 2 → 3']);
+    expect(cells(trSummary)[3].slice(1)).toEqual(['1', '2', 'en az 4', 'Alt sınır: eğilim yok']);
+    expect(text(trSummary.querySelector('.ds-trend'))).toContain('bu bir boşluktur, sıfır değildir');
+    const trCustom = turkish.root.querySelector('[aria-labelledby="shc-title"] app-data-summary')!;
+    expect(text(trCustom.querySelector('summary'))).toBe('Veri özeti: Son taramalarda özel sorun başına eşleşen URL sayısı');
+    expect(cells(trCustom)).toEqual([['Thin blog titles', 'değerlendirilen sayfa yok', '3', '2', 'Düştü: 3 → 2']]);
+    expect(text(trCustom.querySelector('.ds-trend'))).toContain('bu bir boşluktur, sıfır değildir');
+    // A history whose length differs from the score history would mislabel the crawl columns, so there is no table.
+    TestBed.resetTestingModule();
+    const uneven = await setup({ detail: (crawl) => detailBody(crawl) });
+    expect(uneven.root.querySelector('[aria-labelledby="sh-issues-title"] app-data-summary')).toBeNull();
+  });
+
   it('treats malformed or foreign responses as unavailable', async () => {
     const foreign = await setup({ list: listBody({ project_id: 8 }) });
     expect(text(foreign.root.querySelector('p[role="alert"]'))).toBe('Site health is unavailable for this project.');

@@ -1,8 +1,9 @@
 import { Component, computed, input } from '@angular/core';
 import { reviewedText } from '../translation-review';
 
-/** One table row of a chart's data summary: the period label and its already formatted cells. */
-export type SummaryRow = { label: string; cells: string[] };
+/** One table row of a chart's data summary: the period label and its already formatted cells; `lang: ''` marks a
+ * label that is customer text (C24.1b2 custom issue names). */
+export type SummaryRow = { label: string; cells: string[]; lang?: string };
 
 /** What the trend sentence states, worked out in code from the plotted values (C24.1b). */
 export type TrendFacts =
@@ -51,6 +52,24 @@ export function trendSentence(facts: TrendFacts, language: 'en' | 'tr'): string 
   return facts.gaps && facts.kind !== 'empty' ? `${main} ${fill(SENTENCES.gaps[language])}` : main;
 }
 
+const WORDS: Readonly<Record<TrendFacts['kind'], { en: string; tr: string }>> = {
+  up: { en: 'Rose', tr: 'Yükseldi' }, down: { en: 'Fell', tr: 'Düştü' }, same: { en: 'Same', tr: 'Aynı' },
+  single: { en: 'One value only', tr: 'Yalnızca bir değer' }, empty: { en: 'No value', tr: 'Değer yok' },
+};
+
+/**
+ * C24.1b2: the short trend cell for one series in a table of several (one row per series): the same first-to-last
+ * comparison as `trendFacts`, gaps skipped, with both values when there are two or more ("Rose: 3 → 5"; "Same" compares
+ * only the first and the last value, so it never claims nothing changed in between).
+ */
+export function trendCell(values: readonly (number | null)[], language: 'en' | 'tr'): string {
+  const facts = trendFacts(values.map((value, index) => ({ label: String(index), value })));
+  const word = WORDS[facts.kind][language];
+  if (facts.kind === 'empty' || facts.kind === 'single') return word;
+  const format = new Intl.NumberFormat(language === 'tr' ? 'tr-TR' : 'en-US', { maximumFractionDigits: 2 });
+  return `${word}: ${format.format(facts.first)} → ${format.format(facts.last)}`;
+}
+
 /**
  * C24.1b: the shared "Data summary" under a chart: a closed native <details> holding a one-line trend
  * sentence and a real table of the plotted values (the "open data summary" pattern). The chart keeps its
@@ -61,14 +80,14 @@ export function trendSentence(facts: TrendFacts, language: 'en' | 'tr'): string 
   template: `
     <details class="ds" [attr.lang]="language()">
       <summary>{{ t('Data summary') }}: {{ name() }}</summary>
-      <p class="ds-trend">{{ sentence() }}</p>
+      @if (sentence()) { <p class="ds-trend">{{ sentence() }}</p> }
       <div class="table-scroll" tabindex="0" role="region" [attr.aria-label]="name()">
         <table>
           <caption class="visually-hidden">{{ name() }}</caption>
           <thead><tr>@for (column of columns(); track $index) { <th scope="col">{{ column }}</th> }</tr></thead>
           <tbody>
             @for (row of rows(); track $index) {
-              <tr><th scope="row">{{ row.label }}</th>@for (cell of row.cells; track $index) { <td>{{ cell }}</td> }</tr>
+              <tr><th scope="row" [attr.lang]="row.lang ?? null">{{ row.label }}</th>@for (cell of row.cells; track $index) { <td>{{ cell }}</td> }</tr>
             }
           </tbody>
         </table>
@@ -90,13 +109,16 @@ export class DataSummary {
   /** Column headings, the first one for the row labels; already translated by the page. */
   readonly columns = input.required<string[]>();
   readonly rows = input.required<SummaryRow[]>();
-  /** The plotted value of each row, in row order; null is a gap. */
-  readonly values = input.required<(number | null)[]>();
+  /** The plotted value of each row, in row order; null is a gap. Left out for a table of several series (C24.1b2),
+   * which then shows `note` (already translated by the page) instead of a trend sentence. */
+  readonly values = input<(number | null)[] | null>(null);
+  readonly note = input('');
   readonly language = input<'en' | 'tr'>('en');
 
   readonly sentence = computed(() => {
-    const rows = this.rows();
-    return trendSentence(trendFacts(this.values().map((value, index) => ({ label: rows[index]?.label ?? '', value }))), this.language());
+    const rows = this.rows(), values = this.values();
+    if (!values) return this.note();
+    return trendSentence(trendFacts(values.map((value, index) => ({ label: rows[index]?.label ?? '', value }))), this.language());
   });
 
   t(text: string) { return this.language() === 'tr' ? reviewedText(summaryTurkish, text) : text; }

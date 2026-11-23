@@ -3,6 +3,7 @@ import { Component, DestroyRef, computed, effect, input, output, signal, untrack
 import { RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import type { Markets, TrackedKeyword } from './project-rank-tracking';
+import { trendFacts } from './data-summary';
 
 /** C03.6f `rank_history.keyword_history`: one keyword's sampled periods (oldest first) and draft-PR markers (newest first). */
 export type HistoryPoint = { observation_id: number; period_start: string; observed_at: string; in_top_10: boolean; position: number | null;
@@ -26,6 +27,12 @@ export const HISTORY_NOTES: Record<string, string> = {
 export const EVENT_KINDS: Record<string, string> = {
   repository_draft_pr_opened: 'Draft pull request opened by this app on {date} (not a merge or deployment).',
 };
+const TREND = {
+  better: 'Moved up from position {first} (period from {firstAt}) to position {last} (period from {lastAt}). Best position {best}, worst {worst}.',
+  worse: 'Moved down from position {first} (period from {firstAt}) to position {last} (period from {lastAt}). Best position {best}, worst {worst}.',
+  same: 'Position {first} in the first and the last sample in the top 10 (periods from {firstAt} and {lastAt}). Best position {best}, worst {worst}.',
+  outside: '{outside} of {total} samples were not in the returned top 10: they are samples, not gaps, and are left out of this comparison.',
+} as const;
 const RULE_LABELS: Record<string, string> = { point: 'One point per period', gap_before: 'Gap before a point', trailing_gap: 'Gap after the latest point' };
 const DEVICES: Record<string, string> = { desktop: 'Desktop', mobile: 'Mobile' };
 // Chart geometry in viewBox units: positions 1–10 from the top, samples not in the top 10 below the dashed line.
@@ -87,6 +94,7 @@ const ms = (value: string) => Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${
             @if (d.truncated) { <p class="rth-note">{{ fill("Showing the newest {count} periods; older samples are not shown.", { count: d.max_points }) }}</p> }
             @if (d.events_truncated) { <p class="rth-note">{{ fill("Only the newest {count} markers are shown; older draft pull requests in this range are not shown.", { count: d.max_events }) }}</p> }
             @else if (!d.events.length) { <p class="muted">{{ t("This app opened no draft pull request for this project since the oldest period shown.") }}</p> }
+            <p class="rth-trend">{{ trend() }}</p>
             <div class="table-scroll" role="region" tabindex="0" [attr.aria-label]="t('Samples of the selected keyword, oldest first')">
               <table>
                 <caption>{{ t("Samples of the selected keyword, oldest first") }}</caption>
@@ -152,6 +160,24 @@ export class RankTrackingHistory {
   readonly error = signal('');
   readonly data = signal<History | null>(null);
   readonly view = computed(() => { const data = this.data(); return data?.points.length ? this.build(data) : null; });
+  /**
+   * C24.1b2: the trend sentence above the samples table. Only samples in the returned top 10 are compared (first and
+   * last by period); a sample outside it is a real sample, never a gap, so it is counted apart and left out. A lower
+   * position number is higher in the results, so the wording says "moved up"/"moved down", never "rose"/"fell".
+   */
+  readonly trend = computed(() => {
+    const data = this.data();
+    if (!data?.points.length) return '';
+    const ranked = data.points.filter((point) => point.position !== null);
+    const facts = trendFacts(ranked.map((point) => ({ label: this.day(point.period_start), value: point.position })));
+    const total = data.points.length, outside = total - ranked.length;
+    if (facts.kind === 'empty') return this.fill('No sample of the {count} shown was in the returned top 10.', { count: total });
+    const main = facts.kind === 'single'
+      ? this.fill('Only one sample was in the returned top 10: position {position} (period from {period}).', { position: facts.value, period: facts.at })
+      : this.fill(facts.kind === 'down' ? TREND.better : facts.kind === 'up' ? TREND.worse : TREND.same,
+        { first: facts.first, firstAt: facts.firstAt, last: facts.last, lastAt: facts.lastAt, best: facts.min, worst: facts.max });
+    return outside ? `${main} ${this.fill(TREND.outside, { outside, total })}` : main;
+  });
   private generation = 0;
 
   constructor(private readonly api: AccountApi, private readonly destroy: DestroyRef) {
@@ -341,6 +367,12 @@ export const historyTurkish: Readonly<Record<string, string>> = {
   'This app opened no draft pull request for this project since the oldest period shown.': 'Bu uygulama, gösterilen en eski dönemden beri bu proje için taslak çekme isteği açmadı.',
   'Samples of the selected keyword, oldest first': 'Seçilen anahtar kelimenin örnekleri, en eskiden başlayarak',
   'Period from': 'Dönem başlangıcı',
+  'No sample of the {count} shown was in the returned top 10.': 'Gösterilen {count} örneğin hiçbiri dönen ilk 10’da değildi.',
+  'Only one sample was in the returned top 10: position {position} (period from {period}).': 'Yalnızca bir örnek dönen ilk 10’daydı: {position}. konum ({period} başlangıçlı dönem).',
+  'Moved up from position {first} (period from {firstAt}) to position {last} (period from {lastAt}). Best position {best}, worst {worst}.': '{first}. konumdan ({firstAt} başlangıçlı dönem) {last}. konuma ({lastAt} başlangıçlı dönem) yükseldi. En iyi konum: {best}, en kötü: {worst}.',
+  'Moved down from position {first} (period from {firstAt}) to position {last} (period from {lastAt}). Best position {best}, worst {worst}.': '{first}. konumdan ({firstAt} başlangıçlı dönem) {last}. konuma ({lastAt} başlangıçlı dönem) geriledi. En iyi konum: {best}, en kötü: {worst}.',
+  'Position {first} in the first and the last sample in the top 10 (periods from {firstAt} and {lastAt}). Best position {best}, worst {worst}.': 'İlk 10’daki ilk ve son örnekte konum aynı: {first} ({firstAt} ve {lastAt} başlangıçlı dönemler). En iyi konum: {best}, en kötü: {worst}.',
+  '{outside} of {total} samples were not in the returned top 10: they are samples, not gaps, and are left out of this comparison.': '{total} örnekten {outside} tanesi dönen ilk 10’da değildi: bunlar boşluk değil örnektir ve bu karşılaştırmaya dahil edilmez.',
   'Sampled': 'Örnek tarihi',
   'Position': 'Konum',
   'Landing page': 'Açılış sayfası',
