@@ -1,8 +1,9 @@
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
+import { urlChoice, viewQuery, writeView } from './url-state';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
 import { briefQuery, trackQuery } from './keyword-handoff';
@@ -361,7 +362,8 @@ export class ProjectKeywordClusters implements OnInit {
     market: `${market.location_code} · ${market.language_code} · ${DEVICE_LABELS[market.device] ?? market.device}` }))));
   private readonly projectReady = signal(false);
 
-  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
+  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title,
+              private readonly router: Router) {
     effect(() => title.setTitle(`${this.t('Keyword clusters')} — OrganicSEOOps`));
     destroy.onDestroy(() => this.generation++);
   }
@@ -372,8 +374,19 @@ export class ProjectKeywordClusters implements OnInit {
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
       this.projectReady.set([this.organizationId, this.projectId].every((id) => Number.isSafeInteger(id) && id > 0));
+      // C23.1: a shared link opens with its filters; anything that is not one of the select's own values falls back to the default.
+      const query = this.route.snapshot.queryParamMap;
+      this.filters.set({ minShared: Number(urlChoice(query, 'shared', SHARED_OPTIONS.map(String), String(DEFAULT_MIN_SHARED))),
+        device: urlChoice(query, 'device', this.deviceOptions, ''), preset: urlChoice(query, 'sort', this.presetOptions, '') });
       void this.load();
     });
+  }
+
+  /** The link holds only the three select values; the defaults are left out. */
+  private syncUrl() {
+    const filters = this.filters();
+    writeView(this.router, viewQuery({ shared: filters.minShared, device: filters.device, sort: filters.preset },
+      { shared: DEFAULT_MIN_SHARED }), this.destroy);
   }
 
   private async loadProductLanguage() {
@@ -386,17 +399,17 @@ export class ProjectKeywordClusters implements OnInit {
   setShared(value: number) {
     if (!(SHARED_OPTIONS as readonly number[]).includes(value) || value === this.filters().minShared) return;
     this.filters.update((filters) => ({ ...filters, minShared: value }));
-    void this.load();
+    this.syncUrl(); void this.load();
   }
   setDevice(value: string) {
     if (!(this.deviceOptions as readonly string[]).includes(value) || value === this.filters().device) return;
     this.filters.update((filters) => ({ ...filters, device: value }));
-    void this.load();
+    this.syncUrl(); void this.load();
   }
   setPreset(value: string) {
     if (!(this.presetOptions as readonly string[]).includes(value) || value === this.filters().preset) return;
     this.filters.update((filters) => ({ ...filters, preset: value }));
-    void this.load();
+    this.syncUrl(); void this.load();
   }
 
   /** One request per project and filter set; an answer for another project, method or filter set is refused. */

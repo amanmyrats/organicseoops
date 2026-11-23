@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
@@ -16,10 +16,12 @@ function healthBody(project = 9, extra: Record<string, unknown> = {}) {
     active_suppressions: 0, unscored_crawls: [], unscored_has_more: false, ...extra };
 }
 
-type Options = { language?: 'en' | 'tr'; health?: (project: number) => { status: number; body: Record<string, unknown> } };
+type Options = { language?: 'en' | 'tr'; health?: (project: number) => { status: number; body: Record<string, unknown> };
+  query?: Record<string, string | string[]>; lists?: Record<string, unknown[]> };
 async function setup(options: Options = {}) {
   const params = new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' }));
-  const empty = (key: string) => async (_organization: number, project: number) => ({ status: 200, body: { project_id: project, [key]: [], has_more: false } as Record<string, unknown> });
+  const empty = (key: string) => async (_organization: number, project: number) =>
+    ({ status: 200, body: { project_id: project, [key]: options.lists?.[key] ?? [], has_more: false } as Record<string, unknown> });
   const api = {
     productLanguage: vi.fn(async () => options.language === 'tr'
       ? { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } as Record<string, unknown> }
@@ -35,11 +37,12 @@ async function setup(options: Options = {}) {
       (options.health ?? ((value: number) => ({ status: 200, body: healthBody(value) })))(project)),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: params.asObservable() } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: params.asObservable(), snapshot: { queryParamMap: convertToParamMap(options.query ?? {}) } } }] });
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectDashboard);
   fixture.detectChanges();
   await settle(fixture);
-  return { api, fixture, params, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+  return { api, fixture, params, navigate, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 async function settle(fixture: { detectChanges(): void }) {
   for (let index = 0; index < 4; index++) { await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); }
@@ -161,5 +164,50 @@ describe('Project dashboard site health tile', () => {
       'A newer crawl has no score yet. Shown: crawl completed', 'No change since the previous crawl', 'Date unknown']) {
       expect(t(value)).not.toBe(value);
     }
+  });
+});
+
+describe('Project dashboard shareable filters (C23.1)', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const review = (priority: string) => ({ priority, estimated_effort: 'low', business_relevance: 'high', review_reason: 'Checked' });
+  const lists = {
+    sources: [{ id: 1, provider: 'google_search_console', state: 'active', scope_current: true },
+      { id: 2, provider: 'bing_webmaster', state: 'disconnected', scope_current: true }],
+    findings: [{ id: 1, subject: 'Missing titles', detector: 'titles', source_current: true, detected_at: '2026-11-05T10:00:00+00:00', review: review('high') },
+      { id: 2, subject: 'Old redirects', detector: 'redirects', source_current: true, detected_at: '2026-10-01T10:00:00+00:00', review: review('high') },
+      { id: 3, subject: 'Thin pages', detector: 'thin', source_current: true, detected_at: '2026-11-06T10:00:00+00:00', review: null }],
+    actions: [{ action_id: 'a1', state: 'accepted', action_kind: 'fix', source_current: true, affected_urls: [], acceptance_criteria: 'Done', implemented_at: null },
+      { action_id: 'a2', state: 'proposed', action_kind: 'fix', source_current: true, affected_urls: [], acceptance_criteria: 'Done', implemented_at: null }],
+  };
+  const values = (root: HTMLElement) => ['#source-filter', '#provider-filter', '#priority-filter', '#finding-date-filter', '#action-filter']
+    .map((id) => (root.querySelector(id) as HTMLSelectElement | HTMLInputElement).value);
+
+  it('opens with the linked filters, writes each choice back with defaults left out', async () => {
+    const { component, fixture, navigate, root } = await setup({ lists,
+      query: { sources: 'unavailable', provider: 'bing_webmaster', priority: 'high', since: '2026-11-01', actions: 'accepted', org: '7' } });
+    expect(values(root)).toEqual(['unavailable', 'bing_webmaster', 'high', '2026-11-01', 'accepted']);
+    expect(component.filteredSources().map((item) => item.id)).toEqual([2]);
+    expect(component.filteredFindings().map((item) => item.id)).toEqual([1]);
+    expect(component.filteredActions().map((item) => item.action_id)).toEqual(['a1']);
+    expect(navigate).not.toHaveBeenCalled();  // Opening a valid link does not rewrite it.
+
+    const priority = root.querySelector('#priority-filter') as HTMLSelectElement;
+    priority.value = 'all'; priority.dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(component.filteredFindings().map((item) => item.id)).toEqual([1, 3]);
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParamsHandling: 'merge', replaceUrl: true,
+      queryParams: { sources: 'unavailable', provider: 'bing_webmaster', priority: null, since: '2026-11-01', actions: 'accepted' } }));
+    const since = root.querySelector('#finding-date-filter') as HTMLInputElement;
+    since.value = ''; since.dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(navigate.mock.lastCall?.[1]?.queryParams).toMatchObject({ since: null });
+  });
+
+  it('falls back to all for a malformed link or a provider this project has no source for, and removes it from the address', async () => {
+    const { component, navigate, root } = await setup({ lists,
+      query: { sources: 'Current', provider: 'yandex_webmaster', priority: 'urgent', since: '2026-02-30', actions: ['accepted', 'proposed'] } });
+    expect(values(root)).toEqual(['all', 'all', 'all', '', 'all']);
+    expect(component.filteredSources()).toHaveLength(2);
+    expect(component.filteredFindings()).toHaveLength(3);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate.mock.lastCall?.[1]?.queryParams).toEqual({ sources: null, provider: null, priority: null, since: null, actions: null });
   });
 });

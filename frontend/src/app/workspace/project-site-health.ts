@@ -2,8 +2,9 @@ import { reviewedText } from '../translation-review';
 import { Component, DestroyRef, ElementRef, OnInit, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
+import { urlChoice, urlId, viewQuery, writeView } from './url-state';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { AREA_LABELS, AREA_NOT_IN_CRAWL, BAND_LABELS, EVIDENCE_CHECKS, ISSUE_COPY, IssueCopy, METHOD_RULES, SEVERITY_LABELS, SITE_LEVEL_CHECKS, aiThresholdsText,
   pick } from './site-health-copy';
@@ -196,14 +197,14 @@ export { sparkline } from './site-health-spark';
                 <div class="filter-bar">
                   <div class="field">
                     <label for="sh-severity">{{ t("Severity") }}</label>
-                    <select id="sh-severity" (change)="severityFilter.set($any($event.target).value)">
+                    <select id="sh-severity" (change)="setFilter('severity', $any($event.target).value)">
                       <option value="all" [selected]="severityFilter() === 'all'">{{ t("All severities") }}</option>
                       @for (level of severities; track level) { <option [value]="level" [selected]="severityFilter() === level">{{ severityLabel(level) }}</option> }
                     </select>
                   </div>
                   <div class="field">
                     <label for="sh-area">{{ t("Area") }}</label>
-                    <select id="sh-area" (change)="areaFilter.set($any($event.target).value)">
+                    <select id="sh-area" (change)="setFilter('area', $any($event.target).value)">
                       <option value="all" [selected]="areaFilter() === 'all'">{{ t("All areas") }}</option>
                       @for (area of issueAreas(); track area) { <option [value]="area" [selected]="areaFilter() === area">{{ areaLabel(area) }}</option> }
                     </select>
@@ -688,8 +689,11 @@ export class ProjectSiteHealth implements OnInit {
     return (rows[index + 1] ?? rows.find((row) => row.crawl_run_id !== target))?.crawl_run_id ?? null;
   });
 
+  /** C23.1: view state read from the link (`crawl`, `segment`, `severity`, `area`), consumed by the first crawl that opens. */
+  private wanted: { severity: string; area: string } = { severity: 'all', area: 'all' };
+
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef,
-              private readonly host: ElementRef<HTMLElement>, title: Title) {
+              private readonly host: ElementRef<HTMLElement>, title: Title, private readonly router: Router) {
     effect(() => title.setTitle(`${this.t('Site health')} — OrganicSEOOps`));
   }
 
@@ -698,9 +702,23 @@ export class ProjectSiteHealth implements OnInit {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
-      this.segmentId.set(null); this.segmentName.set(''); this.segmentPath.set('');
-      void this.load();
+      const query = this.route.snapshot.queryParamMap;
+      this.segmentId.set(urlId(query, 'segment')); this.segmentName.set(''); this.segmentPath.set('');
+      this.wanted = { severity: urlChoice(query, 'severity', SEVERITIES, 'all'), area: urlChoice(query, 'area', AREAS, 'all') };
+      void this.load(urlId(query, 'crawl'));
     });
+  }
+
+  /** The shareable link holds ids and fixed choices only (never URLs, names or reasons); defaults are left out. */
+  private syncUrl() {
+    writeView(this.router, viewQuery({ crawl: this.selected(), segment: this.segmentId(),
+      severity: this.severityFilter(), area: this.areaFilter() }, { severity: 'all', area: 'all' }), this.destroy);
+  }
+
+  setFilter(kind: 'severity' | 'area', value: string) {
+    if (kind === 'severity') this.severityFilter.set(SEVERITIES.some((item) => item === value) ? value : 'all');
+    else this.areaFilter.set(this.issueAreas().some((item) => item === value) ? value : 'all');
+    this.syncUrl();
   }
 
   private async loadProductLanguage() {
@@ -740,7 +758,7 @@ export class ProjectSiteHealth implements OnInit {
       if (generation !== this.generation) return;
       if (segment !== null && result.status === 'fulfilled' && result.value.status === 404) {
         // The segment was deleted elsewhere: fall back to the whole site instead of retrying a dead id.
-        this.segmentId.set(null);
+        this.segmentId.set(null); this.syncUrl();
         await this.load(select);
         if (this.list()) this.message.set('That segment no longer exists. The whole site is shown.');
         return;
@@ -769,7 +787,10 @@ export class ProjectSiteHealth implements OnInit {
     this.selected.set(crawl); this.detailError.set(false);
     if (!refresh) {
       this.detail.set(null); this.detailLoading.set(true); this.suppressFor.set(null);
-      this.severityFilter.set('all'); this.areaFilter.set('all');
+      // A link's filters apply to the first crawl that opens; choosing another crawl starts from all issues again.
+      this.severityFilter.set(this.wanted.severity); this.areaFilter.set(this.wanted.area);
+      this.wanted = { severity: 'all', area: 'all' };
+      this.syncUrl();
       // The compare defaults follow the crawl on screen, so a result built on them no longer matches the selects.
       if (this.compareBase() === null || this.compareTarget() === null) this.clearComparison();
     }
@@ -779,6 +800,8 @@ export class ProjectSiteHealth implements OnInit {
       const detail = result.status === 200 ? readDetail(result.body, project, crawl, segment) : null;
       if (!detail) throw new Error();
       this.detail.set(detail);
+      // A linked area this crawl has no issue in would leave the select without its option and the list empty.
+      if (this.areaFilter() !== 'all' && !this.issueAreas().some((area) => area === this.areaFilter())) { this.areaFilter.set('all'); this.syncUrl(); }
     } catch {
       if (generation === this.detailGeneration) { this.detail.set(null); this.detailError.set(true); }
     } finally {
@@ -829,6 +852,7 @@ export class ProjectSiteHealth implements OnInit {
     if (id === this.segmentId()) return;
     this.segmentId.set(id);
     await this.load(this.selected());
+    this.syncUrl();
     // The reload re-renders the selector, so keyboard users get it back instead of losing focus to the page.
     this.focusLater('sh-segment');
   }

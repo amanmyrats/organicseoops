@@ -2,7 +2,8 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, DestroyRef, OnInit, computed, effect, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { urlId, viewQuery, writeView } from './url-state';
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
@@ -354,7 +355,11 @@ export class ProjectCrawlStatistics implements OnInit {
   readonly shownCrawl = computed(() => this.stats()?.crawl.crawl_run_id ?? this.chosen());
   readonly histogramMax = computed(() => Math.max(1, ...(this.stats()?.links.depth.histogram.map((bin) => bin.pages) ?? [])));
 
-  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title) {
+  /** C23.1: the crawl id a shared link asked for, until it loads or is replaced by a choice; a 404 for it falls back to the latest. */
+  private linkedCrawl: number | null = null;
+
+  constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi, private readonly destroy: DestroyRef, title: Title,
+              private readonly router: Router) {
     effect(() => title.setTitle(`${this.t('Crawl statistics')} — OrganicSEOOps`));
     destroy.onDestroy(() => this.generation++);
   }
@@ -364,7 +369,9 @@ export class ProjectCrawlStatistics implements OnInit {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe((params) => {
       this.organizationId = Number(params.get('organizationId'));
       this.projectId = Number(params.get('projectId'));
-      this.chosen.set(null);
+      // The id is only a request: the server answers for this project's crawls only (a foreign or deleted id is a 404).
+      this.linkedCrawl = urlId(this.route.snapshot.queryParamMap, 'crawl');
+      this.chosen.set(this.linkedCrawl);
       this.crawls.set([]);
       void this.loadCrawls();
       void this.load();
@@ -390,9 +397,12 @@ export class ProjectCrawlStatistics implements OnInit {
 
   choose(crawl: number) {
     if (this.loading() || !Number.isSafeInteger(crawl) || crawl <= 0 || crawl === this.shownCrawl()) return;
-    this.chosen.set(crawl);
-    void this.load();
+    this.chosen.set(crawl); this.linkedCrawl = null;
+    this.syncUrl(); void this.load();
   }
+
+  /** The link holds the chosen crawl id only; "the latest" (no choice) leaves the key out. */
+  private syncUrl() { writeView(this.router, viewQuery({ crawl: this.chosen() }), this.destroy); }
 
   /** One request per project and crawl; the answer must be this project's and, when asked for, this crawl's. */
   async load() {
@@ -404,6 +414,12 @@ export class ProjectCrawlStatistics implements OnInit {
       const result = await this.api.projectCrawlStatistics(organization, project, crawl ?? undefined);
       if (generation !== this.generation) return;
       const data = result.status === 200 ? readStatistics(result.body, project, crawl) : null;
+      if (!data && result.status === 404 && crawl !== null && crawl === this.linkedCrawl) {
+        // A stale or foreign linked crawl: show the latest one instead and drop the id from the address.
+        this.linkedCrawl = null; this.chosen.set(null); this.syncUrl();
+        void this.load();
+        return;
+      }
       if (!data) {
         this.error.set(result.status === 403 ? MESSAGES.forbidden : result.status === 404 && crawl !== null ? MESSAGES.notFound
           : result.status === 404 ? MESSAGES.forbidden : MESSAGES.failed);

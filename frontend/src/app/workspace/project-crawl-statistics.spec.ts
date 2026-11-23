@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
@@ -38,7 +38,7 @@ const health = (ids: number[]) => ({ project_id: 9, snapshots: ids.slice(0, 1).m
   unscored_crawls: ids.slice(1).map((id, index) => ({ crawl_run_id: id, crawl_completed_at: `2026-11-0${8 - index}T08:00:00+00:00` })) });
 
 type Reply = { status: number; body: Record<string, unknown> };
-async function setup(options: { stats?: (crawl?: number) => Reply; site?: Reply; language?: 'en' | 'tr' } = {}) {
+async function setup(options: { stats?: (crawl?: number) => Reply; site?: Reply; language?: 'en' | 'tr'; query?: Record<string, string | string[]> } = {}) {
   const { stats = (crawl) => ({ status: 200, body: body(crawl ?? 31) }), site = { status: 200, body: health([31, 30, 29]) }, language = 'en' } = options;
   const api = {
     productLanguage: vi.fn(async () => language === 'tr'
@@ -48,11 +48,13 @@ async function setup(options: { stats?: (crawl?: number) => Reply; site?: Reply;
     projectCrawlStatistics: vi.fn(async (_organization: number, _project: number, crawl?: number) => stats(crawl)),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable(),
+      snapshot: { queryParamMap: convertToParamMap(options.query ?? {}) } } }] });
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectCrawlStatistics);
   fixture.detectChanges();
   await settle(fixture);
-  return { api, fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+  return { api, fixture, navigate, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 async function settle(fixture: { detectChanges(): void }) {
   for (let index = 0; index < 4; index++) { await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); }
@@ -178,6 +180,30 @@ describe('ProjectCrawlStatistics', () => {
     api.projectCrawlStatistics.mockImplementationOnce(async () => ({ status: 200, body: { ...body(30), project_id: 10 } }));
     await component.load(); await settle(fixture);
     expect(text(root.querySelector('[role="alert"]'))).toBe(MESSAGES.failed);
+  });
+
+  it('C23.1: opens the crawl a shared link names, writes a choice back, and falls back to the latest for a stale or malformed id', async () => {
+    const { api, fixture, navigate, root } = await setup({ query: { crawl: '30', org: '7' } });
+    expect(api.projectCrawlStatistics).toHaveBeenCalledExactlyOnceWith(7, 9, 30);
+    expect(text(section(root, 'cs-crawl-title'))).toContain('Crawl #30');
+    expect((root.querySelector('#cs-crawl') as HTMLSelectElement).value).toBe('30');
+    expect(navigate).not.toHaveBeenCalled();
+    const select = root.querySelector('#cs-crawl') as HTMLSelectElement;
+    select.value = '29'; select.dispatchEvent(new Event('change')); await settle(fixture);
+    expect(api.projectCrawlStatistics).toHaveBeenLastCalledWith(7, 9, 29);
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '29' }, queryParamsHandling: 'merge', replaceUrl: true }));
+    TestBed.resetTestingModule();
+
+    // A deleted or foreign crawl is a 404: the latest crawl is shown and the id leaves the address.
+    const stale = await setup({ query: { crawl: '5' }, stats: (crawl) => crawl === 5 ? { status: 404, body: {} } : { status: 200, body: body(crawl ?? 31) } });
+    expect(stale.api.projectCrawlStatistics.mock.calls.map((call) => call[2])).toEqual([5, undefined]);
+    expect(text(section(stale.root, 'cs-crawl-title'))).toContain('Crawl #31');
+    expect(stale.root.querySelector('[role="alert"]')).toBeNull();
+    expect(stale.navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: null } }));
+    TestBed.resetTestingModule();
+
+    const malformed = await setup({ query: { crawl: '30x' } });
+    expect(malformed.api.projectCrawlStatistics).toHaveBeenCalledExactlyOnceWith(7, 9, undefined);
   });
 
   it('validates what it renders', () => {

@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
@@ -141,7 +141,8 @@ const echo = (body: Record<string, unknown>, segment?: number) => segment === un
 
 type Options = { role?: string; language?: 'en' | 'tr'; list?: Record<string, unknown>;
   detail?: (crawl: number, segment?: number) => Record<string, unknown>; listStatus?: number; suppressions?: Record<string, unknown>;
-  segments?: Record<string, unknown>; segmentsStatus?: number; customIssues?: Record<string, unknown>; customStatus?: number };
+  segments?: Record<string, unknown>; segmentsStatus?: number; customIssues?: Record<string, unknown>; customStatus?: number;
+  query?: Record<string, string | string[]> };
 async function setup(options: Options = {}) {
   const api = {
     productLanguage: vi.fn(async () => options.language === 'tr'
@@ -174,12 +175,14 @@ async function setup(options: Options = {}) {
       ({ status: 200, body: { project_id: 9, deleted_custom_issue_id: id } as Record<string, unknown> })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable(),
+      snapshot: { queryParamMap: convertToParamMap(options.query ?? {}) } } }] });
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectSiteHealth);
   fixture.detectChanges();
   await vi.waitFor(() => expect(api.projectSiteHealth).toHaveBeenCalled());
   await settle(fixture);
-  return { api, fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+  return { api, navigate, fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 async function settle(fixture: { detectChanges(): void }) {
   for (let index = 0; index < 4; index++) { await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); }
@@ -327,6 +330,33 @@ describe('Site health page', () => {
     expect(Array.from(root.querySelectorAll('.sh-issues h3')).map(text)).toEqual(['Pages with very few internal links']);
     component.areaFilter.set('schema'); fixture.detectChanges();
     expect(text(root.querySelector('.sh-issues'))).toContain('No issue matches these filters');
+  });
+
+  it('C23.1: restores the crawl, segment and filters from the link and writes only ids and fixed choices back', async () => {
+    const { api, navigate, fixture, root } = await setup({ query: { crawl: '11', segment: '5', severity: 'bogus', area: 'internal_links' } });
+    expect(api.projectSiteHealth).toHaveBeenCalledWith(7, 9, 5);
+    expect(api.projectSiteHealthDetail).toHaveBeenCalledWith(7, 9, 11, 5);
+    expect((root.querySelector('#sh-segment') as HTMLSelectElement).value).toBe('5');
+    expect((root.querySelector('#sh-severity') as HTMLSelectElement).value).toBe('all');
+    expect(Array.from(root.querySelectorAll('.sh-issues h3')).map(text)).toEqual(['Pages with very few internal links']);
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '11', segment: '5', severity: null, area: 'internal_links' },
+      queryParamsHandling: 'merge', replaceUrl: true }));
+    enter(fixture, root.querySelector('#sh-severity'), 'warning');
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '11', segment: '5', severity: 'warning', area: 'internal_links' },
+      queryParamsHandling: 'merge', replaceUrl: true }));
+    for (const call of navigate.mock.calls) {
+      for (const value of Object.values((call[1] as { queryParams: Record<string, string | null> }).queryParams)) expect(value === null || /^[a-z0-9_]+$/.test(value)).toBe(true);
+    }
+  });
+
+  it('C23.1: ignores a malformed or stale link and falls back to the latest crawl, whole site and all issues', async () => {
+    const { api, navigate, component } = await setup({ query: { crawl: '999', segment: '-3', severity: ['error', 'warning'], area: 'schema' } });
+    expect(api.projectSiteHealth).toHaveBeenCalledExactlyOnceWith(7, 9);
+    expect(api.projectSiteHealthDetail).toHaveBeenCalledExactlyOnceWith(7, 9, 12);
+    expect(component.severityFilter()).toBe('all');
+    expect(component.areaFilter()).toBe('all');
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { crawl: '12', segment: null, severity: null, area: null },
+      queryParamsHandling: 'merge', replaceUrl: true }));
   });
 
   it('switches crawls and keeps a missing previous crawl without change counts', async () => {

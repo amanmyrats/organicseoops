@@ -2,9 +2,10 @@ import { reviewedText } from '../translation-review';
 import { Title } from '@angular/platform-browser';
 import { Component, DestroyRef, effect, OnInit, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountApi } from '../account/account-api';
 import { SearchPerformance } from './search-performance';
+import { isDay, urlChoice, urlDay, viewQuery, writeView } from './url-state';
 import { environment } from '../../environments/environment';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { BAND_LABELS, pick } from './site-health-copy';
@@ -25,6 +26,13 @@ type HealthScore = { score: number | null; band: string; exact: boolean; complet
 type Health = { latest: HealthScore | null; previous: HealthScore | null; newer_unscored: boolean };
 const HEALTH_METHOD = 'site-health-v1';
 const HEALTH_BANDS = ['poor', 'needs_work', 'good', 'excellent', 'not_scored'];
+/** C23.1: the values of the dashboard's fixed filter selects, the only ones a shared link may carry. */
+const SOURCE_STATES = ['all', 'current', 'unavailable'] as const;
+const PRIORITIES = ['all', 'high', 'medium', 'low', 'unprioritized'] as const;
+const ACTION_STATES = ['all', 'proposed', 'accepted', 'in_progress', 'implemented', 'verified', 'outcome_reviewed', 'dismissed'] as const;
+/** A recorded provider key (`google_search_console`, …); it is checked against the loaded sources before it filters. */
+const PROVIDER_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+type DashboardFilter = 'sources' | 'provider' | 'priority' | 'since' | 'actions';
 
 /** Reads the site health list for the dashboard tile; anything malformed or foreign reads as unavailable (null). */
 export function readHealth(body: Record<string, unknown>, project: number): Health | null {
@@ -125,16 +133,16 @@ export function readHealth(body: Record<string, unknown>, project: number): Heal
           <div class="filter-bar">
             <div class="field">
               <label for="source-filter">{{ t("Filter sources by availability") }}</label>
-              <select id="source-filter" [value]="sourceFilter()" (change)="sourceFilter.set($any($event.target).value)">
+              <select id="source-filter" [value]="sourceFilter()" (change)="setFilter('sources', $any($event.target).value)">
                 <option value="all">{{ t("All source states") }}</option><option value="current">{{ t("Current scope") }}</option>
                 <option value="unavailable">{{ t("Disconnected, stale or unavailable") }}</option>
               </select>
             </div>
             <div class="field">
               <label for="provider-filter">{{ t("Filter by recorded provider") }}</label>
-              <select id="provider-filter" [value]="providerFilter()" (change)="providerFilter.set($any($event.target).value)">
-                <option value="all">{{ t("All providers") }}</option>
-                @for (provider of providerChoices(); track provider) { <option lang="en" [value]="provider">{{ provider }}</option> }
+              <select id="provider-filter" (change)="setFilter('provider', $any($event.target).value)">
+                <option value="all" [selected]="providerFilter() === 'all'">{{ t("All providers") }}</option>
+                @for (provider of providerChoices(); track provider) { <option lang="en" [value]="provider" [selected]="provider === providerFilter()">{{ provider }}</option> }
               </select>
             </div>
           </div>
@@ -163,14 +171,14 @@ export function readHealth(body: Record<string, unknown>, project: number): Heal
           <div class="filter-bar">
             <div class="field">
               <label for="priority-filter">{{ t("Filter human-reviewed priority") }}</label>
-              <select id="priority-filter" [value]="priorityFilter()" (change)="priorityFilter.set($any($event.target).value)">
+              <select id="priority-filter" [value]="priorityFilter()" (change)="setFilter('priority', $any($event.target).value)">
                 <option value="all">{{ t("All priorities") }}</option><option value="high">{{ t("High") }}</option><option value="medium">{{ t("Medium") }}</option>
                 <option value="low">{{ t("Low") }}</option><option value="unprioritized">{{ t("Not reviewed") }}</option>
               </select>
             </div>
             <div class="field">
               <label for="finding-date-filter">{{ t("Finding recorded on or after this UTC date") }}</label>
-              <input id="finding-date-filter" type="date" [value]="findingSince()" (change)="findingSince.set($any($event.target).value)" />
+              <input id="finding-date-filter" type="date" [value]="findingSince()" (change)="setFilter('since', $any($event.target).value)" />
             </div>
           </div>
           @if (findingError()) { <p role="alert">{{ t("Finding evidence unavailable; this is not “no issues found”.") }}</p> }
@@ -197,7 +205,7 @@ export function readHealth(body: Record<string, unknown>, project: number): Heal
           <div class="filter-bar">
             <div class="field">
               <label for="action-filter">{{ t("Filter manual action state") }}</label>
-              <select id="action-filter" [value]="actionFilter()" (change)="actionFilter.set($any($event.target).value)">
+              <select id="action-filter" [value]="actionFilter()" (change)="setFilter('actions', $any($event.target).value)">
                 <option value="all">{{ t("All states") }}</option><option value="proposed">{{ t("Proposed") }}</option>
                 <option value="accepted">{{ t("Accepted") }}</option><option value="in_progress">{{ t("In progress") }}</option>
                 <option value="implemented">{{ t("Implementation logged") }}</option><option value="verified">{{ t("Technical review recorded") }}</option>
@@ -308,7 +316,7 @@ export class ProjectDashboard implements OnInit {
   private generation = 0;
 
   constructor(private readonly route: ActivatedRoute, private readonly api: AccountApi,
-              private readonly destroyRef: DestroyRef, title: Title) {
+              private readonly destroyRef: DestroyRef, title: Title, private readonly router: Router) {
     effect(() => title.setTitle(`${this.t('Evidence and action dashboard')} — OrganicSEOOps`));
   }
 
@@ -323,8 +331,14 @@ export class ProjectDashboard implements OnInit {
       this.setupSteps.set([]);
       this.sourceError.set(false); this.findingError.set(false); this.actionError.set(false); this.localError.set(false);
       this.error.set(''); this.loading.set(true);
-      this.sourceFilter.set('all'); this.providerFilter.set('all');
-      this.priorityFilter.set('all'); this.findingSince.set(''); this.actionFilter.set('all');
+      // C23.1: a shared link opens with its filters; a value that does not parse falls back to "all" (the provider is
+      // checked against the loaded sources in `load()`).
+      const query = this.route.snapshot.queryParamMap, provider = query.getAll('provider');
+      this.sourceFilter.set(urlChoice(query, 'sources', SOURCE_STATES, 'all'));
+      this.providerFilter.set(provider.length === 1 && PROVIDER_KEY.test(provider[0]) ? provider[0] : 'all');
+      this.priorityFilter.set(urlChoice(query, 'priority', PRIORITIES, 'all'));
+      this.findingSince.set(urlDay(query, 'since') ?? '');
+      this.actionFilter.set(urlChoice(query, 'actions', ACTION_STATES, 'all'));
       if (Number.isSafeInteger(this.organizationId) && this.organizationId > 0
           && Number.isSafeInteger(this.projectId) && this.projectId > 0) void this.load();
       else { this.loading.set(false); this.error.set('Select a current authorized project.'); }
@@ -385,6 +399,10 @@ export class ProjectDashboard implements OnInit {
             && typeof row['state'] === 'string' && typeof row['scope_current'] === 'boolean')
           .map((row) => row as Source));
       } else this.sourceError.set(true);
+      // A linked provider this project has no source for would hide every row behind a select without its option.
+      if (this.providerFilter() !== 'all' && !this.providerChoices().includes(this.providerFilter())) {
+        this.providerFilter.set('all'); this.syncUrl();
+      }
       if (findings.status === 'fulfilled' && findings.value.status === 200
           && findings.value.body['project_id'] === this.projectId
           && Array.isArray(findings.value.body['findings'])) {
@@ -423,6 +441,24 @@ export class ProjectDashboard implements OnInit {
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }
+  }
+
+  /** C23.1: one filter choice settles; only the select's own values (or a real day) are kept and written to the link. */
+  setFilter(kind: DashboardFilter, value: string) {
+    const choice = <T extends string>(list: readonly T[]) => list.find((item) => item === value) ?? 'all';
+    if (kind === 'sources') this.sourceFilter.set(choice(SOURCE_STATES));
+    else if (kind === 'provider') this.providerFilter.set(choice(this.providerChoices()));
+    else if (kind === 'priority') this.priorityFilter.set(choice(PRIORITIES));
+    else if (kind === 'since') this.findingSince.set(isDay(value) ? value : '');
+    else this.actionFilter.set(choice(ACTION_STATES));
+    this.syncUrl();
+  }
+
+  /** The link holds the five filter values only (provider keys are recorded provider names, never customer text). */
+  private syncUrl() {
+    writeView(this.router, viewQuery({ sources: this.sourceFilter(), provider: this.providerFilter(), priority: this.priorityFilter(),
+      since: this.findingSince(), actions: this.actionFilter() },
+    { sources: 'all', provider: 'all', priority: 'all', actions: 'all' }), this.destroyRef);
   }
 
   filteredSources() {

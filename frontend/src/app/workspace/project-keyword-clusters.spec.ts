@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
@@ -41,8 +41,8 @@ function body(overrides: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 type Reply = { status: number; body: Record<string, unknown> };
-async function setup(options: { clusters?: (filters: Record<string, unknown>) => Reply; language?: 'en' | 'tr' } = {}) {
-  const { clusters = () => ({ status: 200, body: body() }), language = 'en' } = options;
+async function setup(options: { clusters?: (filters: Record<string, unknown>) => Reply; language?: 'en' | 'tr'; query?: Record<string, string | string[]> } = {}) {
+  const { clusters = () => ({ status: 200, body: body() }), language = 'en', query = {} } = options;
   const api = {
     productLanguage: vi.fn(async () => language === 'tr'
       ? { status: 200, body: { language: 'tr', current_ui_language: 'tr', current_email_language: 'tr' } as Record<string, unknown> }
@@ -53,11 +53,13 @@ async function setup(options: { clusters?: (filters: Record<string, unknown>) =>
     projectResearch: vi.fn(async () => ({ status: 200, body: {} as Record<string, unknown> })),
   };
   TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable() } }] });
+    { provide: ActivatedRoute, useValue: { paramMap: new BehaviorSubject(convertToParamMap({ organizationId: '7', projectId: '9' })).asObservable(),
+      snapshot: { queryParamMap: convertToParamMap(query) } } }] });
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectKeywordClusters);
   fixture.detectChanges();
   await settle(fixture);
-  return { api, fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+  return { api, fixture, navigate, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 async function settle(fixture: { detectChanges(): void }) {
   for (let index = 0; index < 4; index++) { await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); }
@@ -176,6 +178,28 @@ describe('ProjectKeywordClusters', () => {
     component.setShared(7); await settle(fixture);
     expect(text(root.querySelector('[role="alert"]'))).toBe(MESSAGES.failed);
     expect(root.querySelector('.kc-cluster')).toBeNull();
+  });
+
+  it('C23.1: opens with the filters in a shared link, writes each choice back and ignores what is not a select value', async () => {
+    const echo = (filters: Record<string, unknown>) => ({ status: 200, body: body({ min_shared: filters['minShared'], device: filters['device'] ?? null, preset: filters['preset'] ?? null }) });
+    const { api, fixture, navigate, root } = await setup({ clusters: echo, query: { shared: '5', device: 'mobile', sort: 'volume', org: '7' } });
+    expect(api.projectKeywordClusters).toHaveBeenCalledTimes(1);
+    expect(api.projectKeywordClusters).toHaveBeenCalledWith(7, 9, { minShared: 5, device: 'mobile', preset: 'volume' });
+    expect(['#kc-shared', '#kc-device', '#kc-preset'].map((id) => (root.querySelector(id) as HTMLSelectElement).value)).toEqual(['5', 'mobile', 'volume']);
+    expect(root.querySelectorAll('.kc-cluster')).toHaveLength(2);
+    expect(navigate).not.toHaveBeenCalled();  // Opening a link does not rewrite it.
+
+    const select = root.querySelector('#kc-shared') as HTMLSelectElement;
+    select.value = '3'; select.dispatchEvent(new Event('change')); await settle(fixture);
+    expect(api.projectKeywordClusters).toHaveBeenLastCalledWith(7, 9, { minShared: 3, device: 'mobile', preset: 'volume' });
+    expect(navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ queryParams: { shared: null, device: 'mobile', sort: 'volume' },
+      queryParamsHandling: 'merge', replaceUrl: true }));
+    TestBed.resetTestingModule();
+
+    // Malformed, repeated or unknown values fall back to the defaults; nothing is sent the server would not accept.
+    const stale = await setup({ query: { shared: '11', device: ['mobile', 'desktop'], sort: 'Volume' } });
+    expect(stale.api.projectKeywordClusters).toHaveBeenCalledWith(7, 9, { minShared: 3 });
+    expect((stale.root.querySelector('#kc-shared') as HTMLSelectElement).value).toBe('3');
   });
 
   it('embeds the AI review panel with the shown clusters as its choices, and reloads the clusters after a decision', async () => {

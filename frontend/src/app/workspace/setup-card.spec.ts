@@ -197,7 +197,7 @@ describe('Dashboard setup card', () => {
       ...overrides,
     };
     TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: AccountApi, useValue: api },
-      { provide: ActivatedRoute, useValue: { paramMap: params.asObservable() } }] });
+      { provide: ActivatedRoute, useValue: { paramMap: params.asObservable(), snapshot: { queryParamMap: convertToParamMap({}) } } }] });
     const fixture = TestBed.createComponent(ProjectDashboard);
     fixture.detectChanges();
     for (let index = 0; index < 4; index++) { await new Promise((resolve) => setTimeout(resolve)); fixture.detectChanges(); }
