@@ -51,6 +51,14 @@ class CompetitorApi {
       { id: 3, provider_id: 1, name: 'Free model', access_tier: 'free', max_output_tokens: null, price_known: true }],
       accounts: [{ id: 5, provider_id: 1, label: 'Org account', source: 'organization' }], jobs: [] } };
   }
+  estimates: Record<string, unknown>[] = [];
+  async projectUsageEstimate(_org: number, project: number, request: Record<string, unknown>): Promise<ApiResult> {
+    this.estimates.push(structuredClone(request));
+    return { status: 200, body: { project_id: project, estimate: { method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00',
+      handler: request['handler'], provider: 'ai', units: 1, fits: true, blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' },
+      internal_month: { starts_on: '2026-11-01', ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10,
+        used_units: 2, remaining_units: 8, active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } };
+  }
   async updateProjectOnboarding(_org: number, project: number, data: Record<string, unknown>): Promise<ApiResult> {
     this.patches.push(data);
     if (this.patchStatus === 409) return { status: 409, body: { configuration: { ...this.config, revision: 9 } } };
@@ -163,5 +171,40 @@ describe('Competitor suggestions', () => {
     expect(api.requests[0]).toMatchObject({ ai_processing_permission: true, model_id: 2, account_id: 5, max_output_tokens: 1024, max_cost_usd: '0.05' });
     expect(Object.keys(api.requests[0]).sort()).toEqual(['account_id', 'ai_processing_permission', 'idempotency_key', 'max_cost_usd', 'max_output_tokens', 'model_id']);
     expect(String(api.requests[0]['idempotency_key'])).toMatch(/^[0-9a-f]{32}$/); expect(component.message()).toContain('Request queued');
+  });
+
+  it('C22.1p checks the exact check input for a member and stays quiet for an invalid or unticked form, a hidden form and after the launch', async () => {
+    api.role = 'member'; const { component, harness, root } = await screen();
+    const form = root.querySelector<HTMLFormElement>('.cs-launch')!;
+    const field = <T extends HTMLElement>(name: string) => form.elements.namedItem(name) as unknown as T;
+    async function edit(name: string, value?: string) {
+      const node = field<HTMLInputElement>(name); if (value !== undefined) node.value = value;
+      node.dispatchEvent(new Event('change', { bubbles: true })); harness.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve)); harness.detectChanges();
+    }
+    await edit('model_id', '2'); await edit('account_id', '5'); await edit('max_cost_usd', ' 0.05 ');
+    expect(form.checkValidity()).toBe(false); expect(component.checkEstimateInput()).toBeNull(); // AI processing not allowed yet
+    field<HTMLInputElement>('ai_processing_permission').checked = true; await edit('ai_processing_permission');
+    const input = { ai_processing_permission: true, model_id: 2, account_id: 5, max_output_tokens: 1024, max_cost_usd: '0.05' };
+    expect(component.checkEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(api.estimates).toHaveLength(1));
+    expect(api.estimates[0]).toEqual({ handler: 'check_competitor_candidates', input });
+    await vi.waitFor(() => { harness.detectChanges(); expect(root.querySelector('#cs-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(root.querySelector('button[aria-describedby=cs-usage-check]')?.textContent).toContain('Run the check (uses one AI unit)');
+    for (const cost of ['0', '0.000000', '1e1', '.5', '100.000001', '1000']) { // no HTML pattern here; `_max_cost` refuses these
+      await edit('max_cost_usd', cost); expect(component.checkEstimateInput(), cost).toBeNull();
+    }
+    await edit('max_cost_usd', '0.05'); await edit('max_output_tokens', '4097'); expect(component.checkEstimateInput()).toBeNull();
+    await edit('max_output_tokens', '1024'); expect(component.checkEstimateInput()).toEqual(input);
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await harness.fixture.whenStable(); harness.detectChanges();
+    expect(api.requests).toHaveLength(1);
+    const { idempotency_key, ...body } = api.requests[0]; expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+    expect(component.checkEstimateInput()).toBeNull(); // the launch drops the draft
+    // A refresh that removes the form (no profile any more) drops a new draft too, so a re-created blank form shows no line.
+    await edit('max_output_tokens', '1024'); expect(component.checkEstimateInput()).toEqual(input);
+    api.profileConfigured = false; await component.refreshChecks(); harness.detectChanges();
+    expect(root.querySelector('.cs-launch')).toBeNull(); expect(component.checkEstimateInput()).toBeNull();
+    api.profileConfigured = true; await component.refreshChecks(); harness.detectChanges();
+    expect(root.querySelector('.cs-launch')).not.toBeNull(); expect(component.checkEstimateInput()).toBeNull();
   });
 });

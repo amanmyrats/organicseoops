@@ -33,12 +33,19 @@ const research = (overrides: Record<string, unknown> = {}): Result => ({ status:
 const queued = (overrides: Record<string, unknown> = {}): Result => ({ status: 202, body: { rules: RULES,
   draft: draft(50, { status: 'queued', summary_id: null, ...overrides }) } });
 
-function api(first: Result, overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
+const estimated = (project: number, request: Record<string, unknown>): Result => ({ status: 200, body: { project_id: project, estimate: {
+  method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00', handler: request['handler'], provider: 'ai', units: 1, fits: true,
+  blocked_by: [], commercial: { available: false, reason: 'trial_unavailable' }, internal_month: { starts_on: '2026-11-01',
+    ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10, used_units: 2, remaining_units: 8,
+      active_jobs: 0, active_job_limit: 5, fits_units: true, fits_active_jobs: true }] }, rules: [] } } });
+
+function api(first: Result,overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
   return {
     projectReportSummaries: vi.fn(async (): Promise<Result> => first),
     projectResearch: vi.fn(async (): Promise<Result> => research()),
     queueProjectReportSummary: vi.fn(async (): Promise<Result> => queued()),
     reviewProjectReportSummary: vi.fn(async (): Promise<Result> => ({ status: 200, body: { summary: approved(40, { reviewed_by: 'you' }) } })),
+    projectUsageEstimate: vi.fn(async (_org: number, project: number, request: Record<string, unknown>): Promise<Result> => estimated(project, request)),
     ...overrides,
   };
 }
@@ -292,6 +299,37 @@ describe('ReportSummaries', () => {
     expect(root.querySelector('.rs-open')?.textContent).toContain('already has an open summary in that language');
     await fill(fixture, root, { language: 'tr' });
     expect(root.querySelector('.rs-open')).toBeNull();
+  });
+
+  it('C22.1p checks the exact draft input and stays quiet for an invalid form, an open summary, a member and after the launch', async () => {
+    const mock = api(list([approved(40)]), { queueProjectReportSummary: vi.fn(async (): Promise<Result> => queued({ language: 'tr' })) });
+    const { fixture, root } = await render(mock);
+    const component = fixture.componentInstance;
+    await fill(fixture, root, { allow: false });
+    expect(component.summaryEstimateInput()).toBeNull(); // AI processing not allowed yet
+    await fill(fixture, root); // English already has an approved summary, which the form shows and the launch refuses
+    expect(root.querySelector('.rs-open')).not.toBeNull(); expect(component.summaryEstimateInput()).toBeNull();
+    await fill(fixture, root, { language: 'tr' });
+    const input = { document_id: 12, language: 'tr', ai_processing_permission: true, model_id: 3, account_id: 21, max_output_tokens: 1024, max_cost_usd: '0.50' };
+    expect(component.summaryEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(mock.projectUsageEstimate).toHaveBeenCalledTimes(1));
+    expect(mock.projectUsageEstimate).toHaveBeenCalledWith(7, 9, { handler: 'draft_report_summary', input });
+    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#rs-usage-check')?.textContent).toContain('This run would reserve 1 usage unit and fits'); });
+    expect(root.querySelector('button[aria-describedby=rs-usage-check]')?.textContent).toContain('Request a draft (uses one AI unit)');
+    for (const cost of ['0', '0.000000', '1e1', '100.000001', '1000']) {
+      await fill(fixture, root, { language: 'tr', cost }); expect(component.summaryEstimateInput(), cost).toBeNull();
+    }
+    await fill(fixture, root, { language: 'tr', tokens: '2049' }); // over the model's own 2,048 ceiling
+    expect(component.summaryEstimateInput()).toBeNull();
+    await fill(fixture, root, { language: 'tr' }); expect(component.summaryEstimateInput()).toEqual(input);
+    await click(fixture, root, 'Request a draft (uses one AI unit)');
+    const { idempotency_key, ...body } = keyOf(mock, 0); expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+    expect(statusText(root)).toContain('Draft requested.');
+    expect(component.summaryEstimateInput()).toBeNull(); // the confirmed launch unticks the permission
+    // A member (below the launch's owner/admin check) gets no form and no input.
+    TestBed.resetTestingModule();
+    const member = await render(api(list([], [], { can_review: false })));
+    expect(member.root.querySelector('form')).toBeNull(); expect(member.fixture.componentInstance.summaryEstimateInput()).toBeNull();
   });
 
   it('approves the exact shown draft after a confirmation and tells the user to preview the email again', async () => {

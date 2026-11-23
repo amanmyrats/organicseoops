@@ -37,12 +37,19 @@ const queued = (overrides: Record<string, unknown> = {}): Result => ({ status: 2
   draft: draft(50, { status: 'queued', review_id: null, ...overrides }) } });
 const conflict = (code: string | null, message = 'x'): Result => ({ status: 409, body: { errors: [{ message, code }] } });
 
-function api(first: Result, overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
+const estimated = (project: number, request: Record<string, unknown>): Result => ({ status: 200, body: { project_id: project, estimate: {
+  method: 'usage-forecast-v1', as_of: '2026-11-23T10:00:00+00:00', handler: request['handler'], provider: 'ai', units: 1, fits: false,
+  blocked_by: ['internal_project'], commercial: { available: false, reason: 'trial_unavailable' }, internal_month: { starts_on: '2026-11-01',
+    ends_at: '2026-12-01T00:00:00+00:00', scopes: [{ scope: 'internal_project', unit_limit: 10, used_units: 10, remaining_units: 0,
+      active_jobs: 0, active_job_limit: 5, fits_units: false, fits_active_jobs: true }] }, rules: [] } } });
+
+function api(first: Result,overrides: Record<string, ReturnType<typeof vi.fn>> = {}) {
   return {
     projectKeywordClusterReviews: vi.fn(async (): Promise<Result> => first),
     projectResearch: vi.fn(async (): Promise<Result> => research()),
     queueProjectKeywordClusterReview: vi.fn(async (): Promise<Result> => queued()),
     reviewProjectKeywordCluster: vi.fn(async (): Promise<Result> => ({ status: 200, body: { review: approved(40, { reviewed_by: 'you', cluster_current: null }) } })),
+    projectUsageEstimate: vi.fn(async (_org: number, project: number, request: Record<string, unknown>): Promise<Result> => estimated(project, request)),
     ...overrides,
   };
 }
@@ -220,6 +227,39 @@ describe('KeywordClusterReviews', () => {
     expect(root.querySelector('.kr-open')?.textContent).toContain('already has an open review');
     await fill(fixture, root, { language: 'tr' });
     expect(root.querySelector('.kr-open')).toBeNull();
+  });
+
+  it('C22.1p checks the exact draft input and stays quiet for an invalid form, an open review, no launch access and after the launch', async () => {
+    const mock = api(list([review(40)]), { queueProjectKeywordClusterReview: vi.fn(async (): Promise<Result> => queued({ language: 'tr' })) });
+    const { fixture, root } = await render(mock);
+    const component = fixture.componentInstance;
+    await fill(fixture, root, { allow: false, language: 'tr' });
+    expect(component.reviewEstimateInput()).toBeNull(); // AI processing not allowed yet
+    await fill(fixture, root); // English already has an open review, which the form shows and the launch refuses
+    expect(root.querySelector('.kr-open')).not.toBeNull(); expect(component.reviewEstimateInput()).toBeNull();
+    await fill(fixture, root, { language: 'tr' });
+    const input = { cluster_id: CLUSTER, min_shared: 3, language: 'tr', ai_processing_permission: true, model_id: 3, account_id: 21,
+      max_output_tokens: 512, max_cost_usd: '0.20' };
+    expect(component.reviewEstimateInput()).toEqual(input);
+    await vi.waitFor(() => expect(mock.projectUsageEstimate).toHaveBeenCalledTimes(1));
+    expect(mock.projectUsageEstimate).toHaveBeenCalledWith(7, 9, { handler: 'draft_keyword_cluster_review', input });
+    await vi.waitFor(() => { fixture.detectChanges(); expect(root.querySelector('#kr-usage-check')?.textContent).toContain('This run would reserve 1 usage unit, which does not fit right now'); });
+    expect(root.querySelector('button[aria-describedby=kr-usage-check]')?.textContent).toContain('Request a draft (uses one AI unit)');
+    for (const cost of ['0', '0.000000', '1e1', '100.000001', '1000']) {
+      await fill(fixture, root, { language: 'tr', cost }); expect(component.reviewEstimateInput(), cost).toBeNull();
+    }
+    await fill(fixture, root, { language: 'tr', tokens: '2049' }); // over the model's own 2,048 ceiling
+    expect(component.reviewEstimateInput()).toBeNull();
+    await fill(fixture, root, { language: 'tr', cluster: '' }); expect(component.reviewEstimateInput()).toBeNull();
+    await fill(fixture, root, { language: 'tr' }); expect(component.reviewEstimateInput()).toEqual(input);
+    await click(fixture, root, 'Request a draft (uses one AI unit)');
+    const { idempotency_key, ...body } = sent(mock, 0); expect(typeof idempotency_key).toBe('string'); expect(body).toEqual(input);
+    expect(statusText(root)).toContain('Draft requested.');
+    expect(component.reviewEstimateInput()).toBeNull(); // the confirmed launch unticks the permission
+    // Without launch access there is no form and no input.
+    TestBed.resetTestingModule();
+    const reader = await render(api(list([], [], { can_draft: false, can_review: false })));
+    expect(reader.root.querySelector('form')).toBeNull(); expect(reader.fixture.componentInstance.reviewEstimateInput()).toBeNull();
   });
 
   it('says so when no model or account is configured, and when the model list fails', async () => {

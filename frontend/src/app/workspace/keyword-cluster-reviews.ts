@@ -3,6 +3,7 @@ import { AccountApi } from '../account/account-api';
 import { modelRecommendation } from '../model-recommendations';
 import { draftProductLanguage } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { UsageEstimateLine } from './usage-forecast';
 
 const REVIEW_METHOD = 'keyword-cluster-review-v1';
 const DRAFT_METHOD = 'keyword-cluster-review-draft-v1';
@@ -123,7 +124,7 @@ const DEVICE_LABELS: Readonly<Record<string, string>> = { desktop: 'Desktop', mo
  * approved one. A review whose cluster keywords changed is shown as stale and cannot be approved. The hub keyword stays the label.
  */
 @Component({
-  selector: 'app-keyword-cluster-reviews',
+  selector: 'app-keyword-cluster-reviews', imports: [UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="kr" aria-labelledby="kr-heading">
       <h2 id="kr-heading">{{ t("AI cluster names") }}</h2>
@@ -199,7 +200,11 @@ const DEVICE_LABELS: Readonly<Record<string, string>> = { desktop: 'Desktop', mo
               </div>
               <label class="kr-check"><input type="checkbox" [checked]="permission()" (change)="setPermission($any($event.target).checked)">
                 <span>{{ t("I allow this cluster’s market, hub keyword, member keywords and observed dates to be sent to this model. No search result URL, page title, provider figure or organization name is sent.") }}</span></label>
-              <button type="submit" class="primary-button" [disabled]="busy() || loading()">{{ t(busy() ? 'Working…' : 'Request a draft (uses one AI unit)') }}</button>
+              <div id="kr-usage-check">
+                <app-usage-estimate [organizationId]="organizationId()" [projectId]="projectId()" [language]="uiLanguage()"
+                  handler="draft_keyword_cluster_review" [jobInput]="reviewEstimateInput()" />
+              </div>
+              <button type="submit" class="primary-button" aria-describedby="kr-usage-check" [disabled]="busy() || loading()">{{ t(busy() ? 'Working…' : 'Request a draft (uses one AI unit)') }}</button>
             </fieldset>
           </form>
         }
@@ -519,25 +524,37 @@ export class KeywordClusterReviews {
     return { message: typeof first['message'] === 'string' ? first['message'] : '', code: typeof first['code'] === 'string' ? first['code'] : '' };
   }
 
-  async requestDraft() {
-    if (this.busy() || !this.canDraft()) return;
-    this.status.set(null);
+  /** C22.1p: `requestDraft()`'s checks and the exact body it sends after its `idempotency_key`, or the refusal text. */
+  private draftCommand(): { command: Record<string, unknown> } | { error: string } {
     const clusterId = this.clusterId(), language = this.draftLanguage(), minShared = this.minShared();
     const model = this.models().find((row) => row.id === this.modelId());
     const account = this.matchingAccounts().find((row) => row.id === this.accountId());
     const tokens = Number(this.tokens().trim()), cost = this.cost().trim();
-    if (!this.clusters().some((row) => row.cluster_id === clusterId)) { this.status.set({ kind: 'error', text: 'Choose a cluster.' }); return; }
-    if (!model || !account) { this.status.set({ kind: 'error', text: 'Choose a model and a matching account.' }); return; }
+    if (!this.clusters().some((row) => row.cluster_id === clusterId)) return { error: 'Choose a cluster.' };
+    if (!model || !account) return { error: 'Choose a model and a matching account.' };
     if (!this.tokens().trim() || !Number.isSafeInteger(tokens) || tokens < TOKENS.min || tokens > TOKENS.max
         || (model.max_output_tokens !== null && tokens > model.max_output_tokens)) {
-      this.status.set({ kind: 'error', text: 'Enter an output-token ceiling from 256 to 4,096, and no more than the model allows.' }); return;
+      return { error: 'Enter an output-token ceiling from 256 to 4,096, and no more than the model allows.' };
     }
-    if (!COST.test(cost) || Number(cost) <= 0 || Number(cost) > 100) {
-      this.status.set({ kind: 'error', text: 'Enter a maximum cost above 0 and at most 100 USD, with up to 6 decimals.' }); return;
-    }
-    if (!this.permission()) { this.status.set({ kind: 'error', text: 'Allow the cluster’s keywords to be sent to the model.' }); return; }
-    const command: Record<string, unknown> = { cluster_id: clusterId, min_shared: minShared, language, ai_processing_permission: true,
-      model_id: model.id, account_id: account.id, max_output_tokens: tokens, max_cost_usd: cost };
+    if (!COST.test(cost) || Number(cost) <= 0 || Number(cost) > 100) return { error: 'Enter a maximum cost above 0 and at most 100 USD, with up to 6 decimals.' };
+    if (!this.permission()) return { error: 'Allow the cluster’s keywords to be sent to the model.' };
+    return { command: { cluster_id: clusterId, min_shared: minShared, language, ai_processing_permission: true,
+      model_id: model.id, account_id: account.id, max_output_tokens: tokens, max_cost_usd: cost } };
+  }
+  /** C22.1p: the job input the usage line checks; `null` without launch access, while busy and while the form already
+   *  shows that this cluster and language have an open review (the launch refuses that). */
+  readonly reviewEstimateInput = computed(() => {
+    if (!this.canDraft() || this.busy() || this.openFor()) return null;
+    const built = this.draftCommand();
+    return 'command' in built ? built.command : null;
+  });
+
+  async requestDraft() {
+    if (this.busy() || !this.canDraft()) return;
+    this.status.set(null);
+    const built = this.draftCommand();
+    if ('error' in built) { this.status.set({ kind: 'error', text: built.error }); return; }
+    const command = built.command, clusterId = command['cluster_id'], language = command['language'], minShared = command['min_shared'];
     const input = JSON.stringify(command);
     if (!this.draftKey || this.draftKeyInput !== input) { this.draftKey = crypto.randomUUID().replaceAll('-', ''); this.draftKeyInput = input; }
     const generation = this.generation;

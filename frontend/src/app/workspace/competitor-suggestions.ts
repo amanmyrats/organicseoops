@@ -7,6 +7,7 @@ import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { modelRecommendation } from '../model-recommendations';
 import { DomainMetrics } from './domain-metrics';
+import { UsageEstimateLine, aiCostCeiling } from './usage-forecast';
 
 type Example = { keyword_id: number; keyword: string; rank_group: number };
 type Candidate = { domain: string; keywords_present: number; keywords_sampled: number; presence_pct: string | null; best_rank_group: number;
@@ -136,7 +137,7 @@ const competitorSuggestionsTurkish: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-competitor-suggestions', imports: [RouterLink, DomainMetrics],
+  selector: 'app-competitor-suggestions', imports: [RouterLink, DomainMetrics, UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="workspace-panel" aria-labelledby="competitor-suggestions-title">
       <h1 id="competitor-suggestions-title">{{ t("Competitor suggestions") }}</h1>
@@ -201,7 +202,7 @@ const competitorSuggestionsTurkish: Record<string, string> = {
           @else if (!current()?.profile_configured) { <p class="cs-empty">{{ t("Set an offer, audience or seed topics in the advanced settings first: the check compares each site with them.") }}</p> }
           @else if (!models().length || !accounts().length) { <p class="cs-empty">{{ t("No eligible model or matching account is available. Configure a priced standard-access model with an account first.") }}</p> }
           @else {
-            <form class="cs-launch" (submit)="ask($event)">
+            <form class="cs-launch" (submit)="ask($event)" (change)="draftCheck($event)">
               <fieldset [disabled]="busy()"><legend>{{ t("Ask the AI to compare these sites with your project") }}</legend>
                 <label for="cs-model">{{ t("Model (structured output, standard access)") }}</label>
                 <select id="cs-model" name="model_id" required aria-describedby="cs-model-help" (change)="modelId.set(+$any($event.target).value)">
@@ -220,7 +221,11 @@ const competitorSuggestionsTurkish: Record<string, string> = {
                 <input id="cs-cost" name="max_cost_usd" inputmode="decimal" maxlength="10" required />
                 <label class="cs-check"><input name="ai_processing_permission" type="checkbox" required />
                   <span>{{ t("I allow the candidate sites with their stored search counts and example keywords, and my brand names, locations, service areas, topics, offer and audience, to be sent to this model. No page is fetched.") }}</span></label>
-                <button type="submit">{{ busy() ? t("Asking…") : t("Run the check (uses one AI unit)") }}</button>
+                <div id="cs-usage-check">
+                  <app-usage-estimate [organizationId]="organizationId" [projectId]="projectId" [language]="uiLanguage()"
+                    handler="check_competitor_candidates" [jobInput]="checkEstimateInput()" />
+                </div>
+                <button type="submit" aria-describedby="cs-usage-check">{{ busy() ? t("Asking…") : t("Run the check (uses one AI unit)") }}</button>
               </fieldset>
             </form>
           }
@@ -298,7 +303,13 @@ export class CompetitorSuggestions implements OnInit {
   readonly listing = signal<Listing | null>(null); readonly current = signal<Current | null>(null);
   readonly jobs = signal<Job[]>([]); readonly viewId = signal(0);
   readonly models = signal<Model[]>([]); readonly accounts = signal<Account[]>([]); readonly modelId = signal(0);
-  readonly view = computed(() => this.jobs().find((job) => job.id === this.viewId()) ?? null);
+  /** The launch form's own `@if` conditions; a form re-created blank must not keep an earlier draft. */
+  readonly formShown = computed(() => this.canLaunch() && !!this.current()?.domains?.length && !!this.current()?.profile_configured
+    && !!this.models().length && !!this.accounts().length);
+  /** C22.1p: the last valid draft from `draftCheck`; shown only while the form is shown and idle. */
+  private readonly checkDraft = signal<Record<string, unknown> | null>(null);
+  readonly checkEstimateInput = computed(() => this.formShown() && !this.busy() ? this.checkDraft() : null);
+  readonly view =computed(() => this.jobs().find((job) => job.id === this.viewId()) ?? null);
   readonly shownIsCurrent = computed(() => {
     const out = this.view()?.output; const digest = this.current()?.evidence_digest;
     return !!out && typeof digest === 'string' && out.evidence_digest === digest;
@@ -377,6 +388,7 @@ export class CompetitorSuggestions implements OnInit {
   private useChecks(body: Record<string, unknown> | null) {
     const read = this.readChecks(body); if (!read) return false;
     this.current.set(read.current); this.jobs.set(read.jobs);
+    if (!this.formShown()) this.checkDraft.set(null);
     const shown = this.jobs().find((job) => job.id === this.viewId());
     if (!shown?.output) this.viewId.set(this.firstShown(read.jobs, read.current));
     return true;
@@ -390,7 +402,7 @@ export class CompetitorSuggestions implements OnInit {
     const generation = ++this.generation;
     this.loading.set(true); this.ready.set(false); this.busy.set(false); this.error.set(''); this.message.set(''); this.added.set('');
     this.name.set(''); this.role.set(''); this.jobs.set([]); this.viewId.set(0); this.models.set([]); this.accounts.set([]); this.modelId.set(0);
-    this.listing.set(null); this.current.set(null); this.origins.set([]); this.revision.set(0);
+    this.checkDraft.set(null); this.listing.set(null); this.current.set(null); this.origins.set([]); this.revision.set(0);
     try {
       const [context, candidates, checks, research] = await Promise.all([
         this.api.projectOnboarding(this.organizationId, this.projectId), this.api.competitorCandidates(this.organizationId, this.projectId),
@@ -434,25 +446,43 @@ export class CompetitorSuggestions implements OnInit {
     finally { if (generation === this.generation) this.busy.set(false); }
   }
 
-  async ask(event: SubmitEvent) {
-    event.preventDefault(); const form = event.currentTarget as HTMLFormElement;
-    if (!this.canLaunch() || this.busy() || !form.reportValidity()) return;
+  /** C22.1p: `ask()`'s checks and the exact body it sends after its `idempotency_key`; `null` where it refuses. */
+  private checkRequest(form: HTMLFormElement) {
     const input = new FormData(form);
     const model = this.models().find((row) => row.id === Number(input.get('model_id')));
     const account = this.matchingAccounts().find((row) => row.id === Number(input.get('account_id')));
     const tokens = Number(input.get('max_output_tokens'));
     if (!model || !account || !Number.isSafeInteger(tokens) || tokens < 256 || tokens > 4096
-        || (model.max_output_tokens !== null && tokens > model.max_output_tokens) || input.get('ai_processing_permission') !== 'on') {
+        || (model.max_output_tokens !== null && tokens > model.max_output_tokens) || input.get('ai_processing_permission') !== 'on') return null;
+    return { ai_processing_permission: true, model_id: model.id, account_id: account.id, max_output_tokens: tokens,
+      max_cost_usd: String(input.get('max_cost_usd')).trim() };
+  }
+  /** Form-level `change`, read after the next render (a model change re-renders the accounts); `checkValidity()` only.
+   *  Skipped while busy: the disabled fieldset drops its fields. `null` for a cost ceiling `_max_cost` refuses. */
+  draftCheck(event: Event) {
+    const form = event.currentTarget as HTMLFormElement, generation = this.generation;
+    setTimeout(() => {
+      if (generation !== this.generation) return;
+      const request = !this.busy() && form.isConnected && this.formShown() && form.checkValidity() ? this.checkRequest(form) : null;
+      this.checkDraft.set(request && aiCostCeiling(request.max_cost_usd) ? request : null);
+    });
+  }
+
+  async ask(event: SubmitEvent) {
+    event.preventDefault(); const form = event.currentTarget as HTMLFormElement;
+    if (!this.canLaunch() || this.busy() || !form.reportValidity()) return;
+    const data = this.checkRequest(form);
+    if (!data) {
       this.error.set(''); this.added.set(''); this.message.set('Choose a model, its account, a 256–4,096 token ceiling and a cost ceiling, and allow AI processing.'); return;
     }
     const generation = this.generation; this.busy.set(true); this.error.set(''); this.message.set(''); this.added.set('');
     try {
       const result = await this.api.competitorChecks(this.organizationId, this.projectId, {
-        idempotency_key: crypto.randomUUID().replaceAll('-', ''), ai_processing_permission: true,
-        model_id: model.id, account_id: account.id, max_output_tokens: tokens, max_cost_usd: String(input.get('max_cost_usd')).trim() });
+        idempotency_key: crypto.randomUUID().replaceAll('-', ''), ...data });
       if (generation !== this.generation) return;
       if (result.status === 429) { this.message.set('The AI allowance is unavailable right now.'); return; }
       if (result.status !== 202 || !this.useChecks(result.body)) { this.message.set('The check was not queued. It needs current candidate sites, a configured offer, audience or topics, an eligible model and a bounded budget; only one check runs at a time.'); return; }
+      this.checkDraft.set(null);
       this.message.set('Request queued. Refresh the checks to see whether it finished; nothing is replayed automatically.');
     } catch { if (generation === this.generation) this.message.set('The check was not queued. It needs current candidate sites, a configured offer, audience or topics, an eligible model and a bounded budget; only one check runs at a time.'); }
     finally { if (generation === this.generation) this.busy.set(false); }

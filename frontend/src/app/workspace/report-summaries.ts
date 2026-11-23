@@ -4,6 +4,7 @@ import { modelRecommendation } from '../model-recommendations';
 import { draftProductLanguage } from '../product-language';
 import { reviewedText } from '../translation-review';
 import { ReportDocumentSummary } from './report-document-view';
+import { UsageEstimateLine } from './usage-forecast';
 
 const SUMMARY_METHOD = 'report-summary-v1';
 const DRAFT_METHOD = 'report-summary-draft-v1';
@@ -124,7 +125,7 @@ const DECIDED: Readonly<Record<Decision, string>> = {
  * every sentence against its cited section; nothing joins an email until a person approves it, and nothing here sends anything.
  */
 @Component({
-  selector: 'app-report-summaries',
+  selector: 'app-report-summaries', imports: [UsageEstimateLine],
   template: `
     <section [attr.lang]="uiLanguage()" class="rs" aria-labelledby="rs-heading">
       <h2 id="rs-heading">{{ t("AI report summaries") }}</h2>
@@ -202,7 +203,11 @@ const DECIDED: Readonly<Record<Decision, string>> = {
               </div>
               <label class="rs-check"><input type="checkbox" [checked]="permission()" (change)="setPermission($any($event.target).checked)">
                 <span>{{ t("I allow this report's sections (section kinds, dates, evidence labels, figures, comparisons and limitations) to be sent to this model. No crawled text, URL, title or organization name is sent.") }}</span></label>
-              <button type="submit" class="primary-button" [disabled]="busy() || loading()">{{ t(busy() ? 'Working…' : 'Request a draft (uses one AI unit)') }}</button>
+              <div id="rs-usage-check">
+                <app-usage-estimate [organizationId]="organizationId()" [projectId]="projectId()" [language]="uiLanguage()"
+                  handler="draft_report_summary" [jobInput]="summaryEstimateInput()" />
+              </div>
+              <button type="submit" class="primary-button" aria-describedby="rs-usage-check" [disabled]="busy() || loading()">{{ t(busy() ? 'Working…' : 'Request a draft (uses one AI unit)') }}</button>
             </fieldset>
           </form>
         }
@@ -501,25 +506,37 @@ export class ReportSummaries {
     return { message: typeof first['message'] === 'string' ? first['message'] : '', code: typeof first['code'] === 'string' ? first['code'] : '' };
   }
 
-  async requestDraft() {
-    if (this.busy() || !this.canReview()) return;
-    this.status.set(null);
+  /** C22.1p: `requestDraft()`'s checks and the exact body it sends after its `idempotency_key`, or the refusal text. */
+  private draftCommand(): { command: Record<string, unknown> } | { error: string } {
     const documentId = this.documentId(), language = this.summaryLanguage();
     const model = this.models().find((row) => row.id === this.modelId());
     const account = this.matchingAccounts().find((row) => row.id === this.accountId());
     const tokens = Number(this.tokens().trim()), cost = this.cost().trim();
-    if (!this.documents().some((row) => row.id === documentId)) { this.status.set({ kind: 'error', text: 'Choose a report document.' }); return; }
-    if (!model || !account) { this.status.set({ kind: 'error', text: 'Choose a model and a matching account.' }); return; }
+    if (!this.documents().some((row) => row.id === documentId)) return { error: 'Choose a report document.' };
+    if (!model || !account) return { error: 'Choose a model and a matching account.' };
     if (!this.tokens().trim() || !Number.isSafeInteger(tokens) || tokens < TOKENS.min || tokens > TOKENS.max
         || (model.max_output_tokens !== null && tokens > model.max_output_tokens)) {
-      this.status.set({ kind: 'error', text: 'Enter an output-token ceiling from 256 to 4,096, and no more than the model allows.' }); return;
+      return { error: 'Enter an output-token ceiling from 256 to 4,096, and no more than the model allows.' };
     }
-    if (!COST.test(cost) || Number(cost) <= 0 || Number(cost) > 100) {
-      this.status.set({ kind: 'error', text: 'Enter a maximum cost above 0 and at most 100 USD, with up to 6 decimals.' }); return;
-    }
-    if (!this.permission()) { this.status.set({ kind: 'error', text: 'Allow the report sections to be sent to the model.' }); return; }
-    const command: Record<string, unknown> = { document_id: documentId, language, ai_processing_permission: true, model_id: model.id,
-      account_id: account.id, max_output_tokens: tokens, max_cost_usd: cost };
+    if (!COST.test(cost) || Number(cost) <= 0 || Number(cost) > 100) return { error: 'Enter a maximum cost above 0 and at most 100 USD, with up to 6 decimals.' };
+    if (!this.permission()) return { error: 'Allow the report sections to be sent to the model.' };
+    return { command: { document_id: documentId, language, ai_processing_permission: true, model_id: model.id,
+      account_id: account.id, max_output_tokens: tokens, max_cost_usd: cost } };
+  }
+  /** C22.1p: the job input the usage line checks; `null` below the launch's owner/admin check, while busy and while the
+   *  form already shows that this document and language have an open summary (the launch refuses that). */
+  readonly summaryEstimateInput = computed(() => {
+    if (!this.canReview() || this.busy() || this.openFor()) return null;
+    const built = this.draftCommand();
+    return 'command' in built ? built.command : null;
+  });
+
+  async requestDraft() {
+    if (this.busy() || !this.canReview()) return;
+    this.status.set(null);
+    const built = this.draftCommand();
+    if ('error' in built) { this.status.set({ kind: 'error', text: built.error }); return; }
+    const command = built.command, documentId = command['document_id'], language = command['language'];
     const input = JSON.stringify(command);
     if (!this.draftKey || this.draftKeyInput !== input) { this.draftKey = crypto.randomUUID().replaceAll('-', ''); this.draftKeyInput = input; }
     const generation = this.generation;
