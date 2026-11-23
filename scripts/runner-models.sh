@@ -6,8 +6,12 @@
 # RUN_MODEL=auto (default): Sonnet (--effort high) writes the code, except
 #   - a task tagged `[opus]` in its plan line, or one that mentions security, tenancy, RLS, auth,
 #     billing and similar (SENSITIVE_RE) -> Opus;
-#   - a task Sonnet already failed SONNET_TRIES times (incomplete, timeout or rejected review) -> Opus.
+#   - a task that already failed SONNET_TRIES times (incomplete, timeout or rejected review) -> Opus.
 #   A `[sonnet]` tag forces Sonnet unless the task already failed.
+#   Failures count on the routed task, subtasks included (routed C23.1, run did C23.1b). Since
+#   2026-11-23 a run that ticks any task line resets that count (the next subtask starts on Sonnet
+#   again), and a run that only splits the task (adds task lines) counts as neither; neither kind
+#   adds to fail-streak in agent-runner.sh, so splitting no longer pushes a slot towards parking.
 # RUN_MODEL=opus (or sonnet, or a model id) uses that model for every task; RUN_MODEL=opus REVIEW=0
 # is the setup from before the trial.
 # After a Sonnet run reports done, REVIEW_MODEL (Opus) reviews exactly that run's changes
@@ -43,23 +47,31 @@ REVIEW_DIR="$STATE_DIR/review"
 ATTEMPTS_FILE="$STATE_DIR/task-attempts"
 SNAP_IDX="$STATE_DIR/pre-run.index"
 
-_trial_py() {  # _trial_py MODE PLAN [extra args]; MODE = next | list | untick
+_trial_py() {  # _trial_py MODE PLAN [extra args]; MODE = next | list | untick | count
   python3 -I - "$@" <<'PY'
 import re, sys
 
 mode, plan = sys.argv[1], sys.argv[2]
 ID = r'C\d+(?:\.[0-9A-Za-z]+)*'
 TASK = re.compile(r'^- \[([ xX])\] ((?:`\[[^\]]*\]` )*)\*\*(' + ID + r')(?![0-9A-Za-z]|\.[0-9A-Za-z])')
+# Any task line, including indented subtasks (C23.1a under C23.1).
+ANY_TASK = re.compile(r'^(\s*)- \[([ xX])\] ((?:`\[[^\]]*\]` )*)\*\*(' + ID + r')(?![0-9A-Za-z]|\.[0-9A-Za-z])')
 
 text = open(plan, encoding='utf-8').read()
 lines = text.split('\n')
 
+if mode == 'count':  # "<task lines> <ticked task lines> <ticked ids...>", subtasks included
+    found = [m for m in map(ANY_TASK.match, lines) if m]
+    done = [m.group(4) for m in found if m.group(2) in 'xX']
+    print(len(found), len(done), *done)
+    sys.exit()
+
 if mode == 'untick':
     tid = sys.argv[3]
     for i, line in enumerate(lines):
-        m = TASK.match(line)
-        if m and m.group(3) == tid and m.group(1) in 'xX':
-            lines[i] = '- [ ] ' + line[len('- [x] '):]
+        m = ANY_TASK.match(line)
+        if m and m.group(4) == tid and m.group(2) in 'xX':
+            lines[i] = m.group(1) + '- [ ] ' + line[len(m.group(1)) + len('- [x] '):]
             tmp = plan + '.trial-tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines))
@@ -122,7 +134,7 @@ def route(t):
     if '[opus]' in body:
         return 'opus', 'tagged [opus]', f
     if f >= tries:
-        return 'opus', f'Sonnet failed {f}x', f
+        return 'opus', f'failed {f}x', f
     if '[sonnet]' in body:
         return 'sonnet', 'tagged [sonnet]', f
     m = re.search(sens, body, re.I)
@@ -174,6 +186,9 @@ trial_route() {
   IFS=$'\t' read -r TASK_ID EXEC_MODEL ROUTE_WHY ATTEMPT <<< "$out"
   [ -n "${EXEC_MODEL:-}" ] || { TASK_ID=none; EXEC_MODEL=opus; ROUTE_WHY="routing failed"; ATTEMPT=1; }
   EXEC_ARGS=(--model "$EXEC_MODEL" --effort high)
+  # Task-line counts before the run, so trial_after can tell a split or a ticked subtask
+  # (progress) from a run that got nowhere.
+  TRIAL_PRE="$(_trial_py count "$PLAN_PATH" 2>/dev/null)"
   log "trial: route $TASK_ID -> $EXEC_MODEL ($ROUTE_WHY), attempt $ATTEMPT"
 }
 
@@ -252,9 +267,9 @@ _trial_review_args() {
 }
 
 _trial_review_run() {
-  local id="$1" result="$2" diff="$3" stat="$4" rlog="$5" prompt out retry=""
-  if [ -f "$REVIEW_DIR/feedback-$id.md" ]; then
-    retry=" This is a retry: an earlier review rejected $id with the findings in .agent/review/feedback-$id.md, and the diff shows only the changes made since then. Judge the whole task, not just the fix (the earlier work is in the tree; git diff HEAD shows all uncommitted changes where runs commit), and confirm each earlier finding is resolved."
+  local id="$1" result="$2" diff="$3" stat="$4" rlog="$5" prompt out retry="" fb="${FB_ID:-$1}"
+  if [ -f "$REVIEW_DIR/feedback-$fb.md" ]; then
+    retry=" This is a retry: an earlier review rejected $id with the findings in .agent/review/feedback-$fb.md, and the diff shows only the changes made since then. Judge the whole task, not just the fix (the earlier work is in the tree; git diff HEAD shows all uncommitted changes where runs commit), and confirm each earlier finding is resolved."
   fi
   prompt="You are the Opus reviewer for the unattended runner of this repository. A Sonnet run just reported \"$result\" for task $id in ${PLAN_PATH#"$REPO_DIR"/}. The script saved exactly that run's changes as a diff at ${diff#"$REPO_DIR"/} (file list: ${stat#"$REPO_DIR"/}). You are read-only: never edit, create or delete files, and never commit. Any 'reviewer' file-access limits in AGENTS.md (for example 'no tests') are for the specialist reviewer roles, not for you: you must run the task's Check. $SHELL_RULES Read files with the Read, Grep and Glob tools.${retry} Do this: 1) Read AGENTS.md, the Runner rules in ${PLAN_PATH#"$REPO_DIR"/} and task $id (its text, Needs, Check and any Contract). 2) Read the diff and, where needed, the changed files around it. 3) Run the task's Check yourself, within the plan's testing rules; don't trust the run's own report. 4) Judge: the change does what the task asks and stays in its scope; it is correct; the checks are real and pass; security, tenant/project isolation, role checks and input validation are intact; the plan's checkbox and Log line are honest.${REVIEW_EXTRA:+ $REVIEW_EXTRA} Approve unless you find a real defect: a bug, a missing part of the task, a failing, skipped or fake check, a security or isolation problem, or a broken Runner rule. Style preferences are not a reason to reject. If you reject, first list each finding with file:line and what to change, so the next run can fix it. End your reply with exactly one line, either 'REVIEW: approve - <one-line summary>' or 'REVIEW: reject - <one-line summary>'."
 
@@ -291,31 +306,75 @@ PY
 
 # After a run. Sets GATE to approved | rejected | unreviewed | opus | failed.
 # Call with the run's RESULT line (empty when there was none).
+#
+# Attempts are counted on the routed task (TASK_ID), because that is what routing reads; the run
+# itself often reports a subtask (routed C23.1, RESULT C23.1b). A run that ticks a task line counts
+# as progress and resets the count, so the next subtask starts on Sonnet again; a run that only
+# split the task (added task lines) is neither a failure nor a success.
 trial_after() {
-  local result="$1" id
+  local result="$1" id key pre_n pre_x pre_ids post_n post_x post_ids ticked=0 split=0 new_ids="" t saved
+  TRIAL_PROGRESS=""   # tick | split for an unfinished run that moved the plan (after_run reads it)
   id="$(printf '%s' "$result" | sed -nE 's/^RESULT: (C[0-9][0-9A-Za-z.]*) .*/\1/p')"
   [ -n "$id" ] || id="$TASK_ID"
   [ "$id" != "$TASK_ID" ] && log "trial: note: routed $TASK_ID but the run did $id"
+  key="$id"   # the routed task when the run reported it or one of its subtasks (C23.1 -> C23.1b)
+  if [ -n "$TASK_ID" ] && [ "$TASK_ID" != none ] && [[ "$id" == "$TASK_ID" || "$id" =~ ^${TASK_ID//./\\.}[a-z] ]]; then
+    key="$TASK_ID"
+  fi
+  FB_ID="$key"   # review feedback is keyed on the routed task, which trial_prompt_note reads
+  read -r pre_n pre_x pre_ids <<< "${TRIAL_PRE:-}"
+  read -r post_n post_x post_ids <<< "$(_trial_py count "$PLAN_PATH" 2>/dev/null)"
+  for t in $post_ids; do [[ " $pre_ids " == *" $t "* ]] || new_ids+="${new_ids:+ }$t"; done
+  if [[ "$pre_n$pre_x$post_n$post_x" =~ ^[0-9]+$ ]] && [ -n "$post_x" ] && [ -n "$pre_x" ]; then
+    [ "$post_x" -gt "$pre_x" ] && ticked=1
+    [ "$post_n" -gt "$pre_n" ] && split=1
+  fi
   if [[ ! "$result" =~ ^RESULT:\ C[0-9][0-9A-Za-z.]*\ done ]]; then
     GATE=failed
-    [[ "$result" == "RESULT: none"* ]] || _trial_attempt "$id" fail
+    if [[ "$result" == "RESULT: none"* ]]; then :
+    elif [ "$ticked" = 1 ] && [ -n "$new_ids" ] && [ "$EXEC_MODEL" = sonnet ] && [ "$REVIEW" = 1 ]; then
+      # Sonnet ticked subtasks but did not finish: review that work now, or the next run's "done"
+      # would carry it into a commit unreviewed.
+      saved="$REVIEW_EXTRA"
+      REVIEW_EXTRA+=" This run did not finish $key: it ticked only $new_ids and left the rest open. Review only the work for those ticked lines and run the checks that cover them; the rest of $key being open, and its full Check not passing yet, are expected and not a reason to reject."
+      _trial_review "$key" "$result"
+      REVIEW_EXTRA="$saved"
+      if [ "$REVIEW_VERDICT" = reject ]; then
+        _trial_attempt "$key" fail
+        cp "$REVIEW_DIR/last-review.md" "$REVIEW_DIR/feedback-$key.md"
+        for t in $new_ids; do _trial_py untick "$PLAN_PATH" "$t" >/dev/null; done
+        [ -n "$(tail -c1 "$PLAN_PATH")" ] && echo >> "$PLAN_PATH"
+        echo "$(date '+%F %H:%M') | $key | REVIEW-REJECTED by the Opus review, so $new_ids is unticked again: ${REVIEW_SUMMARY:-see findings}. Findings: .agent/review/feedback-$key.md; the work stays in the tree for the next run to fix | rejected" >> "$PLAN_PATH"
+      else
+        TRIAL_PROGRESS=tick; _trial_attempt "$key" ok
+        log "trial: note: $key not finished; ticked $new_ids reviewed ($REVIEW_VERDICT); counted as progress"
+      fi
+    elif [ "$ticked" = 1 ]; then
+      TRIAL_PROGRESS=tick; _trial_attempt "$key" ok; log "trial: note: $key not finished but the run ticked $new_ids; counted as progress"
+    elif [ "$split" = 1 ]; then
+      TRIAL_PROGRESS=split; log "trial: note: $key split into new task lines; not counted as a failure"
+    else
+      _trial_attempt "$key" fail
+    fi
   elif [ "$EXEC_MODEL" != sonnet ] || [ "$REVIEW" != 1 ]; then
     GATE=opus; [ "$EXEC_MODEL" = sonnet ] && GATE=unreviewed
-    _trial_attempt "$id" ok; rm -f "$REVIEW_DIR/feedback-$id.md"
+    _trial_attempt "$key" ok; [ "$id" != "$key" ] && _trial_attempt "$id" ok
+    rm -f "$REVIEW_DIR/feedback-$key.md"
   else
     _trial_review "$id" "$result"
     case "$REVIEW_VERDICT" in
       approve)
-        GATE=approved; _trial_attempt "$id" ok; rm -f "$REVIEW_DIR/feedback-$id.md" ;;
+        GATE=approved; _trial_attempt "$key" ok; [ "$id" != "$key" ] && _trial_attempt "$id" ok
+        rm -f "$REVIEW_DIR/feedback-$key.md" ;;
       reject)
-        GATE=rejected; _trial_attempt "$id" fail
-        cp "$REVIEW_DIR/last-review.md" "$REVIEW_DIR/feedback-$id.md"
+        GATE=rejected; _trial_attempt "$key" fail
+        cp "$REVIEW_DIR/last-review.md" "$REVIEW_DIR/feedback-$key.md"
         _trial_py untick "$PLAN_PATH" "$id" >/dev/null
         [ -n "$(tail -c1 "$PLAN_PATH")" ] && echo >> "$PLAN_PATH"
-        echo "$(date '+%F %H:%M') | $id | REVIEW-REJECTED by the Opus review, so the task is unticked again: ${REVIEW_SUMMARY:-see findings}. Findings: .agent/review/feedback-$id.md; the work stays in the tree for the next run to fix | rejected" >> "$PLAN_PATH"
+        echo "$(date '+%F %H:%M') | $id | REVIEW-REJECTED by the Opus review, so the task is unticked again: ${REVIEW_SUMMARY:-see findings}. Findings: .agent/review/feedback-$key.md; the work stays in the tree for the next run to fix | rejected" >> "$PLAN_PATH"
         ;;
       *)
-        GATE=unreviewed; _trial_attempt "$id" ok ;;
+        GATE=unreviewed; _trial_attempt "$key" ok; [ "$id" != "$key" ] && _trial_attempt "$id" ok ;;
     esac
   fi
   rm -f "$SNAP_IDX" "$SNAP_IDX.r"

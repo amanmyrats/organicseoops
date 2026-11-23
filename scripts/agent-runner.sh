@@ -336,6 +336,10 @@ after_run() {
     # The Blocked entry has to reach the base branch, or every slot would keep picking the task.
     rm -f "$STREAK"; commit_run "$result"; slot_integrate "$SLOT" && slot_release "$SLOT"; return
   fi
+  # A run that ticked a subtask or split the task made progress: its work stays in the tree for
+  # the next run, and it must not move the slot towards parking.
+  if [ "${TRIAL_PROGRESS:-}" = tick ]; then rm -f "$STREAK"; return; fi
+  if [ "${TRIAL_PROGRESS:-}" = split ]; then return; fi
   n=$(( $(cat "$STREAK" 2>/dev/null || echo 0) + 1 ))
   echo "$n" > "$STREAK"
   if [ "$n" -ge "$MAX_FAILS" ] && [ -n "$SLOT" ]; then
