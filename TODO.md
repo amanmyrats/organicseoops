@@ -268,7 +268,7 @@ Low:
   - text summaries for charts (WCAG);
   - dated methodology banners next to the numbers they affect;
   - an in-app "what's new" card.
-- [ ] CI-25 Empty states: a static layout preview or the labelled synthetic demo plus "Set up", never fake numbers.
+- [x] CI-25 Empty states: a static layout preview or the labelled synthetic demo plus "Set up", never fake numbers.
 - [ ] CI-26 Read-only project API/MCP access, with authorization and project isolation on every call.
 - [ ] CI-27 SERP title rewrite detector: compare our `<title>` with the title Google shows.
 

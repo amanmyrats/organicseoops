@@ -224,6 +224,7 @@ describe('ProjectKeywordClusters', () => {
     const { root } = await setup({ clusters: () => ({ status: 200, body: body({ markets: [], not_sampled: [], not_sampled_total: 0 }) }) });
     expect(text(root.querySelector('.empty-state'))).toContain('No stored search results yet');
     expect(root.querySelector('a[href="/app/rank-tracking/7/9"]')).toBeTruthy();
+    expect(root.querySelector('app-setup-preview figure[data-shape="clusters"] figcaption')?.textContent).toContain('not your data');
     expect(root.querySelector('.kc-kpis')).toBeNull();
     expect(root.querySelector('.kc-method')).toBeTruthy();
   });

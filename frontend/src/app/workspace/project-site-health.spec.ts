@@ -488,6 +488,7 @@ describe('Site health page', () => {
     const empty = await setup({ list: listBody({ snapshots: [], unscored_crawls: [] }) });
     expect(text(empty.root.querySelector('.empty-state'))).toContain('No health score yet');
     expect(empty.root.querySelector('.empty-state a')?.getAttribute('href')).toBe('/app/first-audit/7/9');
+    expect(empty.root.querySelector('app-setup-preview figure[data-shape="score"] figcaption')?.textContent).toContain('not your data');
     expect(empty.api.projectSiteHealthDetail).not.toHaveBeenCalled();
     TestBed.resetTestingModule();
     const none = await setup({ list: listBody({ snapshots: [summary(12, null)] }),

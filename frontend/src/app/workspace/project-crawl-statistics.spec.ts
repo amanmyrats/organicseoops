@@ -152,6 +152,8 @@ describe('ProjectCrawlStatistics', () => {
     expect(text(root.querySelector('.empty-state'))).toContain('No completed crawl yet');
     expect(root.querySelector('a[href="/app/first-audit/7/9"]')).toBeTruthy();
     expect(root.querySelector('#cs-crawl')).toBeNull();
+    expect(root.querySelector('a.button-link[href="/app/first-audit/7/9"]')).toBeTruthy();
+    expect(root.querySelector('app-setup-preview figure[data-shape="kpis"] figcaption')?.textContent).toContain('not your data');
   });
 
   it('offers the project’s crawls and loads the chosen one; an answer for another crawl is refused', async () => {

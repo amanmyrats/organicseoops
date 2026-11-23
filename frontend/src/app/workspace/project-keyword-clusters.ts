@@ -9,6 +9,7 @@ import { reviewedText } from '../translation-review';
 import { briefQuery, trackQuery } from './keyword-handoff';
 import { ClusterChoice, KeywordClusterReviews } from './keyword-cluster-reviews';
 import { ProviderMetric } from './provider-metric';
+import { SetupPreview } from './setup-preview';
 
 const METHOD = 'keyword-clusters-v1';
 export const DEFAULT_MIN_SHARED = 3;
@@ -81,7 +82,7 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
  */
 @Component({
   selector: 'app-project-keyword-clusters',
-  imports: [RouterLink, KeywordClusterReviews, ProviderMetric],
+  imports: [RouterLink, KeywordClusterReviews, ProviderMetric, SetupPreview],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="kc-title">
       <header class="page-header">
@@ -128,8 +129,9 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = { pillar: 'Pillar p
           <div class="empty-state">
             <strong>{{ t("No stored search results yet") }}</strong>
             <span>{{ t("Clusters need stored Google results for your keywords. Track keywords to collect them.") }}</span>
-            <a [routerLink]="['/app/rank-tracking', organizationId, projectId]">{{ t("Open rank tracking") }}</a>
+            <a class="button-link" [routerLink]="['/app/rank-tracking', organizationId, projectId]">{{ t("Open rank tracking") }}</a>
           </div>
+          <app-setup-preview shape="clusters" [language]="uiLanguage()" />
         } @else {
           <ul class="kc-kpis" [attr.aria-label]="t('Clusters at a glance')">
             <li class="card"><span class="metric-label">{{ t("Markets") }}</span><strong class="kc-kpi">{{ data.markets.length }}</strong></li>

@@ -12,6 +12,7 @@ import { CrawlOption, CrawlPagesCompare, PagesLink } from './crawl-pages-compare
 import { CustomRow, SiteHealthCustomIssues, isCustomRow } from './site-health-custom-issues';
 import { DataSummary } from './data-summary';
 import { MethodNoticeBanner } from './method-notice';
+import { SetupPreview } from './setup-preview';
 import { History, SPARK_HEIGHT, SPARK_WIDTH, historyTable, sparkline } from './site-health-spark';
 
 const METHOD = 'site-health-v1';
@@ -61,7 +62,7 @@ export { sparkline } from './site-health-spark';
 
 @Component({
   selector: 'app-project-site-health',
-  imports: [RouterLink, SiteHealthCustomIssues, CrawlPagesCompare, DataSummary, MethodNoticeBanner],
+  imports: [RouterLink, SiteHealthCustomIssues, CrawlPagesCompare, DataSummary, MethodNoticeBanner, SetupPreview],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="sh-title">
       <header class="page-header">
@@ -88,6 +89,7 @@ export { sparkline } from './site-health-spark';
               <a class="button-link" [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Open the first audit") }}</a>
             }
           </div>
+          <app-setup-preview shape="score" [language]="uiLanguage()" />
         } @else {
           <div class="filter-bar">
             <div class="field">

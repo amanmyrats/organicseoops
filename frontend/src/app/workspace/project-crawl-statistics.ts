@@ -8,6 +8,7 @@ import { AccountApi } from '../account/account-api';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
 import { CrawlOption, REASON_LABELS, crawlPagesTurkish } from './crawl-pages-compare';
+import { SetupPreview } from './setup-preview';
 
 const METHOD = 'crawl-statistics-v1';
 type Row = { url: string; score: number; relative: number; inbound_links: number; outbound_links: number; depth: number | null; is_entry: boolean };
@@ -70,7 +71,7 @@ const FALLBACK_STATE = 'Unknown: this crawl covered only part of its scope, so a
  */
 @Component({
   selector: 'app-project-crawl-statistics',
-  imports: [RouterLink, NgTemplateOutlet],
+  imports: [RouterLink, NgTemplateOutlet, SetupPreview],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="cs-title">
       <header class="page-header">
@@ -106,8 +107,9 @@ const FALLBACK_STATE = 'Unknown: this crawl covered only part of its scope, so a
           <div class="empty-state">
             <strong>{{ t("No completed crawl yet") }}</strong>
             <span>{{ t("Statistics need a completed crawl of this website. Run the first audit to crawl it.") }}</span>
-            <a [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Open the first audit") }}</a>
+            <a class="button-link" [routerLink]="['/app/first-audit', organizationId, projectId]">{{ t("Open the first audit") }}</a>
           </div>
+          <app-setup-preview shape="kpis" [language]="uiLanguage()" />
         } @else if (stats(); as s) {
           <section class="card cs-crawl" aria-labelledby="cs-crawl-title">
             <h2 id="cs-crawl-title">{{ t("This crawl") }}</h2>
