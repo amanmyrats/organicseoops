@@ -59,6 +59,12 @@ describe('SearchPerformance', () => {
     expect(rows).toHaveLength(28);
     expect(rows[2].textContent).toContain('—');
     expect(rows[2].textContent).toContain('Not reported');
+    // C24.1b: the table sits in the shared closed data summary, whose trend sentence follows the plotted metric.
+    const daily = root.querySelector('app-data-summary.sp-table')!;
+    expect(daily.querySelector('details')!.open).toBe(false);
+    expect(daily.querySelector('summary')?.textContent?.trim()).toBe('Data summary: Daily clicks');
+    expect(daily.querySelector('.ds-trend')?.textContent).toBe(
+      'Rose from 1 (Oct 1, 2026) to 28 (Oct 28, 2026). Lowest 1, highest 28. 1 of 28 rows have no value: a gap, not zero.');
     // Untrusted query text renders as text, never markup.
     expect(root.querySelector('.sp-top th[scope="row"]')?.textContent).toBe('<b>airport transfer</b>');
     expect(root.querySelector('.sp-top b')).toBeNull();
@@ -78,6 +84,8 @@ describe('SearchPerformance', () => {
 
     Array.from(root.querySelectorAll<HTMLButtonElement>('.sp-metric-toggle button'))[1].click(); fixture.detectChanges();
     expect(root.querySelector('.sp-figure-head span')?.textContent).toBe('Daily impressions');
+    expect(daily.querySelector('summary')?.textContent?.trim()).toBe('Data summary: Daily impressions');
+    expect(daily.querySelector('.ds-trend')?.textContent).toContain('Rose from 10 (Oct 1, 2026) to 280 (Oct 28, 2026).');
     Array.from(root.querySelectorAll<HTMLButtonElement>('.sp-ranges button'))[2].click();
     await fixture.whenStable(); fixture.detectChanges();
     expect(api.searchPerformance).toHaveBeenLastCalledWith(7, 9, 4, 90);
@@ -178,6 +186,12 @@ describe('SearchPerformance', () => {
     expect(root.querySelector('.sp')?.getAttribute('lang')).toBe('tr');
     expect(root.querySelector('h2')?.textContent).toBe('Arama performansı');
     expect(root.querySelector('.metric-label')?.textContent).toBe('Tıklamalar');
+    // C24.1b: a language switch rebuilds the data summary's headings and rows without a new request.
+    const daily = root.querySelector('app-data-summary')!;
+    expect(daily.querySelector('summary')?.textContent?.trim()).toBe('Veri özeti: Günlük tıklamalar');
+    expect(Array.from(daily.querySelectorAll('thead th')).map((cell) => cell.textContent)).toEqual(['Tarih', 'Tıklamalar', 'Gösterimler', 'Kaynak']);
+    expect(daily.querySelector('tbody tr')?.textContent).toContain('Google API eşitlemesi');
+    expect(daily.querySelector('.ds-trend')?.textContent).toContain('28 satırdan 1 tanesinde değer yok');
     expect(api.searchPerformance).toHaveBeenCalledTimes(1);
   });
 });

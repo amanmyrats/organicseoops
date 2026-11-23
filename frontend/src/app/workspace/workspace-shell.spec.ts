@@ -4,6 +4,7 @@ import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 import { AccountApi } from '../account/account-api';
 import { environment } from '../../environments/environment';
+import { METHOD_REVIEWED } from './method-disclosure';
 import { WorkspaceContextBar } from './workspace-context-bar';
 import { WorkspaceNav } from './workspace-nav';
 import { workspaceRoutes } from './workspace.routes';
@@ -90,6 +91,28 @@ describe('Workspace shell', () => {
     expect(texts(root, '.ws-subtabs a')).toEqual(['Metadata', 'Headings', 'Topic ideas', 'Dates', 'Content formats', 'Internal links']);
     expect(root.querySelector('.ws-subtabs a[aria-current="page"]')?.textContent).toBe('Metadata');
     expect(root.querySelector<HTMLDetailsElement>('details.ws-org-group')!.open).toBe(false);
+  });
+
+  it('shows a closed "How it works" panel for the project section and follows the section and language', async () => {
+    const { root, router, fixture } = await open('/app/site-health/7/9');
+    const panel = root.querySelector<HTMLDetailsElement>('details.ws-method')!;
+    expect(panel.open).toBe(false);
+    expect(panel.querySelector('summary')?.textContent).toContain('How it works');
+    expect(texts(panel, 'dt')).toEqual(['What it measures', 'Where the data comes from', 'Limits']);
+    expect(panel.querySelector('dd')?.textContent).toContain('Crawl results');
+    expect(panel.querySelector('time')?.getAttribute('datetime')).toBe(METHOD_REVIEWED);
+    await router.navigateByUrl('/app/keywords/7/9'); await settle(fixture);
+    expect(root.querySelector('details.ws-method dd')?.textContent).toContain('Keyword ideas');
+    await router.navigateByUrl('/app?org=7'); await settle(fixture);
+    expect(root.querySelector('details.ws-method')).toBeNull();
+  });
+
+  it('shows the "How it works" copy in Turkish', async () => {
+    const api = new FakeApi(); api.language = 'tr';
+    const { root } = await open('/app/site-health/7/9', api);
+    expect(root.querySelector('details.ws-method summary')?.textContent).toContain('Nasıl çalışır');
+    expect(texts(root, 'details.ws-method dt')).toEqual(['Neyi ölçer', 'Veri nereden gelir', 'Sınırlar']);
+    expect(root.querySelector('details.ws-method dd')?.textContent).toContain('tarama sonuçları');
   });
 
   it('keeps the parent tab marked on a sub-page and the sub-page when switching projects', async () => {

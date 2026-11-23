@@ -223,6 +223,14 @@ describe('Site health page', () => {
     expect(text(score)).toContain('Good');
     expect(text(score)).toContain('−8 since the previous crawl');
     expect(text(score)).toContain('Score in the last crawls, oldest first: 50, 80, 72');
+    // C24.1b: a closed data summary under the score trend, with one table row per plotted crawl and a trend sentence.
+    const summary = score.querySelector('app-data-summary details') as HTMLDetailsElement;
+    expect(summary.open).toBe(false);
+    expect(text(summary.querySelector('summary'))).toBe('Data summary: Health score in the last crawls');
+    expect(Array.from(summary.querySelectorAll('tbody tr')).map((row) => Array.from(row.children).map(text))).toEqual([
+      ['Crawl #10', '10 Nov 2026, 10:00 UTC', '50 / 100'], ['Crawl #11', '11 Nov 2026, 10:00 UTC', '80 / 100'],
+      ['Crawl #12', '12 Nov 2026, 10:00 UTC', '72 / 100']]);
+    expect(text(summary.querySelector('.ds-trend'))).toBe('Rose from 50 (Crawl #10) to 72 (Crawl #12). Lowest 50, highest 80.');
     expect(text(root)).toContain('Score stored when the crawl was scored: 65 / 100.');
     expect(text(root)).toContain('This score is approximate');
     expect(text(Array.from(root.querySelectorAll('.alert-warning')).find((node) => node.querySelector('.alert-title')))).toContain('Duplicate page titles, Pages with no internal links (orphans).');
@@ -486,6 +494,15 @@ describe('Site health page', () => {
     expect(text(none.root.querySelector('.sh-score'))).toContain('Not scored');
     expect(text(none.root.querySelector('.sh-score'))).toContain('This is not a clean result.');
     expect(text(none.root.querySelector('#sh-crawl option'))).toContain('not scored');
+    // C24.1b: in the score trend's data summary an unscored crawl is a labelled gap, never a zero.
+    TestBed.resetTestingModule();
+    const gap = await setup({ list: listBody({ snapshots: [summary(12, null)] }),
+      detail: () => detailBody(12, { snapshot: summary(12, null, { pages_evaluated: 0 }), previous: summary(11, 80), issues: [], fixed_issue_types: [],
+        score_history: [{ crawl_run_id: 11, score: 80, band: 'good', crawl_completed_at: at(11) },
+          { crawl_run_id: 12, score: null, band: 'not_scored', crawl_completed_at: at(12) }] }) });
+    const gapSummary = gap.root.querySelector('.sh-score app-data-summary')!;
+    expect(Array.from(gapSummary.querySelectorAll('tbody tr')).map((row) => text(row.lastElementChild))).toEqual(['80 / 100', 'Not scored']);
+    expect(text(gapSummary.querySelector('.ds-trend'))).toBe('Only one row has a value: 80 (Crawl #11). 1 of 2 rows have no value: a gap, not zero.');
   });
 
   it('treats malformed or foreign responses as unavailable', async () => {
@@ -1124,6 +1141,10 @@ describe('Site health page', () => {
       detail: (crawl) => detailBody(crawl, { custom_issues: customRows() }) });
     const custom = root.querySelector('[aria-labelledby="shc-title"]')!;
     expect(text(custom.querySelector('h2'))).toBe('Özel sorunlar');
+    // C24.1b: the score trend's data summary follows the page language.
+    const scoreSummary = root.querySelector('.sh-score app-data-summary')!;
+    expect(text(scoreSummary.querySelector('summary'))).toBe('Veri özeti: Son taramalardaki sağlık puanı');
+    expect(text(scoreSummary.querySelector('.ds-trend'))).toBe('Yükseldi. İlk değer: 50 (Tarama #10). Son değer: 72 (Tarama #12). En düşük: 50, en yüksek: 80.');
     expect(Array.from(customItem(root, 'Thin blog titles').querySelectorAll('.shc-conds li')).map(text))
       .toEqual(['URL içerir “/blog”', 'Başlık uzunluğu (karakter) < küçük 30']);
     enter(fixture, custom.querySelector('#shc-field-0'), 'status_code');

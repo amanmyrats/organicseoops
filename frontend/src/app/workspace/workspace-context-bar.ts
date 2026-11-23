@@ -1,5 +1,6 @@
 import { Component, inject, ViewEncapsulation } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { METHOD_REVIEWED } from './method-disclosure';
 import { WorkspaceContext } from './workspace-context';
 
 @Component({
@@ -42,6 +43,17 @@ import { WorkspaceContext } from './workspace-context';
           }
         </nav>
       }
+      @if (ctx.projectId() !== null && ctx.method(); as method) {
+        <details class="ws-method">
+          <summary>{{ ctx.t('How it works') }}</summary>
+          <dl>
+            <dt>{{ ctx.t('What it measures') }}</dt><dd>{{ method.measures }}</dd>
+            <dt>{{ ctx.t('Where the data comes from') }}</dt><dd>{{ method.sources }}</dd>
+            <dt>{{ ctx.t('Limits') }}</dt><dd>{{ method.limits }}</dd>
+          </dl>
+          <p class="field-help">{{ ctx.t('Method text last reviewed') }} <time [attr.datetime]="reviewed">{{ reviewed }}</time></p>
+        </details>
+      }
     </div>
   `,
   // Shell chrome CSS ships with this lazily loaded component, not the initial global stylesheet. The `ws-` class
@@ -71,6 +83,20 @@ import { WorkspaceContext } from './workspace-context';
     }
     .ws-subtabs > a:hover { border-color: var(--color-border-strong); color: var(--color-text); }
     .ws-subtabs > a[aria-current="page"] { border-color: var(--color-accent); color: var(--color-accent); background: var(--color-accent-soft); }
+    /* "How it works": a quiet, closed disclosure under the tabs; native details keeps it keyboard and screen-reader friendly. */
+    .ws-method {
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      background: var(--color-surface);
+      padding: var(--space-2) var(--space-4);
+      font-size: var(--text-sm);
+    }
+    .ws-method > summary { min-height: 2rem; display: flex; align-items: center; cursor: pointer; font-weight: var(--weight-medium); color: var(--color-text-muted); }
+    .ws-method[open] > summary { color: var(--color-text); }
+    .ws-method dl { display: grid; gap: var(--space-2); margin: var(--space-2) 0; max-width: 70ch; }
+    .ws-method dt { font-weight: var(--weight-medium); }
+    .ws-method dd { margin: 0; color: var(--color-text-muted); }
+    .ws-method p { margin: 0 0 var(--space-2); }
     /* Narrow screens: the Menu button above opens the sidebar (workspace-nav) as an off-canvas drawer.
        The .app-layout prefix outranks the sidebar's base rules regardless of stylesheet order. */
     @media (max-width: 64rem) {
@@ -96,5 +122,6 @@ import { WorkspaceContext } from './workspace-context';
 })
 export class WorkspaceContextBar {
   readonly ctx = inject(WorkspaceContext);
+  readonly reviewed = METHOD_REVIEWED;
   get projectsLink() { return this.ctx.organizationLink('projects'); }
 }

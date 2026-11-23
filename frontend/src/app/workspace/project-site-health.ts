@@ -10,6 +10,7 @@ import { AREA_LABELS, AREA_NOT_IN_CRAWL, BAND_LABELS, EVIDENCE_CHECKS, ISSUE_COP
   pick } from './site-health-copy';
 import { CrawlOption, CrawlPagesCompare, PagesLink } from './crawl-pages-compare';
 import { CustomRow, SiteHealthCustomIssues, isCustomRow } from './site-health-custom-issues';
+import { DataSummary } from './data-summary';
 import { History, SPARK_HEIGHT, SPARK_WIDTH, sparkline } from './site-health-spark';
 
 const METHOD = 'site-health-v1';
@@ -59,7 +60,7 @@ export { sparkline } from './site-health-spark';
 
 @Component({
   selector: 'app-project-site-health',
-  imports: [RouterLink, SiteHealthCustomIssues, CrawlPagesCompare],
+  imports: [RouterLink, SiteHealthCustomIssues, CrawlPagesCompare, DataSummary],
   template: `
     <section class="workspace-panel" [attr.lang]="uiLanguage()" aria-labelledby="sh-title">
       <header class="page-header">
@@ -140,6 +141,10 @@ export { sparkline } from './site-health-spark';
                     <span class="visually-hidden">{{ t("Score in the last crawls, oldest first:") }} {{ historyText(scoreValues(d)) }}</span>
                     <span class="metric-hint" aria-hidden="true">{{ t("Last") }} {{ d.score_history.length }} {{ t("crawls") }}</span>
                   </div>
+                  @if (scoreSummary(); as summary) {
+                    <app-data-summary [name]="t('Health score in the last crawls')" [columns]="summary.columns" [rows]="summary.rows"
+                      [values]="summary.values" [language]="uiLanguage()" />
+                  }
                 }
               </div>
               <ul class="metric-grid sh-facts" [attr.aria-label]="t('Crawl facts')">
@@ -628,6 +633,15 @@ export class ProjectSiteHealth implements OnInit {
   readonly canManage = computed(() => ['owner', 'admin'].includes(this.role()));
   readonly selected = signal<number | null>(null);
   readonly detail = signal<Detail | null>(null);
+  /** C24.1b: the score trend's data summary, oldest crawl first like the sparkline. */
+  readonly scoreSummary = computed(() => {
+    const detail = this.detail();
+    if (!detail || detail.score_history.length < 2) return null;
+    return { columns: [this.t('Crawl'), this.t('Crawl completed'), this.t('Health score')],
+      rows: detail.score_history.map((item) => ({ label: `${this.t('Crawl')} #${item.crawl_run_id}`,
+        cells: [this.when(item.crawl_completed_at), item.score === null ? this.bandLabel(item.band) : `${item.score} / 100`] })),
+      values: this.scoreValues(detail) };
+  });
   readonly detailLoading = signal(false);
   readonly detailError = signal(false);
   readonly severityFilter = signal('all');
@@ -1309,6 +1323,7 @@ export const siteHealthTurkish: Readonly<Record<string, string>> = {
   "Loading this crawl's health score.": 'Bu taramanın sağlık puanı yükleniyor.',
   "This crawl's health score is unavailable. Try again or choose another crawl.": 'Bu taramanın sağlık puanı kullanılamıyor. Yeniden deneyin veya başka bir tarama seçin.',
   'Health score': 'Sağlık puanı',
+  'Health score in the last crawls': 'Son taramalardaki sağlık puanı',
   'No page was evaluated in this crawl, so there is no score. This is not a clean result.': 'Bu taramada hiçbir sayfa değerlendirilmedi, bu yüzden puan yok. Bu, sorunsuz bir sonuç anlamına gelmez.',
   'Score in the last crawls, oldest first:': 'Son taramalardaki puan, en eskiden başlayarak:',
   'Last': 'Son',

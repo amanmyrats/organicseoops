@@ -200,5 +200,7 @@ export const workspaceTurkish: Readonly<Record<string, string>> = {
   'Workspace context is unavailable.': 'Çalışma alanı bağlamı kullanılamıyor.', 'Retry': 'Yeniden dene',
   'Security and sessions': 'Güvenlik ve oturumlar', 'Sign out': 'Oturumu kapat', 'Signing out…': 'Oturum kapatılıyor…',
   'Sign out failed. Try again.': 'Oturum kapatılamadı. Yeniden deneyin.', 'All projects': 'Tüm projeler',
+  'How it works': 'Nasıl çalışır', 'What it measures': 'Neyi ölçer', 'Where the data comes from': 'Veri nereden gelir', 'Limits': 'Sınırlar',
+  'Method text last reviewed': 'Yöntem metni son gözden geçirme',
   'Account': 'Hesap', 'Switch project': 'Proje değiştir', 'Switch organization': 'Kuruluş değiştir',
 };

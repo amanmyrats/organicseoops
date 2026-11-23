@@ -2,6 +2,7 @@ import { Component, computed, Input, OnChanges, signal, SimpleChanges } from '@a
 import { AccountApi } from '../account/account-api';
 import { draftProductLanguage } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { DataSummary } from './data-summary';
 import { SearchPerformanceCompare } from './search-performance-compare';
 import { SearchPerformanceOpportunities } from './search-performance-opportunities';
 import { isWholeProperty, readSourceScope, SOURCE_SCOPE_TURKISH, scopedEmptyText, sourceScopeNotes } from './source-scope';
@@ -19,7 +20,7 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
 /** D462: read-only Search Console performance from stored syncs and CSV imports. Missing days stay gaps, never zero. */
 @Component({
   selector: 'app-search-performance',
-  imports: [SearchPerformanceCompare, SearchPerformanceOpportunities],
+  imports: [DataSummary, SearchPerformanceCompare, SearchPerformanceOpportunities],
   template: `
     <section class="sp" [attr.lang]="uiLanguage()" [attr.aria-labelledby]="'sp-title-' + connectionId">
       <div class="sp-head">
@@ -98,20 +99,8 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
               <span class="sp-axis-label is-end">{{ date(data.series[data.series.length - 1].day) }}</span>
             </div>
             <p class="visually-hidden" aria-live="polite">{{ activeText() }}</p>
-            <details class="sp-table">
-              <summary>{{ t("Show daily values as a table") }}</summary>
-              <div class="table-scroll" tabindex="0" role="region" [attr.aria-label]="t('Daily values')">
-                <table>
-                  <thead><tr><th scope="col">{{ t("Date") }}</th><th scope="col">{{ t("Clicks") }}</th><th scope="col">{{ t("Impressions") }}</th><th scope="col">{{ t("Source") }}</th></tr></thead>
-                  <tbody>
-                    @for (point of data.series; track point.day) {
-                      <tr><th scope="row">{{ date(point.day) }}</th><td>{{ count(point.clicks) }}</td><td>{{ count(point.impressions) }}</td>
-                        <td>{{ t(sourceLabel(point.source)) }}</td></tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-            </details>
+            <app-data-summary class="sp-table" [name]="t(metric() === 'clicks' ? 'Daily clicks' : 'Daily impressions')"
+              [columns]="daily().columns" [rows]="daily().rows" [values]="chart().values" [language]="uiLanguage()" />
           </figure>
           @if (!compact) {
             <div class="sp-top-grid">
@@ -191,13 +180,12 @@ const WIDTH = 640, HEIGHT = 200, TOP = 8;
     .sp-tooltip.is-flipped { transform: translateX(calc(-100% - 2 * var(--space-3))); }
     .sp-tooltip strong { color: var(--color-text); font-size: var(--text-sm); }
     .sp-tooltip span { color: var(--color-text-muted); }
-    .sp-table { margin: 0; }
-    .sp-table table, .sp-top table { width: 100%; font-variant-numeric: tabular-nums; }
+    .sp-top table { width: 100%; font-variant-numeric: tabular-nums; }
     .sp-top-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--space-6); }
     .sp-top { display: grid; gap: var(--space-2); align-content: start; margin: 0; padding: 0; border: 0; }
     .sp-top h3 { margin: 0; }
     .sp-top th[scope="row"] { min-width: 12rem; max-width: 22rem; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
-    .sp-top td, .sp-top thead th, .sp-table td { white-space: nowrap; }
+    .sp-top td, .sp-top thead th { white-space: nowrap; }
     @media (forced-colors: active) { .sp-line { stroke: CanvasText; } .sp-dot { forced-color-adjust: none; background: CanvasText; } .sp-area { display: none; } }
   `,
 })
@@ -212,7 +200,18 @@ export class SearchPerformance implements OnChanges {
   readonly loading = signal(false);
   readonly error = signal(false);
   readonly active = signal<number | null>(null);
+  /** Mirrors the `language` input so the data summary rows are rebuilt only when the data or the language changes. */
+  private readonly languageSeen = signal<'en' | 'tr'>('en');
   private request = 0;
+
+  /** C24.1b: the daily values table under the chart; one row per day in the window, unreported days stay "—". */
+  readonly daily = computed(() => {
+    this.languageSeen();
+    const series = this.summary()?.series ?? [];
+    return { columns: [this.t('Date'), this.t('Clicks'), this.t('Impressions'), this.t('Source')],
+      rows: series.map((point) => ({ label: this.date(point.day),
+        cells: [this.count(point.clicks), this.count(point.impressions), this.t(this.sourceLabel(point.source))] })) };
+  });
 
   readonly chart = computed(() => {
     const series = this.summary()?.series ?? [];
@@ -273,6 +272,7 @@ export class SearchPerformance implements OnChanges {
   private scope() { return readSourceScope(this.summary()?.scope); }
 
   ngOnChanges(changes: SimpleChanges) {
+    if (changes['language']) this.languageSeen.set(this.uiLanguage());
     if (Object.keys(changes).some((key) => key !== 'language' && key !== 'compact')) { this.summary.set(null); void this.load(); }
   }
 
@@ -327,7 +327,7 @@ export class SearchPerformance implements OnChanges {
   chartLabel() {
     const data = this.summary();
     return `${this.t(this.metric() === 'clicks' ? 'Daily clicks' : 'Daily impressions')}, ${data?.series.length ?? 0} ${this.t('days')}. `
-      + this.t('Use the left and right arrow keys to read each day, or open the table below.');
+      + this.t('Use the left and right arrow keys to read each day, or open the data summary below.');
   }
 
   change(metric: Metric) {
@@ -424,15 +424,15 @@ const performanceTurkish: Readonly<Record<string, string>> = {
   'Impression-weighted': 'Gösterim ağırlıklı', 'of': '/', 'days reported, through': 'gün raporlandı, son gün',
   'Unreported days are gaps, not zero.': 'Raporlanmayan günler sıfır değil, boşluktur.', 'Daily clicks': 'Günlük tıklamalar',
   'Daily impressions': 'Günlük gösterimler', 'Chart metric': 'Grafik ölçüsü', 'Not reported': 'Raporlanmadı',
-  'Show daily values as a table': 'Günlük değerleri tablo olarak göster', 'Daily values': 'Günlük değerler', 'Date': 'Tarih',
+  'Date': 'Tarih',
   'Source': 'Kaynak', 'Top queries': 'En iyi sorgular', 'Top pages': 'En iyi sayfalar', 'Query': 'Sorgu', 'Page': 'Sayfa',
   'CTR': 'TO', 'Position': 'Konum', 'Google reports top rows only; hidden rows are unknown.':
     'Google yalnızca en üst satırları raporlar; gizli satırlar bilinmiyor.',
   'The latest report returned no rows.': 'Son rapor hiç satır döndürmedi.',
   'No report recorded yet for this dimension.': 'Bu boyut için henüz kayıtlı rapor yok.',
   'Loading search performance.': 'Arama performansı yükleniyor.', 'days': 'gün',
-  'Use the left and right arrow keys to read each day, or open the table below.':
-    'Her günü okumak için sol ve sağ ok tuşlarını kullanın veya aşağıdaki tabloyu açın.',
+  'Use the left and right arrow keys to read each day, or open the data summary below.':
+    'Her günü okumak için sol ve sağ ok tuşlarını kullanın veya aşağıdaki veri özetini açın.',
   'Change unknown: the earlier period is not fully reported': 'Değişim bilinmiyor: önceki dönem tam raporlanmadı',
   'No change vs previous period': 'Önceki döneme göre değişim yok', 'Up from zero vs previous period': 'Önceki dönemde sıfırdan yükseldi',
   'vs previous': 'önceki', 'Google API sync': 'Google API eşitlemesi', 'CSV import': 'CSV içe aktarma',

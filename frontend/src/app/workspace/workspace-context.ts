@@ -4,6 +4,7 @@ import { AccountApi } from '../account/account-api';
 import { environment } from '../../environments/environment';
 import { draftProductLanguage, isProductLanguageResult } from '../product-language';
 import { reviewedText } from '../translation-review';
+import { sectionMethod } from './method-disclosure';
 import { itemSegments, organizationTabs, projectSections, sectionForSegment, visibleItems, workspaceTurkish } from './workspace-sections';
 
 export type WorkspaceOrganization = { id: number; name: string; role: string; is_suspended: boolean };
@@ -34,6 +35,11 @@ export class WorkspaceContext {
   readonly organization = computed(() => this.organizations().find((item) => item.id === this.organizationId()) ?? null);
   readonly project = computed(() => this.projects().find((item) => item.id === this.projectId()) ?? null);
   readonly section = computed(() => this.projectId() === null ? null : sectionForSegment(this.segment()));
+  /** The short "How it works" copy for the current project section, in the product language. */
+  readonly method = computed(() => {
+    const entry = sectionMethod[this.section()?.id ?? ''];
+    return entry ? entry[this.language()] : null;
+  });
   readonly sectionItems = computed(() => {
     const section = this.section();
     return section ? visibleItems(section, this.production) : [];
