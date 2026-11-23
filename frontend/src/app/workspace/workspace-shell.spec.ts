@@ -137,7 +137,7 @@ describe('Workspace shell', () => {
     try {
       build.production = true;
       const { root } = await open('/app/dashboard/7/9');
-      expect(texts(root, '.ws-tabs a')).toEqual(['Dashboard', 'Change calendar', 'Setup and sources', 'First audit']);
+      expect(texts(root, '.ws-tabs a')).toEqual(['Dashboard', 'Change calendar', 'Setup and sources', 'First audit', 'API and MCP access']);
     } finally { build.production = production; }
   });
 

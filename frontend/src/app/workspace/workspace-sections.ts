@@ -18,6 +18,7 @@ export const projectSections: readonly WorkspaceSection[] = [
     { segment: 'change-calendar', label: 'Change calendar' },
     { segment: 'onboarding', label: 'Setup and sources' },
     { segment: 'first-audit', label: 'First audit' },
+    { segment: 'read-api', label: 'API and MCP access' },
     { segment: 'jobs', label: 'Job progress', devOnly: true },
   ] },
   { id: 'actions', label: 'Actions', icon: 'check', related: ['outcomes'], items: [
@@ -170,7 +171,7 @@ export const iconPaths: Readonly<Record<WorkspaceIcon, string>> = {
 };
 
 export const workspaceTurkish: Readonly<Record<string, string>> = {
-  'Overview': 'Genel bakış', 'Dashboard': 'Pano', 'Change calendar': 'Değişiklik takvimi', 'Setup and sources': 'Kurulum ve kaynaklar', 'First audit': 'İlk denetim',
+  'Overview': 'Genel bakış', 'Dashboard': 'Pano', 'Change calendar': 'Değişiklik takvimi', 'Setup and sources': 'Kurulum ve kaynaklar', 'First audit': 'İlk denetim', 'API and MCP access': 'API ve MCP erişimi',
   'Job progress': 'İş ilerlemesi', 'Actions': 'Eylemler', 'Intent mapping': 'Niyet eşlemesi', 'Send to task tools': 'Görev araçlarına gönder','Reports and shares': 'Raporlar ve paylaşımlar', 'Report builder': 'Rapor oluşturucu',
   'Search engines': 'Arama motorları', 'Market research': 'Pazar araştırması', 'Search results': 'Arama sonuçları', 'Rank tracking': 'Sıralama takibi',
   'Competitor gaps': 'Rakip boşlukları', 'Keywords': 'Anahtar kelimeler', 'Keyword clusters': 'Anahtar kelime kümeleri', 'Google Search Console': 'Google Search Console', 'Google Analytics': 'Google Analytics',

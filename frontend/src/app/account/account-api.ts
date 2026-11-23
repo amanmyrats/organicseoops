@@ -1414,6 +1414,21 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-live-shares/${shareId}/revoke/`, 'POST', {});
   }
 
+  /** C26.1d: the project's read tokens (`project-read-token-v1`, owners/admins; 403 for everyone else). */
+  projectReadTokens(organizationId: number, projectId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/read-tokens/`);
+  }
+
+  /** C26.1d: issue one read token (`{name, expires_days, request_key}`); 201 returns the token once, a replay answers 200 without it. */
+  createProjectReadToken(organizationId: number, projectId: number, command: Record<string, unknown>) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/read-tokens/`, 'POST', command);
+  }
+
+  /** C26.1d: revoke one read token (idempotent; the server requires the empty JSON object). */
+  revokeProjectReadToken(organizationId: number, projectId: number, tokenId: number) {
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/read-tokens/${tokenId}/revoke/`, 'POST', {});
+  }
+
   /** C10.4e1: the project's report email log (`report-email-delivery-v1`); any member reads, addresses for owners/admins only. */
   projectReportDeliveries(organizationId: number, projectId: number) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/report-deliveries/`);

@@ -270,7 +270,7 @@ Low:
   - dated methodology banners next to the numbers they affect;
   - an in-app "what's new" card.
 - [x] CI-25 Empty states: a static layout preview or the labelled synthetic demo plus "Set up", never fake numbers.
-- [ ] CI-26 Read-only project API/MCP access, with authorization and project isolation on every call.
+- [x] CI-26 Read-only project API/MCP access, with authorization and project isolation on every call.
 - [ ] CI-27 SERP title rewrite detector: compare our `<title>` with the title Google shows.
 
 Not doing: our own authority, keyword difficulty or toxicity index; competitor traffic across all channels; a full-text content index; outreach sequences; Business Profile auto-posting or automatic review replies; disavow automation; client-side live HTML patches; fake-number widgets; unlabelled "AI impressions".
