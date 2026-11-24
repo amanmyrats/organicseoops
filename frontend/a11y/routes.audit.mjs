@@ -32,8 +32,16 @@ async function signIn(page, baseURL) {
   return true;
 }
 
-async function audit(page, route) {
+// A rejected session redirects to the login page, which would pass axe by itself: signed-in routes must stay on the route.
+async function stayedSignedIn(page, route) {
+  expect(new URL(page.url()).pathname, `signed-in session was rejected on ${route}`).toBe(new URL(route, page.url()).pathname);
+  const session = await page.request.get('/_allauth/browser/v1/auth/session');
+  expect(session.status(), `the session cookie is not accepted by the backend (${route})`).toBe(200);
+}
+
+async function audit(page, route, signedIn = false) {
   await page.goto(route, { waitUntil: 'networkidle' });
+  if (signedIn) await stayedSignedIn(page, route);
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   const summary = results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.length} node(s) — ${v.help} `
     + `[${v.nodes.slice(0, 3).map((node) => node.target.join(' ')).join(', ')}]`);
@@ -43,8 +51,9 @@ async function audit(page, route) {
   expect(overflow, `horizontal overflow on ${route}`).toBeLessThanOrEqual(1);
 }
 
-async function keyboard(page, route) {
+async function keyboard(page, route, signedIn = false) {
   await page.goto(route, { waitUntil: 'networkidle' });
+  if (signedIn) await stayedSignedIn(page, route);
   await page.keyboard.press('Tab');
   const first = await page.evaluate(() => document.activeElement?.className ?? '');
   expect(first, `skip link should receive first focus on ${route}`).toContain('skip-link');
@@ -73,10 +82,10 @@ for (const route of [...publicRoutes, ...accountRoutes]) {
 for (const route of appRoutes) {
   test(`axe + reflow (signed in) ${route}`, async ({ page, baseURL }) => {
     test.skip(!(await signIn(page, baseURL)), 'Set A11Y_SESSION_COOKIE to audit signed-in screens.');
-    await audit(page, route);
+    await audit(page, route, true);
   });
   test(`keyboard (signed in) ${route}`, async ({ page, baseURL }) => {
     test.skip(!(await signIn(page, baseURL)), 'Set A11Y_SESSION_COOKIE to audit signed-in screens.');
-    await keyboard(page, route);
+    await keyboard(page, route, true);
   });
 }
