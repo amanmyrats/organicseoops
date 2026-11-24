@@ -16,14 +16,15 @@ from cryptography.fernet import Fernet
 from tenancy.models import ProjectConfiguration
 from tenancy.services import create_organization, create_project
 
-from .models import JobRun, RankObservation, TrackedKeyword
+from .models import CrawlPageSnapshot, JobRun, JobStatus, RankObservation, TrackedKeyword
 from .report_documents import create_report_document
 from .report_widgets import (MAX_AI_GROUPS, MAX_ISSUE_ROWS, MAX_KEY_CHARS, MAX_LABEL_CHARS, MAX_TOP_ROWS, WIDGET_KEYS,
                              WIDGETS_METHOD, ai_visibility_widget, build_widget, site_health_widget, source_id_of)
 from .services import execute_job
 from .site_health import CRAWL_ISSUES, METHOD_VERSION, effective_health
 from .test_site_health import BLOG, BLOG_POST, SHOP, stored
-from . import (test_backlink_compare as compare_fixtures, test_dataforseo_profiles as profiles,
+from . import (test_backlink_compare as compare_fixtures, test_crawl_pages_compare as pages_fixtures,
+               test_dataforseo_profiles as profiles,
                test_traffic_estimate as traffic_fixtures, test_visibility_collection as collection_fixtures,
                test_visibility_entities as entity_fixtures)
 from .visibility_prompts import review_prompt_set
@@ -409,3 +410,55 @@ class BacklinkSampleWidgetTests(TransactionTestCase):
         with self.assertRaises(PermissionDenied):
             create_report_document(project=foreign_project, actor=other, request_key="backlink-widget-2",
                                    template="custom", title="Backlinks", sources=sources)
+
+
+class CrawlChangesWidgetTests(TransactionTestCase):
+    setUp = pages_fixtures.CrawlPagesCompareApiTests.setUp
+    crawl = pages_fixtures.CrawlPagesCompareApiTests.crawl
+
+    def test_widget_freezes_change_counts_only_and_a_document_keeps_it(self):
+        now = timezone.now()
+        first = self.crawl(self.project, ["/", "/old", "/kept"], at=now - timedelta(days=2))
+        second = self.crawl(self.project, ["/", "/kept", "/added", "/added-too"], at=now - timedelta(days=1))
+        widget = build_widget(self.project, "crawl_changes", second.pk)
+        self.assertEqual(set(widget), WIDGET_KEYS)
+        self.assertEqual(widget["method"], f"{WIDGETS_METHOD}/crawl_changes/crawl-pages-compare-v1")
+        self.assertEqual((source_id_of(widget), widget["source"]["base_crawl_run_id"]), (second.pk, first.pk))
+        self.assertEqual(widget["as_of"], second.completed_at.date().isoformat())
+        self.assertIn("not_ranking_proof", widget["evidence_label"])
+        self.assertTrue(widget["limitations"])
+        data = widget["data"]
+        self.assertEqual((data["counts"]["new"], data["counts"]["lost"], data["counts"]["unchanged"]), (2, 1, 2))
+        self.assertTrue(data["seeds_match"])
+        self.assertEqual((data["target"]["crawl_run_id"], data["base"]["crawl_run_id"], data["base"]["coverage_state"]),
+                         (second.pk, first.pk, "complete_for_crawl_scope"))
+        self.assertNotIn("pages.example.com", str(widget))  # counts only: no crawled URL is frozen
+        self.assertNotIn("/old", str(widget))
+        sources = [{"kind": "crawl_changes", "source_id": second.pk}]
+        document, created = create_report_document(project=self.project, actor=self.owner, request_key="crawl-widget-1",
+                                                   template="custom", title="Crawl changes", sources=sources)
+        self.assertTrue(created)
+        frozen = document.widgets[0]
+        self.assertEqual(frozen, widget)
+        CrawlPageSnapshot.objects.filter(crawl_run=second).update(status_code=404)  # a later change never alters the document
+        self.assertEqual(build_widget(self.project, "crawl_changes", second.pk)["data"]["counts"]["new"], 0)
+        document.refresh_from_db()
+        self.assertEqual(document.widgets[0], frozen)
+
+    def test_foreign_cancelled_first_and_malformed_crawls_are_refused(self):
+        now = timezone.now()
+        first = self.crawl(self.project, ["/"], at=now - timedelta(days=2))
+        second = self.crawl(self.project, ["/", "/a"], at=now - timedelta(days=1))
+        cancelled = self.crawl(self.project, ["/"], status=JobStatus.CANCELLED)
+        other = get_user_model().objects.create_user("crawl-widget-other@example.com", password="test-password")
+        EmailAddress.objects.create(user=other, email=other.email, verified=True, primary=True)
+        foreign_project = create_project(organization=create_organization(user=other, name="Other crawl widget org"),
+                                         user=other, name="Other", canonical_origin="https://other-crawl.example.com")
+        foreign = self.crawl(foreign_project, ["/"], actor=other)
+        for source_id in (999999, 0, True, str(second.pk), None, first.pk, cancelled.pk, foreign.pk):
+            with self.assertRaises(ValidationError, msg=source_id):  # first.pk has no earlier crawl to compare with
+                build_widget(self.project, "crawl_changes", source_id)
+        sources = [{"kind": "crawl_changes", "source_id": second.pk}]
+        with self.assertRaises(PermissionDenied):
+            create_report_document(project=foreign_project, actor=other, request_key="crawl-widget-2",
+                                   template="custom", title="Crawl changes", sources=sources)

@@ -76,6 +76,7 @@ KIND_LABELS = {  # code-defined widget kind -> (English, Turkish)
     "rank_overview": ("Rank overview", "Sıralama özeti"),
     "ai_visibility": ("AI visibility", "Yapay zekâ görünürlüğü"),
     "backlink_sample": ("Backlink sample", "Geri bağlantı örneği"),
+    "crawl_changes": ("Crawl changes", "Tarama değişiklikleri"),
 }
 TEXT = {
     "en": {"intro": "{name} shared this report with you. Figures are frozen as of the dates shown.",

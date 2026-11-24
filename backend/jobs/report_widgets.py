@@ -4,6 +4,7 @@ no provider call and no AI. A report document (C10.1b) stores these payloads unc
 from collections import Counter
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from .models import SiteHealthSnapshot
 from .site_health import METHOD_VERSION as SITE_HEALTH_METHOD, active_suppressions, effective_health
@@ -269,12 +270,54 @@ def load_backlink_sample_widget(project, source_id):
     return backlink_sample_widget(job, output, scope_block(job, source))
 
 
+CRAWL_CHANGES_METHOD = "crawl-pages-compare-v1"  # jobs.crawl_pages_compare.METHOD
+CRAWL_CHANGES_LIMITATIONS = (
+    "Counts of in-scope pages found, or no longer found, as pages by two stored crawls of this project; the list of "
+    "URLs is not frozen. It is not proof of rankings or traffic.",
+    "Lost means the crawl no longer found the page, never that it was deleted. A partial crawl, a crawl with other "
+    "seed URLs or an unknown answer (5xx, 429, 403) only moves a page to entered/left the crawled set.",
+    "The earlier crawl is the project's previous completed crawl at build time.",
+)
+
+
+def _crawl_side(summary):
+    return {key: summary[key] for key in ("crawl_run_id", "coverage_state", "pages_attempted", "page_limit")} | {
+        "crawl_completed_at": summary["crawl_completed_at"][:10]}
+
+
+def crawl_changes_widget(result):
+    """Page membership change counts of two stored crawls from `crawl_pages_compare.crawl_pages_compare`, counts only."""
+    base, target = result["base"], result["target"]
+    return {"kind": "crawl_changes", "method": WIDGETS_METHOD + "/crawl_changes/" + CRAWL_CHANGES_METHOD,
+            "as_of": target["crawl_completed_at"][:10],
+            "evidence_label": "crawl_stored_facts_two_crawl_compare_not_ranking_proof",
+            "source": {"crawl_run_id": target["crawl_run_id"], "base_crawl_run_id": base["crawl_run_id"]},
+            "data": {"counts": dict(result["counts"]), "seeds_match": result["seeds_match"],
+                     "target": _crawl_side(target), "base": _crawl_side(base)},
+            "limitations": list(CRAWL_CHANGES_LIMITATIONS)}
+
+
+def load_crawl_changes_widget(project, source_id):
+    """The changes of one completed crawl of this project against its previous completed crawl; both must exist."""
+    from .crawl_pages_compare import _eligible, crawl_pages_compare
+
+    eligible = _eligible(project)
+    target = eligible.filter(pk=source_id).first() if type(source_id) is int and source_id > 0 else None
+    if target is None:
+        raise ValidationError("Choose a completed crawl of this project.")
+    base = (eligible.filter(Q(completed_at__lt=target.completed_at) | Q(completed_at=target.completed_at, pk__lt=target.pk))
+            .order_by("-completed_at", "-pk").first())
+    if base is None:
+        raise ValidationError("This crawl has no earlier completed crawl to compare with.")
+    return crawl_changes_widget(crawl_pages_compare(project, base, target))
+
+
 WIDGETS = {"site_health": load_site_health_widget, "search_console_summary": load_search_console_widget,
            "rank_overview": load_rank_overview_widget, "ai_visibility": load_ai_visibility_widget,
-           "backlink_sample": load_backlink_sample_widget}
+           "backlink_sample": load_backlink_sample_widget, "crawl_changes": load_crawl_changes_widget}
 SOURCE_ID_KEYS = {"site_health": "site_health_snapshot_id",  # kind -> the `source` key holding the loader's id
                   "search_console_summary": "connection_id", "rank_overview": "project_id",
-                  "ai_visibility": "prompt_set_id", "backlink_sample": "job_id"}
+                  "ai_visibility": "prompt_set_id", "backlink_sample": "job_id", "crawl_changes": "crawl_run_id"}
 
 
 def source_id_of(widget):

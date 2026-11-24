@@ -81,8 +81,13 @@ def _backlinks(project):
                                  status=JobStatus.SUCCEEDED, cancellation__isnull=True).order_by("-created_at", "-pk")
 
 
+def _crawls(project):
+    from .crawl_pages_compare import _eligible
+    return _eligible(project).order_by("-completed_at", "-pk")
+
+
 # Widget kind -> the project's candidate sources, newest first (rank overview's only source is the project).
-CANDIDATES = {"site_health": _site_health, "search_console_summary": _search_console,
+CANDIDATES = {"site_health": _site_health, "search_console_summary": _search_console, "crawl_changes": _crawls,
               "rank_overview": lambda project: [project.pk],
               "ai_visibility": lambda project: project.visibility_prompt_sets.order_by("-pk"),
               "backlink_sample": _backlinks}
