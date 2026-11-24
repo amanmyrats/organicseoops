@@ -19,6 +19,8 @@ const appRoutes = ['/app', `/app/dashboard/${org}/${project}`, `/app/onboarding/
   `/app/rank-tracking/${org}/${project}`,
   // CI-04 change calendar.
   `/app/change-calendar/${org}/${project}`,
+  // CI-14 domain snapshot.
+  `/app/domain-snapshot/${org}/${project}`,
   // Workspace shell states: tabbed section page with sub-tabs, and organization tabs.
   `/app/competitor-pages/${org}/${project}`, `/app/query-pages/${org}/${project}`, `/app?org=${org}&tab=team`, `/app?org=${org}&tab=settings`];
 const session = process.env.A11Y_SESSION_COOKIE;

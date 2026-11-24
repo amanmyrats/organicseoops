@@ -1739,6 +1739,15 @@ export class AccountApi {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/rank-tracking/title-rewrites/`);
   }
 
+  /** C14.2: the domain snapshot (stored evidence only, viewer). Without `query`: targets and markets; with it: one snapshot.
+   * The server refuses any key other than exactly `scope`, `origin`, `location_code` and `language_code`. */
+  projectDomainSnapshot(organizationId: number, projectId: number,
+    query?: { scope: string; origin: string; location_code: number; language_code: string }) {
+    const params = query ? `?${new URLSearchParams({ scope: query.scope, origin: query.origin,
+      location_code: String(query.location_code), language_code: query.language_code })}` : '';
+    return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/domain-snapshot/${params}`);
+  }
+
   /** C22.1: no-write unit estimate of one job (and an optional finite repeat) against the current windows; the role is the job's own. */
   projectUsageEstimate(organizationId: number, projectId: number, body: Record<string, unknown>) {
     return this.request(`${environment.apiBase}/organizations/${organizationId}/projects/${projectId}/usage/estimate/`, 'POST', body);

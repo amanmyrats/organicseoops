@@ -46,6 +46,7 @@ export const projectSections: readonly WorkspaceSection[] = [
     { segment: 'gaps', label: 'Competitor gaps' },
     { segment: 'backlinks', label: 'Backlinks' },
     { segment: 'traffic-estimates', label: 'Traffic estimates' },
+    { segment: 'domain-snapshot', label: 'Domain snapshot' },
     { segment: 'youtube', label: 'YouTube' },
   ] },
   { id: 'content', label: 'Content', icon: 'pen', items: [
@@ -178,7 +179,7 @@ export const workspaceTurkish: Readonly<Record<string, string>> = {
   'Performance and sync': 'Performans ve eşitleme', 'Query and page pairs': 'Sorgu ve sayfa eşleri', 'Findings': 'Bulgular',
   'Crawl and indexation': 'Tarama ve dizine ekleme', 'Crawl statistics': 'Tarama istatistikleri', 'Site health': 'Site sağlığı', 'Page speed': 'Sayfa hızı', 'First response': 'İlk yanıt',
   'HTTP to HTTPS': 'HTTP’den HTTPS’e', 'Answer samples': 'Yanıt örnekleri', 'Pages': 'Sayfalar', 'Metadata': 'Meta veriler',
-  'Sub-pages': 'Alt sayfalar', 'Backlinks': 'Geri bağlantılar', 'Traffic estimates': 'Trafik tahminleri',
+  'Sub-pages': 'Alt sayfalar', 'Backlinks': 'Geri bağlantılar', 'Traffic estimates': 'Trafik tahminleri', 'Domain snapshot': 'Alan adı özeti',
   'Bing': 'Bing', 'Yandex': 'Yandex', 'YouTube': 'YouTube', 'Content': 'İçerik', 'Topics': 'Konular', 'Research': 'Araştırma',
   'Briefs': 'Özetler', 'Content studio': 'İçerik stüdyosu', 'Quality review': 'Kalite incelemesi', 'AI jobs': 'Yapay zekâ işleri',
   'Publishing': 'Yayımlama', 'WordPress': 'WordPress', 'Website API': 'Web sitesi API', 'Social': 'Sosyal', 'Local presence': 'Yerel varlık',

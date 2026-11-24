@@ -5,6 +5,7 @@ export const workspaceRoutes: Routes = [
   { path: 'repository-analysis/:organizationId/:projectId', title: 'Private repository observations — OrganicSEOOps', loadComponent: () => import('./project-repository-analysis').then((m) => m.ProjectRepositoryAnalysis) },
   { path: 'repositories/:organizationId/:projectId', title: 'Private repository connections — OrganicSEOOps', loadComponent: () => import('./project-repositories').then((m) => m.ProjectRepositories) },
   { path: 'traffic-estimates/:organizationId/:projectId', title: 'Private organic traffic estimates — OrganicSEOOps', loadComponent: () => import('./project-traffic').then((m) => m.ProjectTraffic) },
+  { path: 'domain-snapshot/:organizationId/:projectId', title: 'Domain snapshot — OrganicSEOOps', loadComponent: () => import('./project-domain-snapshot').then((m) => m.ProjectDomainSnapshot) },
   { path: 'backlinks/:organizationId/:projectId', title: 'Private backlink index observations — OrganicSEOOps', loadComponent: () => import('./project-backlinks').then((m) => m.ProjectBacklinks) },
   { path: 'keywords/:organizationId/:projectId', title: 'Private keyword discovery — OrganicSEOOps', loadComponent: () => import('./project-keywords').then((m) => m.ProjectKeywords) },
   { path: 'local-grid/:organizationId/:projectId', title: 'Map grid rankings — OrganicSEOOps', loadComponent: () => import('./project-local-grid').then((m) => m.ProjectLocalGrid) },
