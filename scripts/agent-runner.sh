@@ -59,7 +59,7 @@ REVIEW_EXTRA="${REVIEW_EXTRA:-Also check Runner rule 5 (every query, endpoint, j
 ADVISOR_MODEL="${ADVISOR_MODEL-fable}"        # advisor; empty = no advisor
 NAME="organicseoops runner"
 SLOT="${SLOT:-}"                              # set by agent-parallel.sh: this copy runs in .agent/slots/slotN
-STOP_IDLE_MIN="${STOP_IDLE_MIN:-20}"          # a turn ended without a RESULT line and nothing happened since
+STOP_IDLE_MIN="${STOP_IDLE_MIN:-45}"          # a turn ended without a RESULT line and nothing happened since
 SLOT_EXPORTS=()                               # per-slot environment for the session
 if [ -n "$SLOT" ]; then
   MAIN_DIR="${MAIN_DIR:?agent-parallel.sh sets MAIN_DIR}"
