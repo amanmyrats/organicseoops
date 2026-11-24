@@ -81,7 +81,8 @@ describe('RankTrackingTitleRewrites (C27.1b)', () => {
     const turkish = await setup({ status: 200, body: cut }, 'tr');
     expect(text(turkish.root)).toContain('Yalnızca ilk 200 satır gösteriliyor');
     expect(text(turkish.root)).not.toContain('Only the first');
-  });
+    // Renders 200 table rows twice; ~5 s under shared CPU load, so the 5 s default is too tight.
+  }, 20_000);
 
   it('reads the same rows in Turkish without leaking English interface text or the server methodology', async () => {
     const { root } = await setup({ status: 200, body: body([rewritten({ crawl_is_newer: true }), missing('no_crawled_page', { crawled_title: null, crawl_run_id: null, crawl_completed_at: null })]) }, 'tr');
