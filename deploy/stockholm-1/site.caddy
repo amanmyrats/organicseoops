@@ -1,0 +1,15 @@
+# Live site. Installed into Caddy's sites directory by `sync organicseoops <tag>` when the app is live.
+# CloudFront (organicseoops.transfertakip.com) is the only intended client: it forwards /api, /_allauth, /admin and
+# /static here without the viewer's Host header, so Caddy can hold a certificate for this name.
+backend.organicseoops.transfertakip.com {
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy organicseoops-api:8000 {
+		# Django builds OAuth callbacks and CSRF checks from the public site, not this origin name.
+		header_up Host organicseoops.transfertakip.com
+		# CloudFront appends the viewer IP to X-Forwarded-For; pass it on unchanged (the app trusts one proxy hop).
+		header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+	}
+}

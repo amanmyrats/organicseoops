@@ -557,6 +557,8 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": os.environ.get("DJANGO_CACHE_URL", "redis://redis:6379/1"),
+        # A shared Redis (stockholm-1) limits each app's ACL user to keys under its own prefix.
+        "KEY_PREFIX": os.environ.get("DJANGO_CACHE_KEY_PREFIX", ""),
     },
 }
 

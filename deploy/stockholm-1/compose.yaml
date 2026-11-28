@@ -1,0 +1,137 @@
+# organicseoops backend on stockholm-1, deployed by the stockholm-1 orchestrator (`sync organicseoops <tag>`), which:
+#   - provides REGISTRY, IMAGE_TAG and APP,
+#   - renders ../.env from SSM Parameter Store (/stockholm-1/organicseoops/env/*) plus env.yaml's platform values,
+#   - runs the `migrate` job before `up -d`.
+# Shared postgres, rabbitmq (Celery broker), redis (cache, key prefix organicseoops:) and caddy come from the
+# stockholm-1 repo over the external "platform" network, which has no internet. compose.live.yaml adds "egress".
+# Safe mode: beat only starts with `--profile live`. This bundle is separate from the repo's own compose files
+# (local development and the unbuilt EC2/ALB design), which it does not change.
+name: organicseoops
+
+x-backend: &backend
+  image: ${REGISTRY:?set by sync}/organicseoops-backend:${IMAGE_TAG:?set by sync}
+  env_file: ../.env
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [platform]
+  volumes:
+    - artifacts:/var/lib/organicseoops/artifacts
+  stop_grace_period: 60s
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-worker: &worker
+  <<: *backend
+  mem_limit: 512m
+  healthcheck:
+    test: [CMD-SHELL, 'celery -A config inspect ping --destination="worker@$$HOSTNAME" --timeout=5']
+    interval: 60s
+    timeout: 15s
+    retries: 3
+    start_period: 40s
+
+services:
+  api:
+    <<: *backend
+    container_name: organicseoops-api
+    command: [gunicorn, "--bind=0.0.0.0:8000", "--workers=2", "--timeout=60", "config.wsgi:application"]
+    mem_limit: 768m
+    healthcheck:
+      # DJANGO_ALLOWED_HOSTS holds only the public hosts, so the probe sends one of them.
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/api/health/', headers={'Host': 'organicseoops.transfertakip.com', 'X-Forwarded-Proto': 'https'}), timeout=7).close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  worker-default:
+    <<: *worker
+    container_name: organicseoops-worker-default
+    command: [celery, -A, config, worker, "--loglevel=INFO", "--hostname=worker@%h", "--queues=default", "--concurrency=2"]
+
+  worker-ai:
+    <<: *worker
+    container_name: organicseoops-worker-ai
+    command: [celery, -A, config, worker, "--loglevel=INFO", "--hostname=worker@%h", "--queues=ai", "--concurrency=1"]
+
+  worker-crawl:
+    <<: *worker
+    container_name: organicseoops-worker-crawl
+    command: [celery, -A, config, worker, "--loglevel=INFO", "--hostname=worker@%h", "--queues=crawl", "--concurrency=1"]
+    volumes:
+      - artifacts:/var/lib/organicseoops/artifacts
+      - render-requests:/var/lib/organicseoops/render-requests
+      - render-results:/var/lib/organicseoops/render-results
+
+  worker-audit:
+    <<: *worker
+    container_name: organicseoops-worker-audit
+    command: [celery, -A, config, worker, "--loglevel=INFO", "--hostname=worker@%h", "--queues=audit", "--concurrency=1"]
+
+  # Exactly one scheduler; live only, like every app's beat on stockholm-1.
+  beat:
+    <<: *backend
+    container_name: organicseoops-beat
+    profiles: [live]
+    command: [celery, -A, config, beat, "--loglevel=INFO", "--schedule=/var/lib/celery/celerybeat-schedule", "--pidfile=/tmp/celerybeat.pid"]
+    mem_limit: 256m
+    volumes:
+      - beat:/var/lib/celery
+      - artifacts:/var/lib/organicseoops/artifacts
+
+  # Headless Chromium with no network at all; worker-crawl hands it work through the two spool volumes.
+  renderer:
+    image: ${REGISTRY:?set by sync}/organicseoops-renderer:${IMAGE_TAG:?set by sync}
+    container_name: organicseoops-renderer
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=67108864
+    shm_size: 134217728
+    ipc: private
+    network_mode: none
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./renderer-seccomp.json
+    pids_limit: 128
+    mem_limit: 536870912
+    cpus: 1.0
+    volumes:
+      - render-requests:/var/lib/organicseoops/render-requests
+      - render-results:/var/lib/organicseoops/render-results
+    healthcheck:
+      test: [CMD, python, -c, "import os; os.kill(1, 0)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # One-off job run by sync before `up -d`.
+  migrate:
+    <<: *backend
+    container_name: organicseoops-migrate
+    profiles: [tools]
+    restart: "no"
+    command: [python, manage.py, migrate, --noinput]
+
+networks:
+  platform:
+    external: true
+
+volumes:
+  artifacts: {}
+  beat: {}
+  render-requests: {}
+  render-results: {}

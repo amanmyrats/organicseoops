@@ -1,0 +1,14 @@
+# Live mode overlay: internet access for the backend containers (OAuth, crawl targets, AI providers once keys are
+# set). The renderer keeps network_mode: none. Used by `sync organicseoops <tag>` only when the app is live.
+services:
+  api: { networks: [platform, egress] }
+  worker-default: { networks: [platform, egress] }
+  worker-ai: { networks: [platform, egress] }
+  worker-crawl: { networks: [platform, egress] }
+  worker-audit: { networks: [platform, egress] }
+  beat: { networks: [platform, egress] }
+  migrate: { networks: [platform, egress] }
+
+networks:
+  egress:
+    external: true

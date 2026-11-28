@@ -1,0 +1,84 @@
+name: Backend CD (stockholm-1)
+
+# Builds the backend and renderer images natively for arm64 on the organicseoops-runner CodeBuild project, pushes
+# them to ECR tagged with the commit, uploads deploy/stockholm-1/ to S3 and asks stockholm-1 to run
+# `sync organicseoops <tag>` over SSM. The orchestrator repo (amanmyrats/stockholm-1) decides safe vs live mode.
+# The repo's backend-release.yml (EC2/ALB design, never built) is disabled.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "renderer/**"
+      - "deploy/stockholm-1/**"
+      - ".github/workflows/stockholm-1-backend.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: stockholm-1-backend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: eu-north-1
+  REGISTRY: 590183904374.dkr.ecr.eu-north-1.amazonaws.com
+  INSTANCE_ID: i-083e858d1affb9d08
+  BUNDLE_BUCKET: businesshdd
+  APP: organicseoops
+
+jobs:
+  build-and-deploy:
+    runs-on: codebuild-organicseoops-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 50
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set image tag
+        run: echo "IMAGE_TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+
+      - name: Log in to ECR
+        run: aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+
+      - name: Build and push images
+        run: |
+          set -euo pipefail
+          for image in backend renderer; do
+            ref="$REGISTRY/organicseoops-$image:$IMAGE_TAG"
+            docker build --tag "$ref" "./$image"
+            docker push "$ref"
+          done
+
+      - name: Upload deploy bundle
+        run: |
+          set -euo pipefail
+          cp renderer/seccomp_profile.json deploy/stockholm-1/renderer-seccomp.json
+          aws s3 sync deploy/stockholm-1/ "s3://$BUNDLE_BUCKET/stockholm-1/apps/$APP/$IMAGE_TAG/" --delete --only-show-errors
+
+      - name: Deploy to stockholm-1
+        run: |
+          set -euo pipefail
+          state=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --query 'Reservations[0].Instances[0].State.Name' --output text)
+          if [ "$state" != "running" ]; then
+            echo "::notice::stockholm-1 is $state; images are pushed, deploy skipped. Run 'sync $APP $IMAGE_TAG' after starting it."
+            exit 0
+          fi
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "$APP $IMAGE_TAG" \
+            --parameters "commands=[\"/opt/stockholm-1/bin/sync $APP $IMAGE_TAG\"],executionTimeout=[\"1500\"]" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $command_id"
+          for _ in $(seq 1 100); do
+            status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) sleep 15 ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          echo "Deploy status: $status"
+          [ "$status" = "Success" ]

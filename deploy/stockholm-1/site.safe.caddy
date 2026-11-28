@@ -1,0 +1,8 @@
+# Safe-mode site: plain HTTP on port 8084, which Caddy publishes on 127.0.0.1 only.
+# Test from your machine with:  ssh -L 8084:127.0.0.1:8084 stockholm-1   then open http://localhost:8084/api/health/
+http://:8084 {
+	reverse_proxy organicseoops-api:8000 {
+		header_up Host organicseoops.transfertakip.com
+		header_up X-Forwarded-Proto https
+	}
+}
