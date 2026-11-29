@@ -77,6 +77,13 @@ This file is the single source of truth for unattended runner sessions (`scripts
 
 ## Tasks
 
+### CI-00 Green backend CI (priority, added 2026-11-29 by the user's interactive session)
+GitHub's `Checks` workflow ran the backend tests for the first time on 2026-11-29 (until then its build job always failed first) and 109 tests fail; the frontend job and the image build and scan now pass. The failing tests, grouped by cause, are in [CI_BACKEND_FAILURES_2026-11-29.md](CI_BACKEND_FAILURES_2026-11-29.md). Fix the cause, not the assertion: change a test's expectation only when the test is wrong, and say why in the Log. CI-00 comes before every other task. When all three are ticked, the user's interactive session confirms the result in GitHub.
+
+- [ ] **C00.1a Paddle and first-active tests independent of the wall clock (group A, 48 tests).** The fixtures use the fixed `NOW` (2026-09-28) from `tenancy/test_paddle_webhooks.py` while the code reads `timezone.now()`, so after the fixture periods ended the tests see expired subscriptions. Make the tests and the code agree on one clock (fixtures relative to now, or one patched clock for both) without weakening what they check. Check: every group A test passes with `./backend-dev.sh quicktest <test labels> -v 2`, and so does the rest of `tenancy -p "test_paddle_*.py"`.
+- [ ] **C00.1b Deletion guard errors (group B, 39 tests).** These tests error with `ValidationError: Customer artifact versions must be cleared first.` (raised in `tenancy/deletion.py`). Find why the guard now fires in these tests (a missed cleanup step, ordering, or test data) and fix it. Check: every group B test passes by name, and so does `tenancy -p "test_deletion*.py"`.
+- [ ] **C00.1c Remaining failures (groups C and D, 22 tests).** One cause each; the file gives the message. Split this task (rule 3) if it does not fit one run. Check: every group C and D test passes by name.
+
 ### CI-01 Site health score and unified issue list
 **Contract (C01.1):**
 - Catalog `jobs/site_health.py`: `CRAWL_ISSUES` (24 detectors from `findings.technical_candidates`, scored per crawl), `LISTED_ISSUES` (indexation/engine/performance detectors, listed but not crawl-bound so unscored in v1), `SOURCE_FAMILY_AREAS` (passive TLS/header/resource/redirect families). Severities error/warning/notice; areas crawlability, https_tls, international, performance, internal_links, schema, on_page (added for title/meta/duplicates), ai_readiness. GA4/GSC findings are outcomes, excluded.
