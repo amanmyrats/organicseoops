@@ -18,7 +18,10 @@ from .test_paddle_attempt import PRICE, PRODUCT
 from .test_paddle_seller import SANDBOX_KEY, SANDBOX_TOKEN
 
 
-NOW = datetime(2026, 9, 28, 10, tzinfo=timezone.utc)
+# Relative to the real clock: code under test reads timezone.now(), so fixture periods built from NOW
+# (NOW - 1 day .. NOW + 29 days) must contain the run's real time. Two days back at a fixed time of day keeps
+# provider dates in the past, as when the tests were written, and survives multi-hour CI shards.
+NOW = (datetime.now(timezone.utc) - timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0)
 SECRET = "fixture-webhook-secret"
 
 
