@@ -29,6 +29,10 @@ jobs:
         run: |
           test "$(node --version)" = v24.21.0
           test "$(npm --version)" = 11.19.0
+      # Some specs compare against the backend's pure-Python sources (stdlib only) through a python3 subprocess;
+      # the node image has no Python.
+      - name: Install python3 for the cross-language specs
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 > /dev/null && python3 --version
       - run: npm ci --foreground-scripts
       - run: npm run check
       - name: Audit all frontend dependencies

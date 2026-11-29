@@ -456,8 +456,9 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(self.services["proxy"]["image"], "organicseoops-proxy:local")
         self.assertEqual(self.services["proxy"]["build"], {"context": "./deploy/proxy"})
         self.assertEqual(services["postgres"]["image"], "organicseoops-postgres:development")
-        self.assertEqual(services["postgres"]["ports"], ["127.0.0.1:15432:5432"])
-        self.assertEqual(services["redis"]["ports"], ["127.0.0.1:16379:6379"])
+        # Loopback only; backend-dev.sh moves the host ports per runner slot (default 15432/16379).
+        self.assertEqual(services["postgres"]["ports"], ["127.0.0.1:${DEV_POSTGRES_PORT:-15432}:5432"])
+        self.assertEqual(services["redis"]["ports"], ["127.0.0.1:${DEV_REDIS_PORT:-16379}:6379"])
 
         script = (ROOT / "backend-dev.sh").read_text()
         self.assertIn("project=organicseoops-dev", script)
@@ -496,7 +497,8 @@ class TopologyTests(unittest.TestCase):
         self.assertIn("test accounts config tenancy jobs providers integrations --noinput", script)
         self.assertLess(script.index("preflight", script.index("makemigrations)")), script.index("start_infrastructure", script.index("makemigrations)")))
         test_lock = script[script.index("lock_test_database() {"):script.index("case ")]
-        self.assertIn('/tmp/organicseoops-${UID}-dev-test.lock', test_lock)
+        # One lock per slot stack; the default project organicseoops-dev keeps /tmp/organicseoops-$UID-dev-test.lock.
+        self.assertIn('/tmp/organicseoops-${UID}-${project#organicseoops-}-test.lock', test_lock)
         self.assertIn("flock --nonblock", test_lock)
         self.assertIn("Another backend test is using the shared test database", test_lock)
         quickmanage = script[script.index("  quickmanage)"):script.index("  quicktest)")]
