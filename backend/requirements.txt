@@ -15,7 +15,7 @@ cryptography==50.0.1
 Django==6.1.1
 django-allauth[headless,mfa]==65.19.4
 django-storages==1.14.6
-djangorestframework==3.18.1
+djangorestframework==3.18.2
 fido2==2.2.1
 gunicorn==26.2.0
 jmespath==1.1.0
