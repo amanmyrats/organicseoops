@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH"
 
 # Alpine fixes newer than the pinned base image (minimums, so the build fails if a fix is missing).
-RUN apk add --no-cache --upgrade 'musl>=1.2.6-r3' 'zlib>=1.3.2-r1'
+RUN apk add --no-cache --upgrade 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' 'zlib>=1.3.2-r1'
 
 # Remove unused installer/bootstrap code, not just its vulnerability metadata.
 RUN /usr/local/bin/python -m pip uninstall --yes pip \
