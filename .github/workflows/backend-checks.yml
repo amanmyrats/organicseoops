@@ -48,9 +48,9 @@ jobs:
         run: |
           docker compose --env-file backend/.env.ci build api postgres renderer proxy
           docker compose --env-file backend/.env.ci up -d --no-build --wait --wait-timeout 180
-          docker compose --env-file backend/.env.ci run --rm --no-deps --no-build api python manage.py check
-          docker compose --env-file backend/.env.ci run --rm --no-deps --no-build api python manage.py migrate --noinput
-          docker compose --env-file backend/.env.ci run --rm --no-deps --no-build api python manage.py makemigrations --check --dry-run
+          docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py check
+          docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py migrate --noinput
+          docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py makemigrations --check --dry-run
           python3 deploy/checks/compose_smoke.py --env-file backend/.env.ci
           bash deploy/checks/security.sh backend/.env.ci
       - name: Save only the exact checked images
@@ -116,7 +116,7 @@ jobs:
         run: |
           python3 deploy/checks/create_check_env.py backend/.env.ci
           docker compose --env-file backend/.env.ci up -d --no-build --wait --wait-timeout 180 postgres redis
-          docker compose --env-file backend/.env.ci run --rm --no-deps --no-build api python manage.py test \
+          docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py test \
             accounts config tenancy jobs providers integrations --noinput --durations 20 --timing \
             --testrunner config.sharded_test_runner.ShardedDiscoverRunner --shard "$BACKEND_CHECK_SHARD"
       - name: Stop CI services even on failure
