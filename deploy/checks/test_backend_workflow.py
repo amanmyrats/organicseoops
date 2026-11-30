@@ -121,7 +121,7 @@ class BackendWorkflowTests(unittest.TestCase):
         script = (ROOT / "deploy/checks/native_backend_tests.sh").read_text()
         for phrase in ('["services"]["api"]["environment"]', "--parallel 2",
                        "--testrunner config.sharded_test_runner.ShardedDiscoverRunner",
-                       '--shards "$groups" --shard "$BACKEND_CHECK_SHARD"', "ALTER SYSTEM SET fsync = off",
+                       '--shards "$groups" --shard "$BACKEND_CHECK_SHARD"', "ALTER SYSTEM SET fsync = off", "collectstatic --noinput",
                        "accounts config tenancy jobs providers integrations --noinput"):
             self.assertIn(phrase, script)
 

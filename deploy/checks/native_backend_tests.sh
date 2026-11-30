@@ -17,6 +17,8 @@ docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d
   -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' \
   -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
 cd backend
+# The image collects static files at build time; admin pages render through the manifest.
+python manage.py collectstatic --noinput --verbosity 0
 python manage.py test accounts config tenancy jobs providers integrations --noinput --durations 20 --timing \
   --parallel 2 --testrunner config.sharded_test_runner.ShardedDiscoverRunner \
   --shards "$groups" --shard "$BACKEND_CHECK_SHARD"
