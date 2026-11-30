@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.utils import timezone
 
 from tenancy.models import MembershipRole, OrganizationMembership
@@ -137,7 +137,7 @@ class CrawlStatisticsPureTests(SimpleTestCase):
                                            {"type": "WebPage", "pages": 1}])
 
 
-class CrawlStatisticsApiTests(TransactionTestCase):
+class CrawlStatisticsApiTests(TestCase):
     def setUp(self):
         dispatch = patch("jobs.tasks.execute_job_task.apply_async", return_value=None)
         self.addCleanup(dispatch.stop)

@@ -3,14 +3,14 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase
 from django.utils import timezone
 
 from .test_performance_transport import FakeConnection, FakeResponse
 from .youtube import parse_youtube_search, youtube_request_path, youtube_search_request, youtube_video_url, YouTubeSourceError
 
 
-class YouTubeSourceTests(TransactionTestCase):
+class YouTubeSourceTests(TestCase):
     def setUp(self):
         from .test_topic_discovery import TopicDiscoveryTests
         from tenancy.services import update_project_configuration

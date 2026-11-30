@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from cryptography.fernet import Fernet
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import TransactionTestCase, override_settings
+from django.test import override_settings, TestCase, TransactionTestCase
 
 from config.test_foundations import TEST_STORAGES
 from tenancy.models import DomainAlias, MembershipRole, OrganizationMembership
@@ -18,7 +18,7 @@ from . import (test_backlink_compare as compare_fixtures, test_dataforseo_profil
 
 @override_settings(STORAGES=TEST_STORAGES,
                    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
-class SiteHealthCompareDocumentTests(TransactionTestCase):
+class SiteHealthCompareDocumentTests(TestCase):
     # Helpers borrowed through the module, so the document tests themselves are not collected here.
     setUp = document_fixtures.ReportDocumentTests.setUp
     user = document_fixtures.ReportDocumentTests.user

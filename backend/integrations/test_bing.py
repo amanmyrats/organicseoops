@@ -5,7 +5,7 @@ from allauth.account.models import EmailAddress
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TransactionTestCase, override_settings
+from django.test import override_settings, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from jobs.models import JobStatus
@@ -22,7 +22,7 @@ def wcf(day, offset="+0000"):
     return f"/Date({int(datetime(day.year, day.month, day.day, 12, tzinfo=dt_timezone.utc).timestamp() * 1000)}{offset})/"
 
 
-class BingParserTests(TransactionTestCase):
+class BingParserTests(TestCase):
     def test_source_day_keeps_provider_offset(self):
         self.assertEqual(source_day("/Date(1316156400000-0700)/"), date(2011, 9, 16))
         for bad in ("2026-01-01", "/Date(abc)/", "/Date(1+2500)/", None):

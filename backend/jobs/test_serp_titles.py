@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+from django.test import Client, override_settings, SimpleTestCase, TestCase
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
@@ -73,7 +73,7 @@ class CompareTitlesTests(SimpleTestCase):
 
 
 @override_settings(STORAGES=TEST_STORAGES)
-class TitleRewriteApiTests(TransactionTestCase):
+class TitleRewriteApiTests(TestCase):
     def setUp(self):
         self.owner = self.user("title-owner@example.com")
         self.organization = create_organization(user=self.owner, name="Title org")

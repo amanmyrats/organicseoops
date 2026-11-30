@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.utils import timezone
 
 from tenancy.models import MembershipRole, OrganizationMembership, ProjectConfiguration
@@ -70,7 +70,7 @@ class CompetitorCandidateComputeTests(SimpleTestCase):
         self.assertEqual((len(data["candidates"]), data["candidates_total"], data["truncated"]), (50, 60, True))
 
 
-class CompetitorCandidateApiTests(TransactionTestCase):
+class CompetitorCandidateApiTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
         self.owner = users.create_user("cand-owner@example.com", password="test-password")

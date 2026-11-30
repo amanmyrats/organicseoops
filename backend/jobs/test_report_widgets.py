@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.test import override_settings, SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
@@ -72,7 +72,7 @@ class SiteHealthWidgetTests(SimpleTestCase):
         self.assertEqual(big["issues_total"], len(many))
 
 
-class BuildWidgetTests(TransactionTestCase):
+class BuildWidgetTests(TestCase):
     def setUp(self):
         dispatch = patch("jobs.tasks.execute_job_task.apply_async", return_value=None)
         self.addCleanup(dispatch.stop)
@@ -190,7 +190,7 @@ class SearchConsoleWidgetTests(TransactionTestCase):
                                    template="custom", title="Search", sources=sources)
 
 
-class RankOverviewWidgetTests(TransactionTestCase):
+class RankOverviewWidgetTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
         self.owner = users.create_user("rank-widget@example.com", password="test-password")
@@ -412,7 +412,7 @@ class BacklinkSampleWidgetTests(TransactionTestCase):
                                    template="custom", title="Backlinks", sources=sources)
 
 
-class CrawlChangesWidgetTests(TransactionTestCase):
+class CrawlChangesWidgetTests(TestCase):
     setUp = pages_fixtures.CrawlPagesCompareApiTests.setUp
     crawl = pages_fixtures.CrawlPagesCompareApiTests.crawl
 

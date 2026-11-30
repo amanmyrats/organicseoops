@@ -7,7 +7,7 @@ from allauth.account.models import EmailAddress
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.test import Client, override_settings, SimpleTestCase, TestCase
 from django.utils import timezone
 
 from integrations.ga4_mapping_models import ATTESTATION, GA4StreamOriginMapping
@@ -54,7 +54,7 @@ class ForecastWindowTests(SimpleTestCase):
         self.assertEqual(edge["reason"], "lasts_through_window")
 
 
-class UsageForecastApiTests(TransactionTestCase):
+class UsageForecastApiTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
         self.owner = users.create_user("usage-owner@example.com", password="test-password")

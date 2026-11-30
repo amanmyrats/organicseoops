@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.utils import timezone
 
 from integrations.serp_models import SerpConfiguration
@@ -190,7 +190,7 @@ class KeywordClusterMetricsTests(SimpleTestCase):
         self.assertEqual(order("balanced"), [("b", "130.0"), ("d", None)])
 
 
-class KeywordClusterApiTests(TransactionTestCase):
+class KeywordClusterApiTests(TestCase):
     def setUp(self):
         dispatch = patch("jobs.tasks.execute_job_task.apply_async", return_value=None)
         self.addCleanup(dispatch.stop)

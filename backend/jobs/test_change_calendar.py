@@ -6,7 +6,7 @@ from allauth.account.models import EmailAddress
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+from django.test import Client, override_settings, SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
@@ -62,7 +62,7 @@ class ChangeCalendarUnitTests(SimpleTestCase):
                           ("2026-10-03", [("audit_issues", 1), ("pages", 1), ("pages", 2)])])
 
 
-class ChangeCalendarApiTests(TransactionTestCase):
+class ChangeCalendarApiTests(TestCase):
     def setUp(self):
         dispatch = patch("jobs.tasks.execute_job_task.apply_async", return_value=None)
         self.addCleanup(dispatch.stop)

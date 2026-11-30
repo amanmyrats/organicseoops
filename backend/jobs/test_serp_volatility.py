@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone as dt_timezone
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase
 
 from tenancy.models import MembershipRole, OrganizationMembership
 from tenancy.services import create_organization, create_project
@@ -105,7 +105,7 @@ class SerpVolatilityComputeTests(SimpleTestCase):
         self.assertEqual(keyword_row["pairs"][-1]["to_period"], date.fromordinal(739000 + 7 * 20).isoformat())
 
 
-class SerpVolatilityApiTests(TransactionTestCase):
+class SerpVolatilityApiTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
         self.owner = users.create_user("volatility-owner@example.com", password="test-password")

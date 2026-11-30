@@ -9,7 +9,7 @@ from allauth.account.models import EmailAddress
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import Client, TransactionTestCase, override_settings
+from django.test import Client, override_settings, TestCase
 from django.utils import timezone
 
 from tenancy.models import AuditEvent, MembershipRole, OrganizationMembership
@@ -54,7 +54,7 @@ class FakeGitHub:
 
 
 @override_settings(PROVIDER_ENCRYPTION_KEYS=(Fernet.generate_key().decode(),), DEBUG=True)
-class RepositoryConsentTests(TransactionTestCase):
+class RepositoryConsentTests(TestCase):
     def setUp(self):
         network = patch("socket.create_connection", side_effect=AssertionError("no real network in repository tests"))
         network.start(); self.addCleanup(network.stop)
@@ -143,7 +143,7 @@ OPEN_REPO = {"has_issues": True, "archived": False}
 
 
 @override_settings(PROVIDER_ENCRYPTION_KEYS=(Fernet.generate_key().decode(),), DEBUG=True)
-class RepositoryIssuesGrantTests(TransactionTestCase):
+class RepositoryIssuesGrantTests(TestCase):
     """C11.1c: a third least-privilege App that may only open issues; it binds no commit and reads no code."""
 
     def setUp(self):

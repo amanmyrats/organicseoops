@@ -25,30 +25,78 @@ TEST_PASSWORD_HASHERS = [
 _django_fixture_teardown = TransactionTestCase._fixture_teardown
 
 
+_FILLED = "organicseoops_filled_tables"
+# Per test database: the rows post_migrate seeds (content types, permissions…) as table -> checksum,
+# or None when the seeded tables point at tables a cleanup empties (then every cleanup is complete).
+_clean_seed = {}
+_tables = {}
+
+
+def _checksums(cursor, quote, tables):
+    if not tables:
+        return {}
+    cursor.execute(" UNION ALL ".join(
+        f"SELECT %s, md5(coalesce(string_agg(t::text, ',' ORDER BY t::text), '')) FROM {quote(table)} t"
+        for table in tables), list(tables))
+    return dict(cursor.fetchall())
+
+
 def _empty_tables_with_rows(self):
     """Django's flush end state (every table empty, post_migrate re-run) without its cost.
 
-    Flush TRUNCATEs all ~190 tables after every TransactionTestCase test (~1.1 s each,
-    ~1,750 such tests). Deleting only the tables that hold rows leaves the same state:
-    every foreign key here is DEFERRABLE, so the order does not matter, and sequences are
-    not reset either way (reset_sequences is handled by Django's own setup).
+    Flush TRUNCATEs all ~190 tables after every TransactionTestCase test (~1.1 s each).
+    This deletes only the tables that hold rows (every foreign key here is DEFERRABLE, so
+    order does not matter; sequences are not reset either way). The rows post_migrate seeds
+    are kept when their checksum shows the test left them exactly as seeded, so post_migrate
+    only re-runs after a test changed them. As a superuser (local and CI test databases) the
+    deletes skip foreign-key triggers: every non-seeded table with rows is emptied and seeded
+    tables never reference them, so there is nothing to check.
     """
     if self.available_apps is not None or self.serialized_rollback:
         return _django_fixture_teardown(self)
     for db_name in self._databases_names(include_mirrors=False):
         connection = connections[db_name]
-        tables = sorted(connection.introspection.django_table_names(only_existing=True, include_views=False))
+        seed_key = (db_name, connection.settings_dict["NAME"])
+        if seed_key not in _tables:
+            _tables[seed_key] = sorted(connection.introspection.django_table_names(only_existing=True, include_views=False))
+        tables = _tables[seed_key]
         if not tables:
             continue
         quote = connection.ops.quote_name
+        seed = _clean_seed.get(seed_key)
         with transaction.atomic(using=db_name), connection.cursor() as cursor:
-            cursor.execute(" UNION ALL ".join(
-                f"SELECT %s WHERE EXISTS (SELECT 1 FROM {quote(table)})" for table in tables), tables)
-            filled = [row[0] for row in cursor.fetchall()]
-            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
-            for table in filled:
+            filled = _filled_tables(cursor, quote, tables)
+            reseed = seed is None or not set(seed) <= set(filled) or _checksums(cursor, quote, sorted(seed)) != seed
+            cursor.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            if not reseed and cursor.fetchone()[0]:
+                cursor.execute("SET LOCAL session_replication_role = replica")
+            else:
+                cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+            for table in filled if reseed else [table for table in filled if table not in seed]:
                 cursor.execute(f"DELETE FROM {quote(table)}")
+        if not reseed:
+            continue
         emit_post_migrate_signal(0, False, db_name)
+        with connection.cursor() as cursor:
+            seeded = _filled_tables(cursor, quote, tables)
+            # Seeded rows may only reference seeded rows, or keeping them while emptying the
+            # rest (and skipping triggers) could leave a dangling reference.
+            cursor.execute("""
+                SELECT 1 FROM pg_constraint
+                WHERE contype = 'f' AND conrelid::regclass::text = ANY(%s)
+                  AND NOT confrelid::regclass::text = ANY(%s) LIMIT 1""", [seeded, seeded])
+            _clean_seed[seed_key] = None if cursor.fetchone() else _checksums(cursor, quote, seeded)
+
+
+def _filled_tables(cursor, quote, tables):
+    # The 186-table probe takes ~85 ms to plan and ~3 ms to run: plan it once per session.
+    cursor.execute("SELECT 1 FROM pg_prepared_statements WHERE name = %s", [_FILLED])
+    if cursor.fetchone() is None:
+        cursor.execute(f"PREPARE {_FILLED} AS " + " UNION ALL ".join(
+            "SELECT '%s'::text WHERE EXISTS (SELECT 1 FROM %s)" % (table.replace("'", "''"), quote(table))
+            for table in tables))
+    cursor.execute(f"EXECUTE {_FILLED}")
+    return [row[0] for row in cursor.fetchall()]
 
 
 def _init_isolated_worker(counter, *args, **kwargs):

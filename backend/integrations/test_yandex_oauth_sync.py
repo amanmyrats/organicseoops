@@ -6,7 +6,7 @@ from allauth.account.models import EmailAddress
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
-from django.test import TransactionTestCase, override_settings
+from django.test import override_settings, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from jobs.models import JobStatus
@@ -28,7 +28,7 @@ def history(day, shows=100, clicks=7):
         "AVG_SHOW_POSITION": [{"date": stamp, "value": 4.2}]}}
 
 
-class YandexParserTests(TransactionTestCase):
+class YandexParserTests(TestCase):
     def test_verified_host_requires_exact_origin_and_matching_mirror(self):
         hosts = {"hosts": [{"verified": True, "ascii_host_url": ORIGIN + "/", "host_id": HOST}]}
         self.assertEqual(verified_host(hosts, origin=ORIGIN), HOST)

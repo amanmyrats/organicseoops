@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.utils import timezone
 
 from tenancy.models import MembershipRole, OrganizationMembership, ProjectConfiguration
@@ -78,7 +78,7 @@ class KeywordGapComputeTests(SimpleTestCase):
         self.assertEqual((run(old)["reason"], run(old)["keywords_with_stale_sample"]), ("no_recent_samples", 4))
 
 
-class KeywordGapApiTests(TransactionTestCase):
+class KeywordGapApiTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
         self.owner = users.create_user("gap-owner@example.com", password="test-password")
