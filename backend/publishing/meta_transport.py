@@ -9,6 +9,7 @@ import time
 from urllib.parse import urlencode
 
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _read_body,
     _remaining, _resolve_public_addresses, _set_socket_timeout, _system_resolver)
 from integrations.search_console_transport import _reject_constant, _unique_object
@@ -51,6 +52,7 @@ def _graph_error(raw):
 
 
 @sensitive_variables("params", "token", "app_secret", "body", "query")
+@boundary
 def graph_request(version, operation, path, *, params=None, token=None, app_secret=None, checkpoint, before_send=None):
     if (operation not in OPERATIONS or type(version) is not str or not re.fullmatch(r"v[1-9][0-9]?\.0", version)
         or type(path) is not str or not re.fullmatch(OPERATIONS[operation][1], path)

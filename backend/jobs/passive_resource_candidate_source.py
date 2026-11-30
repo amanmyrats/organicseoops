@@ -1,5 +1,6 @@
 """Current original resource candidates under their independent private source boundary."""
 from django.core.exceptions import PermissionDenied
+from config.read_scope import scoped
 
 from tenancy.support_requests import _safe_id
 from . import passive_header_collection as lifecycle
@@ -9,6 +10,7 @@ from .passive_header_candidate_source import _metadata
 from .passive_resource_candidates import static_resource_candidates
 
 
+@scoped
 def current_resource_candidates(*, project, actor, job_id):
     _safe_id(job_id)
     # Shared full passive metadata/cancellation pins confer no header permission.

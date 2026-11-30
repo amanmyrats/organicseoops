@@ -12,6 +12,7 @@ import time
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from providers.adapters import ProviderRequestError, create_response
 from providers.models import AIModel, AIModelCapability
@@ -126,6 +127,7 @@ def _prepare(project, actor, data):
     return model, account, config, evidence
 
 
+@scoped
 def selection_snapshot(project, actor, data):
     model, account, config, _evidence = _prepare(project, actor, data)
     return model, account, config
@@ -161,6 +163,7 @@ def queue_competitor_check(*, project, actor, data, idempotency_key):
                          config_snapshot=config, idempotency_key=idempotency_key)
 
 
+@scoped
 def _denial(job):
     if JobCancellation.objects.filter(job=job).exists():
         return "cancelled"

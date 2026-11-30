@@ -8,6 +8,7 @@ import time
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from config.artifacts import ArtifactNotFound, ArtifactStorageError, ArtifactValidationError
 from integrations.google_tokens import GoogleTokenError, _reject_constant, _unique_object
@@ -58,6 +59,7 @@ def _contract(handler):
     raise ValidationError("Choose a supported fixed original synthesis family.")
 
 
+@scoped
 def read_source(**kwargs):
     return synthesis.read_competitor_synthesis_source(**kwargs)
 
@@ -66,6 +68,7 @@ def validate_notes(value, comparison):
     return synthesis.validate_interpretations(value, comparison)
 
 
+@scoped
 def read_result(**kwargs):
     return read_competitor_synthesis(**kwargs)
 
@@ -95,6 +98,7 @@ def _model_rows(model, account):
         "account": AIProviderAccount.objects.filter(pk=account.pk).values().first()}
 
 
+@scoped
 def selection_snapshot(project, actor, data):
     """Return compact configuration plus transient input, without resolving any credential."""
     return _selection_snapshot(project, actor, data, handler=collection.HANDLER,
@@ -151,10 +155,12 @@ def _model_snapshot(project, actor, data, source, *, ids, original, callers, han
     return model, account, config, source
 
 
+@scoped
 def validate_job(job, *, current=False):
     return _validate_job(job, current=current, handler=HANDLER)
 
 
+@scoped
 def _validate_job(job, *, current=False, handler):
     contract = _contract(handler)
     data = contract.validate_input(job.input_snapshot)
@@ -191,10 +197,12 @@ def _validate_job(job, *, current=False, handler):
         return selected
 
 
+@scoped
 def queue_competitor_synthesis(*, project, actor, data, idempotency_key):
     return _queue_synthesis(project=project, actor=actor, data=data, idempotency_key=idempotency_key, handler=HANDLER)
 
 
+@scoped
 def _queue_synthesis(*, project, actor, data, idempotency_key, handler):
     contract = _contract(handler)
     from .services import queue_job
@@ -215,6 +223,7 @@ def _attempt_pin(job_id):
         "ai": AIUsageRecord.objects.filter(job_id=job_id).values().first()}
 
 
+@scoped
 def _denial(job, original=None):
     if JobCancellation.objects.filter(job=job).exists(): return "cancel_requested"
     if original is not None and (_execution_pin(job) != original["execution"]
@@ -455,10 +464,12 @@ def _reader_source(job, project, actor):
     return source, callers
 
 
+@scoped
 def read_competitor_synthesis(*, project, actor, job_id):
     return _read_synthesis(project=project, actor=actor, job_id=job_id, handler=HANDLER)
 
 
+@scoped
 def _read_synthesis(*, project, actor, job_id, handler):
     contract = _contract(handler)
     collection._safe_id(job_id)

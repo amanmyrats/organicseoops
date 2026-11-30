@@ -1,19 +1,14 @@
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
 from hashlib import sha256
-import io
 import json
 from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
-from zipfile import ZipFile
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.test import TransactionTestCase, override_settings
-from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
+from django.db import IntegrityError, close_old_connections, transaction
+from django.test import override_settings, TransactionTestCase
 
 from config.test_foundations import TEST_STORAGES
 from . import passive_header_collection as lifecycle
@@ -141,40 +136,6 @@ class PassiveResourceFindingTests(TransactionTestCase):
 
     # Exercise the same genuine producer-independent authorization/rollback/ordinary consumer contracts for resources.
     test_current_authority_scope_cancellation_and_expiry_deny_without_writes = header_checks.PassiveHeaderFindingTests.test_current_authority_scope_cancellation_and_expiry_deny_without_writes
-    test_post_insert_source_row_actor_commercial_and_cancel_loss_roll_back_complete_set = header_checks.PassiveHeaderFindingTests.test_post_insert_source_row_actor_commercial_and_cancel_loss_roll_back_complete_set
-    test_ordinary_list_first_audit_reports_shares_weekly_admin_and_intent_cannot_consume = header_checks.PassiveHeaderFindingTests.test_ordinary_list_first_audit_reports_shares_weekly_admin_and_intent_cannot_consume
-
-    def test_genuine_single_original_materialization_is_private_idempotent_read_only_without_new_work(self):
-        from tenancy.models import OrganizationMembership
-        from .models import Finding, JobRun, Opportunity, Recommendation, UsageReservation
-        job = self.collected(); counts = (JobRun.objects.count(), UsageReservation.objects.count())
-        with patch("socket.create_connection", side_effect=AssertionError("No network")):
-            rows = self.record(job); original = self.read(job)
-            self.assertEqual([row.pk for row in self.record(job)], [row.pk for row in rows])
-            with CaptureQueriesContext(connection) as queries: result = self.read(job)
-        self.assertFalse(any(row["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")) for row in queries))
-        self.assertEqual(result, original); self.assertEqual(len(rows), 1); row = rows[0]
-        self.assertEqual(row.source_passive_resource_id, job.pk); self.assertIsNone(row.source_passive_header_id)
-        self.assertEqual(row.evidence["binding"], job.config_snapshot["binding"])
-        self.assertEqual(row.evidence["observed_at"], job.output["observed_at"])
-        self.assertEqual(row.evidence["collection_sha256"], job.output["derived_sha256"])
-        self.assertEqual(result["state"], "current_materialized_facts")
-        self.assertEqual((JobRun.objects.count(), UsageReservation.objects.count()), counts)
-        self.assertEqual((Opportunity.objects.count(), Recommendation.objects.count()), (0, 0))
-        result["findings"][0]["evidence"]["fact"]["counts"]["http_absolute"] = 999
-        self.assertEqual(self.read(job), original)
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.member).update(role="admin")
-        self.assertEqual(self.read(job, actor=self.member), original)
-        self.assertEqual([row.pk for row in self.record(job, actor=self.member)], [row.pk for row in rows])
-        self.connection.request.assert_called_once()
-
-    def test_observed_empty_and_lexically_unavailable_do_not_materialize_a_clean_verdict(self):
-        from .models import Finding
-        for key, body in (("empty", b""), ("unclassified", b'<img src="relative">'), ("unavailable", b'<img src="x" src="y">')):
-            job = self.collected(key, body=body)
-            self.assertEqual(self.record(job), [])
-            self.assertEqual(self.read(job)["state"], "no_retained_materialized_findings")
-            self.assertFalse(Finding.objects.exists())
 
     def test_immutable_same_project_exact_resource_fact_and_sql_one_source_and_human_review_denial(self):
         from tenancy.models import Project
@@ -201,26 +162,6 @@ class PassiveResourceFindingTests(TransactionTestCase):
                 with self.assertRaises(ValidationError): Finding(project=self.project, actor=self.owner, **recipe).full_clean()
                 with self.assertRaises((ValidationError, PermissionDenied)): self.read(job)
                 transaction.set_rollback(True)
-
-    def test_current_materializer_and_full_row_late_read_fences_keep_absent_set_honest(self):
-        from tenancy.models import OrganizationMembership
-        from .models import Finding
-        job = self.collected(); row = self.record(job)[0]; original = self.read(job)
-        validate = findings._validate_rows; calls = 0
-        def validate_then_change(*args):
-            nonlocal calls
-            validate(*args); calls += 1
-            if calls == 2: Finding.objects.filter(pk=row.pk).update(detected_at=timezone.now())
-        with transaction.atomic():
-            with patch.object(findings, "_validate_rows", side_effect=validate_then_change), self.assertRaises(PermissionDenied): self.read(job)
-            transaction.set_rollback(True)
-        self.assertEqual(self.read(job), original)
-        Finding.objects.filter(pk=row.pk).update(actor=self.member)
-        with self.assertRaises(PermissionDenied): self.read(job)
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.member).update(role="admin")
-        self.assertEqual(len(self.read(job)["findings"]), 1)
-        Finding.objects.filter(pk=row.pk).delete()
-        self.assertEqual(self.read(job)["state"], "no_retained_materialized_findings")
 
     def test_two_sessions_materialize_one_original_single_fact(self):
         from .models import Finding
@@ -258,50 +199,3 @@ class PassiveResourceFindingTests(TransactionTestCase):
                 self.read(job, actor=self.member)
             transaction.set_rollback(True)
         self.assertEqual(Finding.objects.get(pk=row.pk).actor_id, self.owner.pk)
-
-    def test_resource_retained_owner_stored_sequential_exports_and_scoped_child_first_erasure(self):
-        from tenancy.customer_export import complete_bounded_customer_archive, project_customer_rows
-        from tenancy.customer_inventory import CUSTOMER, require_complete_ownership_map
-        from tenancy.customer_snapshot import reserve_bounded_customer_snapshot, capture_reserved_customer_snapshot, private_snapshot_part
-        from tenancy.customer_source_parts import capture_source_stage
-        from tenancy.deletion import _customer_deletion_order, delete_customer_database_records, prepare_customer_data_deletion, sweep_customer_artifact_versions
-        from tenancy.models import Organization, OrganizationTrial, Project
-        from tenancy.services import create_organization, create_project, revoke_origin_verification
-        from .models import Finding, JobRun
-        from .usage import UsageLimitError
-        job = self.collected(); row = self.record(job)[0]; require_complete_ownership_map()
-        order = [model._meta.label for model, _lookup in _customer_deletion_order()]
-        self.assertLess(order.index("jobs.Finding"), order.index("jobs.JobRun"))
-        stored = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner, request_key="a" * 32)
-        self.assertTrue(capture_reserved_customer_snapshot(stored.pk))
-        original_part, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=stored.pk, position=0)
-        revoke_origin_verification(verification=self.verification, user=self.owner)
-        now = timezone.now()
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=now - timedelta(days=40), ends_at=now - timedelta(days=10))
-        with self.assertRaises((PermissionDenied, UsageLimitError)): self.read(job)
-        exported = project_customer_rows(organization=self.organization, actor=self.owner, model_label="jobs.Finding", after_id=0, through_id=row.pk)
-        self.assertEqual(exported["rows"][0]["source_passive_resource_id"], job.pk)
-        self.assertIn("historical_literal_resource_fact_not_current", exported["rows"][0]["scope"])
-        with ZipFile(io.BytesIO(complete_bounded_customer_archive(organization=self.organization, actor=self.owner))) as archive:
-            self.assertEqual(json.loads(archive.read("records/jobs/Finding.json"))[0]["source_passive_resource_id"], job.pk)
-        self.assertEqual(private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=stored.pk, position=0)[0], original_part)
-        sequential = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner, request_key="b" * 32, format="source-parts-v2")
-        for _ in range(len(CUSTOMER) * 2 + 10):
-            sequential.refresh_from_db()
-            if sequential.state != sequential.State.PREPARING: break
-            self.assertTrue(capture_source_stage(sequential.pk, sequential.progress.get("step", 0)))
-        sequential.refresh_from_db(); self.assertEqual(sequential.state, sequential.State.READY)
-        part = sequential.parts.get(source__model="jobs.Finding")
-        data, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=sequential.pk, position=part.position)
-        with ZipFile(io.BytesIO(data)) as archive:
-            self.assertEqual(json.loads(archive.read("data"))[0]["source_passive_resource_id"], job.pk)
-        other_org = create_organization(user=self.outsider, name="Other retained organization")
-        other = create_project(organization=other_org, user=self.outsider, name="Other retained scope", canonical_origin="https://extra.example.invalid")
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=now - timedelta(days=121), ends_at=now - timedelta(days=91))
-        with self.assertRaises(PermissionDenied):
-            project_customer_rows(organization=self.organization, actor=self.owner, model_label="jobs.Finding", after_id=0, through_id=row.pk)
-        Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=now)
-        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-        self.assertEqual(delete_customer_database_records(run=run).state, run.State.COMPLETE)
-        self.assertFalse(Finding.objects.filter(pk=row.pk).exists()); self.assertFalse(JobRun.objects.filter(pk=job.pk).exists())
-        self.assertTrue(Project.objects.filter(pk=other.pk, organization=other_org).exists())

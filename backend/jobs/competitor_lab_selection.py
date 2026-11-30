@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from providers.performance_key import performance_key_reference
 from .competitor_lab_source import current_competitor_lab_source, validate_input
@@ -31,6 +32,7 @@ def _reference(organization):
     return _validate_reference(performance_key_reference(organization=organization))
 
 
+@scoped
 def selection_snapshot(*, project, actor, data):
     data = validate_input(data)
     source = current_competitor_lab_source(project=project, actor=actor, data=data)

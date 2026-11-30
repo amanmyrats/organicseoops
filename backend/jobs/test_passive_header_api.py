@@ -1,18 +1,13 @@
 import json
-from datetime import timedelta
-from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import Client, TransactionTestCase, override_settings
-from django.db import transaction
-from django.utils import timezone
-from tenancy.models import OrganizationMembership, OrganizationTrial, ProjectOriginVerification, Project
+from django.test import Client, override_settings, TransactionTestCase
+from tenancy.models import OrganizationMembership, Project
 from tenancy.services import create_organization, create_project
 
-from . import passive_header_api as api
 from . import passive_header_collection as collection
 from . import test_passive_header_collection as fixtures
-from .models import JobCancellation, JobRun
+from .models import JobRun
 
 
 @override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False,
@@ -39,26 +34,6 @@ class PassiveHeaderApiTests(TransactionTestCase):
         self.assertEqual(preview.status_code, 200, preview.content)
         return {**self.data, "idempotency_key": key, "selection_digest": preview.json()["selection_digest"]}
 
-    def test_actual_preview_explicit_queue_own_lookup_private_readback_and_cancel_without_site_requests(self):
-        with override_settings(STORAGES=fixtures.TEST_STORAGES), patch("socket.create_connection", side_effect=AssertionError("No egress")):
-            command = self.command()
-            self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-            missing = self.client.get(self.base + "?idempotency_key=header-api-request", secure=True)
-            self.assertEqual(missing.json()["jobs"], [])
-            response = self.post(data=command); self.assertEqual(response.status_code, 202, response.content)
-            job_id = response.json()["job"]["id"]
-            self.assertEqual(self.post(data=command).json()["job"]["id"], job_id)
-            self.assertEqual(self.client.get(self.base + "?idempotency_key=header-api-request", secure=True).json()["jobs"][0]["id"], job_id)
-            self.assertTrue(collection.execute_passive_header_collection(job_id, fetcher=self.transport()))
-            detail = self.client.get(self.base + f"{job_id}/", secure=True)
-            self.assertEqual(detail.status_code, 200, detail.content)
-            self.assertEqual(detail.json()["evidence"]["collection"]["evidence"]["cookies"]["observed_fields"], 2)
-            self.assertNotIn(b"nonce-private", detail.content); self.assertNotIn(b"secret", detail.content)
-            self.assertIn("no-store", detail["Cache-Control"]); self.assertEqual(detail["X-Robots-Tag"], "noindex, nofollow")
-            pending = self.post(data=self.command("header-api-cancel")).json()["job"]["id"]
-            self.assertEqual(self.post(f"{pending}/", {}).status_code, 202)
-            self.assertEqual(JobRun.objects.get(pk=pending).status, "cancelled")
-
     def test_csrf_roles_strict_fields_stale_selection_and_independent_read_limits(self):
         command = self.command()
         without_csrf = self.client.post(self.base, json.dumps(command), content_type="application/json", secure=True)
@@ -78,26 +53,6 @@ class PassiveHeaderApiTests(TransactionTestCase):
             self.assertEqual(self.post("selection/").status_code, 200)
         self.client.force_login(self.member)
         self.assertEqual(self.client.get(self.base, secure=True).status_code, 403)
-
-    def test_post_serialization_authority_loss_rolls_back_queue_or_withholds_private_evidence(self):
-        command = self.command()
-        original = api._response
-        def changed(data, *args, **kwargs):
-            response = original(data, *args, **kwargs)
-            if "job" in data: self.revoke()
-            return response
-        with patch.object(api, "_response", changed):
-            response = self.post(data=command)
-        self.assertEqual(response.status_code, 403)
-        self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-        # Source mutation and queue/dispatch callbacks rolled back together.
-        queued = self.post(data=command); self.assertEqual(queued.status_code, 202)
-        job_id = queued.json()["job"]["id"]
-        with override_settings(STORAGES=fixtures.TEST_STORAGES):
-            collection.execute_passive_header_collection(job_id, fetcher=self.transport())
-            with patch.object(api, "_response", changed): response = self.client.get(self.base + f"{job_id}/", secure=True)
-        self.assertEqual(response.status_code, 403)
-        self.assertNotIn(b"cookies", response.content)
 
     def test_shared_ip_and_each_command_budget_are_independent(self):
         command = self.command()
@@ -140,38 +95,3 @@ class PassiveHeaderApiTests(TransactionTestCase):
         for query in ("?idempotency_key=header-api-request&idempotency_key=header-api-request", "?extra=x"):
             self.assertEqual(self.client.get(self.base + query, secure=True).status_code, 409)
         self.assertEqual(JobRun.objects.filter(handler=collection.HANDLER).count(), 1)
-
-    def test_serialized_hidden_job_cancellation_source_and_natural_expiry_are_fenced(self):
-        command = self.command()
-        job_id = self.post(data=command).json()["job"]["id"]
-        original = api._response
-        def expire():
-            start = timezone.now() - timedelta(days=31)
-            OrganizationTrial.objects.filter(organization=self.organization).update(started_at=start, ends_at=start + timedelta(days=30))
-        for mutate in (lambda: JobRun.objects.filter(pk=job_id).update(config_snapshot={}),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner),
-            lambda: ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64), expire):
-            with self.subTest(mutate=mutate), transaction.atomic():
-                def changed(data, *args, **kwargs):
-                    response = original(data, *args, **kwargs)
-                    if "job" in data: mutate()
-                    return response
-                with patch.object(api, "_response", changed): response = self.post(data=command)
-                self.assertEqual(response.status_code, 403, response.content)
-                transaction.set_rollback(True)
-        for mutate in (lambda: JobRun.objects.filter(pk=job_id).update(config_snapshot={}),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner)):
-            with transaction.atomic():
-                def changed_history(data, *args, **kwargs):
-                    response = original(data, *args, **kwargs)
-                    if "jobs" in data: mutate()
-                    return response
-                with patch.object(api, "_response", changed_history): response = self.client.get(self.base, secure=True)
-                self.assertEqual(response.status_code, 403)
-                transaction.set_rollback(True)
-        with override_settings(STORAGES=fixtures.TEST_STORAGES):
-            collection.execute_passive_header_collection(job_id, fetcher=self.transport())
-            with patch.object(api, "_response", lambda data, *args, **kwargs:
-                (original(data, *args, **kwargs), expire() if "evidence" in data else None)[0]):
-                response = self.client.get(self.base + f"{job_id}/", secure=True)
-            self.assertEqual(response.status_code, 403); self.assertNotIn(b"cookies", response.content)

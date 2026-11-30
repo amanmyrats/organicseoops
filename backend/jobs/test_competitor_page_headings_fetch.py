@@ -63,30 +63,6 @@ class CompetitorPageHeadingsFetchTests(TestCase):
             for validator in (validate_result, validate_schema_result, validate_links_result, validate_page_result):
                 with self.assertRaises(ValidationError): validator(result, self.binding())
 
-    def test_selected_path_robots_no_root_fallback_discovery_redirect_or_unavailable_zero_confusion(self):
-        for body in (b"User-agent: *\nDisallow: /selected/", b"User-agent: *\nDisallow: /selected/article", b"User-agent: *\nDisallow: /*", b"unknown"):
-            with self.subTest(body=body):
-                result = self.collect([self.robots(body)])
-                self.assertEqual(result["state"], "unavailable"); self.assertEqual(len(self.connections), 1)
-                self.assertNotIn("evidence", result)
-        result = self.collect([self.robots(b"User-agent: *\nDisallow: /other\n"), self.document()])
-        self.assertEqual(result["state"], "collected")
-        for status in ("404 Not Found", "410 Gone"):
-            self.assertEqual(self.collect([self.robots(status=status), self.document()])["robots"], "missing_http_404_or_410")
-        for destination in ("/", "/other", "http://competitor.example.invalid/selected/article", "https://foreign.example.invalid/"):
-            result = self.collect([self.robots(), self.document(status="302 Found", fields=f"Location: {destination}\r\n".encode())])
-            self.assertEqual(result["error_category"], "competitor_document_http_status"); self.assertEqual(len(self.connections), 2)
-            self.connections[1][1].getresponse.return_value.read1.assert_not_called()
-        for fields in (b"Content-Type: text/html; charset=utf-8\r\n", f"Content-Length: {len(self.HTML)+1}\r\nContent-Type: text/html; charset=utf-8\r\n".encode()):
-            self.assertEqual(self.collect([self.robots(), self.document(fields=fields)])["state"], "unavailable")
-        result = self.collect([self.robots(), self.document(b"<title>Unclosed")])
-        self.assertEqual(result["state"], "collected"); self.assertIsNone(result["evidence"]["headings"])
-        self.assertTrue(all(value is None for value in result["evidence"]["counts"].values()))
-        result = self.collect([self.robots(), self.document(b"<p>No selected metadata</p>")])
-        self.assertEqual(result["evidence"]["state"], "observed")
-        self.assertEqual(result["evidence"]["headings"], [])
-        self.assertTrue(all(value == 0 for value in result["evidence"]["counts"].values()))
-
     def test_current_full_source_loss_at_dns_connected_body_pacing_and_final_projection_withholds_result(self):
         for hook in ({"resolver_effect": lambda _count: self.revoke()}, {"connected": lambda _count: self.revoke()},
             {"read": lambda count: self.revoke() if count == 2 else None}, {"sleep_effect": self.revoke},

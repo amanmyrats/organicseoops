@@ -11,6 +11,8 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 
+from .read_scope import boundary
+
 
 logger = logging.getLogger("organicseoops.artifacts")
 _segment = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}").fullmatch
@@ -154,6 +156,7 @@ def _project_artifact_mutation(key, *, operation, storage, version_id=""):
     return nullcontext({"key": ""})
 
 
+@boundary
 def save_private_artifact(*, scope, content, content_type, key_stem=None):
     _validate_path(scope, "artifact scope")
     if content_type not in settings.ARTIFACT_ALLOWED_CONTENT_TYPES:
@@ -190,6 +193,7 @@ def save_private_artifact(*, scope, content, content_type, key_stem=None):
     return key
 
 
+@boundary
 def read_private_artifact(key):
     _validate_key(key)
     try:
@@ -210,6 +214,7 @@ def read_private_artifact(key):
     return data
 
 
+@boundary
 def delete_private_artifact(key):
     _validate_key(key)
     _require_project_artifact_admission(key)

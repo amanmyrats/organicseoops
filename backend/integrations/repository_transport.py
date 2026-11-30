@@ -8,6 +8,7 @@ import time
 from urllib.parse import urlencode
 
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _read_body,
     _remaining, _resolve_public_addresses, _set_socket_timeout, _system_resolver)
 from .search_console_transport import _reject_constant, _unique_object
@@ -47,6 +48,7 @@ def issue_receipt(value, *, repository, repository_id):
 
 
 @sensitive_variables()
+@boundary
 def github_request(path, *, checkpoint, token=None, exchange=None, revoke=None, basic=None, before_send=None, response_limit=524288, write=None):
     if (type(response_limit) is not int or response_limit not in {524288, 1048576}
         or response_limit > 524288 and (exchange is not None or revoke is not None or not re.fullmatch(

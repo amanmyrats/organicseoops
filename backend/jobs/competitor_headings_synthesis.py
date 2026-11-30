@@ -1,4 +1,5 @@
 """Original heading-pair AI input; indexed citations are not topic or approval proof."""
+from config.read_scope import scoped
 from copy import deepcopy
 
 from . import competitor_collection as collection, competitor_synthesis as synthesis
@@ -28,6 +29,7 @@ INSTRUCTIONS = (
 )
 
 
+@scoped
 def read_competitor_headings_synthesis_source(*, project, actor, previous_job_id, current_job_id, ai_processing_permission):
     return synthesis._read_synthesis_source(project=project, actor=actor, previous_job_id=previous_job_id,
         current_job_id=current_job_id, ai_processing_permission=ai_processing_permission,

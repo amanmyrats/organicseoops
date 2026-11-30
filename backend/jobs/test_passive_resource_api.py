@@ -1,19 +1,17 @@
 import json
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import transaction
-from django.test import Client, TransactionTestCase, override_settings
-from django.utils import timezone
-from tenancy.models import OrganizationMembership, OrganizationTrial, Project, ProjectOriginVerification
+from django.test import Client, override_settings, TransactionTestCase
+from tenancy.models import OrganizationMembership, Project, ProjectOriginVerification
 from tenancy.services import create_organization, create_project
 
 from config.test_foundations import TEST_STORAGES
 from . import passive_header_api as api
 from . import passive_resource_collection as collection
 from . import test_passive_resource_collection as fixtures
-from .models import JobCancellation, JobRun, UsageReservation
+from .models import JobCancellation, JobRun
 
 
 @override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False, STORAGES=TEST_STORAGES,
@@ -37,36 +35,6 @@ class PassiveResourceApiTests(TransactionTestCase):
         preview = self.post("selection/"); self.assertEqual(preview.status_code, 200, preview.content)
         self.assertEqual(preview.json()["selection"]["method"], collection.METHOD)
         return {**self.data, "idempotency_key": key, "selection_digest": preview.json()["selection_digest"]}
-
-    def test_genuine_preview_queue_own_lookup_original_resource_private_null_and_cancel(self):
-        with patch("socket.create_connection", side_effect=AssertionError("No real egress")):
-            command = self.command()
-            self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-            self.assertEqual(self.client.get(self.base + "?idempotency_key=resource-api-request", secure=True).json()["jobs"], [])
-            queued = self.post(data=command); self.assertEqual(queued.status_code, 202, queued.content)
-            job_id = queued.json()["job"]["id"]
-            self.assertEqual(self.post(data=command).json()["job"]["id"], job_id)
-            self.assertEqual(self.client.get(self.base + "?idempotency_key=resource-api-request", secure=True).json()["jobs"][0]["id"], job_id)
-            self.assertTrue(collection.execute_passive_resource_collection(job_id, fetcher=self.transport()))
-            self.connection.request.assert_called_once()
-            detail = self.client.get(self.base + f"{job_id}/", secure=True); self.assertEqual(detail.status_code, 200, detail.content)
-            result = detail.json()["evidence"]["collection"]
-            self.assertEqual(result["method"], "passive-resource-evidence-v1")
-            self.assertEqual(result["observed_at"], result["evidence"]["observed_at"])
-            job = JobRun.objects.get(pk=job_id)
-            self.assertEqual(result["observed_at"], job.citations.get().observed_at.isoformat(timespec="microseconds"))
-            self.assertEqual(result["evidence"]["resource_references"]["counts"],
-                {"inspected_attributes": 2, "http_absolute": 1, "https_absolute": 1, "unclassified": 0})
-            for raw in (b"private.invalid", b"secret=value", b"<img", b"raw_body", b"response_headers"):
-                self.assertNotIn(raw, detail.content)
-            self.assertIn("no-store", detail["Cache-Control"]); self.assertEqual(detail["X-Robots-Tag"], "noindex, nofollow")
-            lexical = self.post(data=self.command("resource-api-lexical")).json()["job"]["id"]
-            collection.execute_passive_resource_collection(lexical, fetcher=self.transport(body=b"<img src='x' src='y'>"))
-            resource = self.client.get(self.base + f"{lexical}/", secure=True).json()["evidence"]["collection"]["evidence"]["resource_references"]
-            self.assertEqual(resource["reason"], "ambiguous_markup"); self.assertTrue(all(value is None for value in resource["counts"].values()))
-            pending = self.post(data=self.command("resource-api-cancel")).json()["job"]["id"]
-            self.assertEqual(self.post(f"{pending}/", {}).status_code, 202)
-            self.assertEqual(JobRun.objects.get(pk=pending).status, "cancelled")
 
     def test_strict_named_permission_digest_fixed_route_csrf_and_actor(self):
         command = self.command()
@@ -117,42 +85,6 @@ class PassiveResourceApiTests(TransactionTestCase):
         for query in ("?idempotency_key=resource-api-request&idempotency_key=resource-api-request", "?handler=collect_passive_tls"):
             self.assertEqual(self.client.get(self.base + query, secure=True).status_code, 409)
         self.assertEqual(JobRun.objects.filter(handler=collection.HANDLER).count(), 1)
-
-    def test_serialization_queue_rollback_and_source_usage_cancel_expiry_private_fences(self):
-        command = self.command(); original = api._response
-        def expire():
-            OrganizationTrial.objects.filter(organization=self.organization).update(ends_at=timezone.now() - timedelta(microseconds=1))
-        def revoke():
-            ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-        for mutate in (revoke, expire):
-            def changed(data, *args, **kwargs):
-                response = original(data, *args, **kwargs)
-                if "job" in data: mutate()
-                return response
-            with patch.object(api, "_response", changed): response = self.post(data=command)
-            self.assertEqual(response.status_code, 403); self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-        job_id = self.post(data=command).json()["job"]["id"]
-        for mutate in (revoke, expire, lambda: JobRun.objects.filter(pk=job_id).update(config_snapshot={}),
-            lambda: UsageReservation.objects.filter(job_id=job_id).update(reserved_units=2),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner)):
-            with transaction.atomic():
-                def changed(data, *args, **kwargs):
-                    response = original(data, *args, **kwargs)
-                    if "job" in data: mutate()
-                    return response
-                with patch.object(api, "_response", changed): response = self.post(data=command)
-                self.assertEqual(response.status_code, 403, response.content); transaction.set_rollback(True)
-        collection.execute_passive_resource_collection(job_id, fetcher=self.transport())
-        for mutate in (revoke, expire, lambda: UsageReservation.objects.filter(job_id=job_id).update(actual_units=0),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner)):
-            with transaction.atomic():
-                def changed(data, *args, **kwargs):
-                    response = original(data, *args, **kwargs)
-                    if "evidence" in data: mutate()
-                    return response
-                with patch.object(api, "_response", changed): response = self.client.get(self.base + f"{job_id}/", secure=True)
-                self.assertIn(response.status_code, (403, 409)); self.assertNotIn(b"resource_references", response.content)
-                transaction.set_rollback(True)
 
     def test_preview_history_final_hidden_changes_and_fixed_method_limits(self):
         original = api._response

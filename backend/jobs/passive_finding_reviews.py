@@ -5,6 +5,7 @@ import re
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from tenancy.models import Organization, Project
 from tenancy.services import Action, require_project_action
@@ -33,6 +34,7 @@ def _finding_contract(finding):
     raise ValidationError("Choose genuine materialized passive evidence.")
 
 
+@scoped
 def validate_passive_opportunity(review):
     if type(review.passive_source_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", review.passive_source_sha256):
         raise ValidationError("Inspect and bind the original passive source before human prioritization.")
@@ -84,6 +86,7 @@ def _final(project, actor, job_id, finding_id, read, original, latest):
         require_project_action(project=project, user=reviewer.actor, action=Action.MANAGE_PROJECT)
 
 
+@scoped
 def _record(*, family, project, actor, job_id, finding_id, source_sha256, expected_revision,
             priority, estimated_effort, business_relevance, reason):
     if (type(expected_revision) is not int or not 0 <= expected_revision < 65535
@@ -117,6 +120,7 @@ def _record(*, family, project, actor, job_id, finding_id, source_sha256, expect
         return review
 
 
+@scoped
 def _current(*, family, project, actor, job_id, finding_id):
     read = _reader(family)
     original = read(project=project, actor=actor, job_id=job_id, finding_id=finding_id)

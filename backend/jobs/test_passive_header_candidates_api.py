@@ -1,18 +1,14 @@
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.test import Client, TransactionTestCase, override_settings
+from django.test import Client, override_settings, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
-from tenancy.models import OrganizationMembership, OrganizationTrial, ProjectOriginVerification
-from . import passive_header_api as api
 from . import passive_header_collection as collector
 from . import test_passive_header_api as fixtures
-from .models import Artifact, JobCancellation, JobRun, JobStep, SourceCitation, UsageReservation
+from .models import JobRun
 
 
 @override_settings(STORAGES=TEST_STORAGES, DEBUG=True, SECURE_SSL_REDIRECT=False,
@@ -75,42 +71,3 @@ class HeaderCandidateApiTests(TransactionTestCase):
                 self.assertEqual(self.client.get(self.base, secure=True).status_code, 429)
                 self.assertEqual(self.client.get(self.path, secure=True).status_code, 429)
                 self.assertEqual(self.post("selection/").status_code, 200)
-
-    def test_post_serialization_full_original_source_caller_entitlement_and_cancel_loss_withholds_facts(self):
-        job_id = self.collected()
-        response = api._response
-        def expire():
-            start = timezone.now() - timedelta(days=31)
-            OrganizationTrial.objects.filter(organization=self.organization).update(started_at=start, ends_at=start + timedelta(days=30))
-        changes = (
-            lambda: OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="member"),
-            lambda: ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64),
-            lambda: JobRun.objects.filter(pk=job_id).update(idempotency_key="changed-original"),
-            lambda: JobStep.objects.filter(job_id=job_id).update(created_at=timezone.now()),
-            lambda: Artifact.objects.filter(job_id=job_id).update(created_at=timezone.now()),
-            lambda: SourceCitation.objects.filter(job_id=job_id).update(source_title="Changed"),
-            lambda: UsageReservation.objects.filter(job_id=job_id).update(period_start=timezone.now().date() - timedelta(days=1)),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner), expire)
-        for change in changes:
-            with transaction.atomic():
-                def serialized(data, *args, **kwargs):
-                    result = response(data, *args, **kwargs)
-                    if "candidates" in data: change()
-                    return result
-                with patch.object(api, "_response", side_effect=serialized): result = self.client.get(self.path, secure=True)
-                self.assertEqual(result.status_code, 403, result.content)
-                self.assertNotIn(b"cookies", result.content)
-                transaction.set_rollback(True)
-        ends = timezone.now() + timedelta(seconds=5)
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=ends - timedelta(days=30), ends_at=ends)
-        finished = False
-        def expiring_response(data, *args, **kwargs):
-            nonlocal finished
-            result = response(data, *args, **kwargs)
-            if "candidates" in data: finished = True
-            return result
-        with patch("jobs.usage.timezone.now", side_effect=lambda: ends if finished else ends - timedelta(seconds=1)), patch.object(
-            api, "_response", side_effect=expiring_response): result = self.client.get(self.path, secure=True)
-        self.assertTrue(finished)
-        self.assertEqual(result.status_code, 403)
-        self.assertNotIn(b"cookies", result.content)

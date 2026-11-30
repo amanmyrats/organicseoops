@@ -10,6 +10,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from config.read_scope import boundary
 
 from integrations.repository_transport import RepositoryError
 from integrations.search_console_transport import _reject_constant, _unique_object
@@ -60,6 +61,7 @@ def selected_pins(dependencies):
     return selected[:MAX_QUERIES], excluded, max(0, len(selected) - MAX_QUERIES)
 
 
+@boundary
 def _batch(queries, *, checkpoint, before_send):
     host, connection, deadline = "api.osv.dev", None, time.monotonic() + 15
     body = json.dumps({"queries": queries}, separators=(",", ":"), allow_nan=False).encode()

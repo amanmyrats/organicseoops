@@ -5,6 +5,7 @@ import ssl
 import time
 from urllib.parse import urlencode
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _host_header,
     _read_body, _remaining, _resolve_public_addresses, _set_socket_timeout, _system_resolver)
@@ -18,6 +19,7 @@ class YandexError(Exception):
 
 
 @sensitive_variables()
+@boundary
 def yandex_json(path, *, token=None, form=None, checkpoint, limit=262144):
     host = "oauth.yandex.ru" if form is not None else "api.webmaster.yandex.net"
     if (type(path) is not str or not path.startswith("/") or path.startswith("//")

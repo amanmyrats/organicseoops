@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 
+from config.read_scope import actor_key, reuse, scoped
 from integrations.oauth import _verified
 from tenancy.models import DomainAlias, Project, normalize_origin
 from tenancy.services import Action, require_project_action
@@ -72,7 +73,14 @@ def _source(project_id, organization_id, actor, origin):
         "aliases": aliases, "actor": {"id": actor.pk, "membership_id": membership.pk, "role": membership.role}}
 
 
+@scoped
 def current_competitor_source(*, project, actor, data):
+    # Inside one scoped service call the fenced binding is read once; see config.read_scope.
+    return reuse(("competitor-source", project.pk, project.organization_id, actor_key(actor), data),
+        lambda: _current_competitor_source(project=project, actor=actor, data=data))
+
+
+def _current_competitor_source(*, project, actor, data):
     if type(data) is not dict or set(data) != {"origin", "collection_permission"} or data["collection_permission"] is not True:
         raise ValidationError("Explicitly select one configured public competitor and confirm collection permission.")
     _origin(data["origin"])

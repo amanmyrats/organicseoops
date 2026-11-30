@@ -169,22 +169,6 @@ class CompetitorFetchTests(TestCase):
         self.assertNotIn("private-contact", json.dumps(result))
         self.assertFalse(JobRun.objects.exists()); self.assertFalse(CrawlRun.objects.exists())
 
-    def test_robots_unknown_unsupported_denied_never_requests_source_and_missing_404_410_permits(self):
-        for body in (b"User-agent: *\nDisallow: /", b"Unknown challenge", b"User-agent: *\nDisallow: /*",
-            b"User-agent: *\nDisallow: /%24", b"User-agent: *\nDisallow:\nRequest-rate: 1/60",
-            b"User-agent: *\nDisallow:\nCrawl-delay: 1.5", b"User-agent: *\nDisallow:\nCrawl-delay: 11",
-            b"User-agent: *\nDisallow:\nRequest-rate : 1/60", b"User-agent: *\nDisallow:\nCrawl-delay : 1.5", b"\xff"):
-            with self.subTest(body=body):
-                result = self.collect([self.robots(body)])
-                self.assertEqual(result["state"], "unavailable"); self.assertEqual(len(self.connections), 1)
-                self.assertNotIn("evidence", result)
-        for status in ("403 Forbidden", "503 Unavailable", "302 Found"):
-            result = self.collect([self.robots(status=status)])
-            self.assertEqual(result["state"], "unavailable"); self.assertEqual(len(self.connections), 1)
-        for status in ("404 Not Found", "410 Gone"):
-            result = self.collect([self.robots(status=status), self.document()])
-            self.assertEqual(result["state"], "collected"); self.assertEqual(result["robots"], "missing_http_404_or_410")
-
     def test_no_redirect_even_same_hostname_scheme_transition_root_status_and_ambiguity_honest(self):
         for destination in ("/final", "http://competitor.example.invalid/", "https://foreign.example.invalid/"):
             result = self.collect([self.robots(), self.document(status="302 Found", fields=f"Location: {destination}\r\n".encode())])

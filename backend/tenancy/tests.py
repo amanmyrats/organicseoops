@@ -47,6 +47,7 @@ from .models import (
     ProjectMembership,
     TrialState,
     normalize_origin,
+    project_visible_to,
 )
 from .services import (
     Action,
@@ -201,6 +202,41 @@ class TenancyTests(TransactionTestCase):
                                             action=Action.MANAGE_BILLING)
         self.assertTrue(Organization.objects.for_user(self.outsider).filter(
             pk=self.other_organization.pk).exists())
+
+    @override_settings(PADDLE_ENVIRONMENT="sandbox")
+    def test_compiled_project_visibility_matches_the_scoped_queryset(self):
+        projects = (self.open_project, self.restricted_project,
+                    create_project(organization=self.other_organization, user=self.outsider, name="Other project",
+                                   canonical_origin="https://other-visibility.example.com"))
+        users = (self.owner, self.member, self.other_member, self.outsider, self.staff, AnonymousUser())
+        trial_end = self.organization.trial.ends_at
+        subscription = PaddleSubscription.objects.create(
+            organization=self.organization, environment="sandbox",
+            customer_id="ctm_" + "c" * 26, subscription_id="sub_" + "d" * 26,
+            status=PaddleStatus.CANCELED, verified_at=trial_end - timedelta(days=10),
+            canceled_at=trial_end + timedelta(days=5), period_starts_at=trial_end - timedelta(days=10),
+            period_ends_at=trial_end + timedelta(days=20), currency_code="USD")
+
+        def check(label):
+            for instant in (trial_end, trial_end + timedelta(days=95, microseconds=-1), trial_end + timedelta(days=95)):
+                with patch("tenancy.models.timezone.now", return_value=instant):
+                    for user in users:
+                        for project in projects:
+                            with self.subTest(state=label, instant=instant, user=str(user), project=project.pk):
+                                self.assertEqual(
+                                    project_visible_to(user, project_id=project.pk, organization_id=project.organization_id),
+                                    Project.objects.for_user(user).filter(
+                                        pk=project.pk, organization_id=project.organization_id).exists())
+                                self.assertFalse(project_visible_to(user, project_id=project.pk,
+                                                                    organization_id=self.other_organization.pk + 1000))
+
+        check("cancelled paid")
+        with override_settings(PADDLE_ENVIRONMENT="production"):
+            check("other paddle environment")
+        PaddleSubscription.objects.filter(pk=subscription.pk).delete()
+        check("trial only")
+        self.member.is_active = False
+        check("inactive member object")
 
     @override_settings(PADDLE_ENVIRONMENT="sandbox")
     def test_verified_paid_lapse_overrides_old_trial_without_resetting_retention(self):

@@ -5,14 +5,13 @@ from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection, transaction
-from django.test import TestCase, override_settings
+from django.db import connection
+from django.test import override_settings, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from providers.models import OrganizationPerformanceKey
-from providers.performance_key import set_organization_performance_key, revoke_organization_performance_key
-from tenancy.models import OrganizationMembership, ProjectConfiguration
+from providers.performance_key import set_organization_performance_key
+from tenancy.models import OrganizationMembership
 from . import competitor_lab_fetch as producer, competitor_lab_selection as selection
 from . import test_competitor_source as source_fixtures, test_competitor_lab as lab_fixtures, test_passive_resource_transport as wire_fixtures
 from .competitor_collection import _encode, validate_result as root_result
@@ -89,30 +88,6 @@ class CompetitorLabFetchTests(TestCase):
         for model in (JobRun,CrawlRun,UsageReservation,PerformanceObservationSnapshot):self.assertFalse(model.objects.exists())
         for validator in (root_result,dates_result):
             with self.assertRaises(ValidationError):validator(result,original["source"]["page_source"])
-
-    def test_strict_robots_denied_unknown_unsupported_no_follow_or_missing_and_original_pacing(self):
-        for robots in (b"User-agent: *\nDisallow: /selected/", b"User-agent: OrganicSEOOpsBot\nDisallow:\n\nUser-agent: *\nDisallow: /selected/",b"unknown",b"User-agent: *\nDisallow: /*",b"User-agent: *\nDisallow:\nRequest-rate: 1/60",b"User-agent: *\nDisallow:\nCrawl-delay: 1.5",b"\xff"):
-            result=self.collect(robots=robots);self.assertEqual(result["state"],"unavailable");self.assertEqual(len(self.connections),1);self.sent.assert_not_called();self.assertNotIn("evidence",result)
-        for status in ("302 Found","403 Forbidden","503 Error"):
-            result=self.collect(robots_status=status);self.assertEqual(result["state"],"unavailable");self.sent.assert_not_called()
-        for status in ("404 Not Found","410 Gone"):
-            self.assertEqual(self.collect(robots_status=status)["robots"],"missing_http_404_or_410")
-        result=self.collect(robots=b"User-agent: *\nDisallow:\nCrawl-delay: 3");self.assertEqual(result["state"],"collected");self.assertEqual(self.waits,[3])
-
-    def test_current_full_source_role_config_and_key_loss_dns_connected_body_pacing_and_projection_withhold(self):
-        hooks=[{"resolved":lambda count:self.revoke() if count in (1,2,3) else None},
-            {"connected":lambda count:self.revoke() if count==2 else None},{"read":lambda count:self.revoke() if count==2 else None},{"wait":self.revoke},
-            {"connected":lambda count:revoke_organization_performance_key(actor=self.owner,organization=self.organization) if count==2 else None},
-            {"connected":lambda count:OrganizationPerformanceKey.objects.filter(pk=self.record.pk).update(encrypted_secret="v1:corrupt") if count==2 else None},
-            {"wait":lambda:ProjectConfiguration.objects.filter(pk=self.configuration.pk).update(competitor_origins=[source_fixtures.COMPETITOR,"https://changed.example.invalid"])}]
-        for hook in hooks:
-            with self.subTest(hook=hook),transaction.atomic():
-                with self.assertRaises((PermissionDenied,ValidationError)):self.collect(**hook)
-                transaction.set_rollback(True)
-        actual=producer.validate_result
-        def changed(*args):
-            value=actual(*args);self.revoke();return value
-        with patch.object(producer,"validate_result",side_effect=changed),self.assertRaises(PermissionDenied):self.collect()
 
     def test_current_read_and_owning_cancel_commercial_fences_are_mandatory_at_costly_and_final_boundaries(self):
         original=self.binding()

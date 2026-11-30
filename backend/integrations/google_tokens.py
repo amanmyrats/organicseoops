@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import settings
 from django.utils import timezone
+from config.read_scope import boundary
 
 from jobs.crawling import (
     FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _host_header, _read_body,
@@ -103,6 +104,7 @@ def post_google_revoke_form(*, token, resolver=_system_resolver, connection_fact
                              connection_factory=connection_factory, clock=clock, timeout=timeout)
 
 
+@boundary
 def _post_google_form(*, form, kind, resolver, connection_factory, clock, timeout):
     if type(form) is not dict or not 1 <= len(form) <= 5 or any(
         not isinstance(key, str) or not isinstance(value, str) for key, value in form.items()

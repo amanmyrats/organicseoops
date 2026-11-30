@@ -1,5 +1,6 @@
 """Current private original Date evidence and bounded stored-literal syntax candidates."""
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_page_dates_collection as collection
 from .competitor_date_candidates import article_date_literal_candidates
@@ -10,6 +11,7 @@ from .usage import require_billable_access
 MAX_RESULT_BYTES = 24 * 1024
 
 
+@scoped
 def current_date_candidates(*, project, actor, job_id):
     lifecycle._safe_id(job_id)
     def current_job():

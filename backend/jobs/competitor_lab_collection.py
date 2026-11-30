@@ -2,6 +2,7 @@
 from hashlib import sha256
 
 from django.core.exceptions import ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_lab_fetch as producer, competitor_lab_selection as selection
 from . import competitor_lab_source as source, competitor_page_source as page
@@ -55,15 +56,18 @@ def collect_competitor_lab(*, project, actor, binding, before_request, fetcher=N
         before_request=before_request, before_send=before_request, **options)
 
 
+@scoped
 def selection_snapshot(project, actor, data):
     return lifecycle.selection_snapshot(project, actor, data, handler=HANDLER)
 
 
+@scoped
 def validate_job(job, *, current=False):
     if job.handler != HANDLER: raise ValidationError("Choose the fixed competitor Lighthouse audit.")
     return lifecycle.validate_job(job, current=current)
 
 
+@scoped
 def queue_competitor_lab_collection(*, project, actor, data, idempotency_key):
     return lifecycle.queue_competitor_collection(project=project, actor=actor, data=data, idempotency_key=idempotency_key, handler=HANDLER)
 
@@ -72,5 +76,6 @@ def execute_competitor_lab_collection(job_id, *, fetcher=None):
     return lifecycle.execute_competitor_collection(job_id, fetcher=fetcher, handler=HANDLER)
 
 
+@scoped
 def read_competitor_lab_observation(*, project, actor, job_id):
     return lifecycle.read_competitor_observation(project=project, actor=actor, job_id=job_id, handler=HANDLER)

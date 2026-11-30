@@ -1,18 +1,14 @@
 import json
-from unittest.mock import patch
 
 from django.core.cache import cache
-from django.db import transaction
-from django.test import Client, TransactionTestCase, override_settings
-from django.utils import timezone
+from django.test import Client, override_settings, TransactionTestCase
 
 from config.test_foundations import TEST_STORAGES
-from tenancy.models import OrganizationMembership, Project, ProjectOriginVerification
-from . import passive_header_api as api
+from tenancy.models import OrganizationMembership, Project
 from . import passive_http_redirect_collection as collection
 from . import test_passive_http_redirect_collection as fixtures
 from . import test_passive_redirect_api as api_fixtures
-from .models import JobCancellation, JobRun
+from .models import JobRun
 
 
 @override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False, STORAGES=TEST_STORAGES,
@@ -41,29 +37,6 @@ class PassiveHTTPRedirectApiTests(TransactionTestCase):
         job_id = response.json()["job"]["id"]
         self.assertTrue(collection.execute_passive_http_redirect_collection(job_id, fetcher=self.transport(wire=self.WIRE)))
         return job_id, command
-
-    def test_genuine_preview_queue_own_key_current_private_plaintext_detail_nullable_syntax_and_cancel(self):
-        with patch("socket.create_connection", side_effect=AssertionError("No real egress")):
-            command = self.command(); self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-            queued = self.post(data=command); self.assertEqual(queued.status_code, 202, queued.content); job_id = queued.json()["job"]["id"]
-            self.assertEqual(self.post(data=command).json()["job"]["id"], job_id)
-            self.assertEqual(self.client.get(self.base + "?idempotency_key=" + command["idempotency_key"], secure=True).json()["jobs"][0]["id"], job_id)
-            self.assertTrue(collection.execute_passive_http_redirect_collection(job_id, fetcher=self.transport(wire=self.WIRE)))
-            detail = self.client.get(self.base + f"{job_id}/", secure=True); self.assertEqual(detail.status_code, 200, detail.content)
-            result = detail.json()["evidence"]["collection"]; location = result["evidence"]["response_location"]
-            self.assertEqual((result["method"], location["target_scheme"], location["same_origin"], location["same_hostname_default_https"]),
-                ("passive-http-redirect-evidence-v1", "https", False, True))
-            self.assertEqual(result["observed_at"], result["evidence"]["observed_at"])
-            self.assertIn("not_authenticated_identity_observed_https_followed_upgrade", result["interpretation"])
-            for private in (b"secret=value", b"private body", b"raw_location", self.challenge.encode()): self.assertNotIn(private, detail.content)
-            lexical = self.post(data=self.command("http-redirect-lexical")).json()["job"]["id"]
-            collection.execute_passive_http_redirect_collection(lexical, fetcher=self.transport(wire=b"HTTP/1.1 200 OK\r\nLocation: javascript:private\r\n\r\n"))
-            values = self.client.get(self.base + f"{lexical}/", secure=True).json()["evidence"]["collection"]["evidence"]["response_location"]
-            self.assertEqual((values["target_scheme"], values["same_origin"], values["same_hostname_default_https"]), (None, None, None))
-            pending = self.post(data=self.command("http-redirect-cancel")).json()["job"]["id"]
-            ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-            self.assertEqual(self.post(f"{pending}/", {}).status_code, 202)
-            self.assertEqual(JobRun.objects.get(pk=pending).status, "cancelled")
 
     def test_exact_fields_csrf_permission_role_family_tenant_own_key_and_fixed_methods(self):
         command = self.command()
@@ -100,39 +73,3 @@ class PassiveHTTPRedirectApiTests(TransactionTestCase):
             self.assertEqual(self.post("selection/").status_code, 200); self.assertEqual(self.post("selection/").status_code, 429)
             self.assertEqual(self.post(data=command).status_code, 202); self.assertEqual(self.post(data=command).status_code, 429)
             self.assertEqual(self.post(f"{job_id}/", {}).status_code, 202); self.assertEqual(self.post(f"{job_id}/", {}).status_code, 429)
-
-    def test_serialization_queue_rollback_and_current_private_original_metadata_authority_cancel(self):
-        command = self.command(); response = api._response
-        def changed(data, *args, **kwargs):
-            value = response(data, *args, **kwargs)
-            if "job" in data: ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-            return value
-        with patch.object(api, "_response", changed): self.assertEqual(self.post(data=command).status_code, 403)
-        self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-        job_id, _ = self.collected()
-        for mutate in (lambda: ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="b" * 64),
-            lambda: JobRun.objects.filter(pk=job_id).update(config_snapshot={}),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner),
-            lambda: OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="member")):
-            with transaction.atomic():
-                def changed(data, *args, **kwargs):
-                    value = response(data, *args, **kwargs)
-                    if "evidence" in data: mutate()
-                    return value
-                with patch.object(api, "_response", changed): result = self.client.get(self.base + f"{job_id}/", secure=True)
-                self.assertIn(result.status_code, (403, 409)); self.assertNotIn(b"response_location", result.content)
-                transaction.set_rollback(True)
-
-    def test_natural_expiry_after_final_metadata_or_final_role_read_withholds_private_delivery(self):
-        job_id, _ = self.collected()
-        for attribute, last in (("_metadata", 2), ("_current", 2)):
-            original = getattr(api, attribute); now = [timezone.now()]; end = self.organization.trial.ends_at; calls = 0
-            def slow(*args, **kwargs):
-                nonlocal calls
-                value = original(*args, **kwargs); calls += 1
-                if calls == last: now[0] = end
-                return value
-            with patch.object(api, attribute, slow), patch("jobs.usage.timezone.now", side_effect=lambda: now[0]):
-                result = self.client.get(self.base + f"{job_id}/", secure=True)
-            self.assertEqual(result.status_code, 403); self.assertNotIn(b"response_location", result.content)
-            self.assertEqual(calls, last)

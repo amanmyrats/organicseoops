@@ -5,6 +5,7 @@ import ssl
 import time
 from urllib.parse import urlencode
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _host_header,
     _read_body, _remaining, _resolve_public_addresses, _set_socket_timeout, _system_resolver)
@@ -21,6 +22,7 @@ class BingError(Exception):
 
 
 @sensitive_variables()
+@boundary
 def bing_json(method=None, *, params=None, token=None, api_key=None, form=None, checkpoint, limit=262144):
     """One read-only API method, or the OAuth token form when ``form`` is given; never logs the URL."""
     from .bing_auth import credential

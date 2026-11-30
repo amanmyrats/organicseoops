@@ -2,6 +2,7 @@
 from datetime import date, datetime
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_page_dates_collection as collection
 from .competitor_comparison import _read_pair_sources
@@ -35,6 +36,7 @@ def _candidate_rows(previous, current):
     return rows
 
 
+@scoped
 def compare_competitor_date_candidates(*, project, actor, previous_job_id, current_job_id):
     ids = (previous_job_id, current_job_id)
     for key in ids: lifecycle._safe_id(key)

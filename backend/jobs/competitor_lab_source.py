@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from .competitor_page_source import current_competitor_page_source, validate_input as validate_page_input
 
@@ -22,6 +23,7 @@ def validate_input(data):
     return {**page, "provider_processing_permission": True, "strategy": data["strategy"]}
 
 
+@scoped
 def current_competitor_lab_source(*, project, actor, data):
     data = validate_input(data)
     selected = {key: data[key] for key in ("origin", "url", "collection_permission")}

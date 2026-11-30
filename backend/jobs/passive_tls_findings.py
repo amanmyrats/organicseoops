@@ -5,6 +5,7 @@ from hashlib import sha256
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from tenancy.models import Organization, Project
 from tenancy.support_requests import _safe_id
@@ -82,6 +83,7 @@ def _final_source(project, actor, job_id, original, report, rows):
         raise PermissionDenied
 
 
+@scoped
 def record_tls_findings(*, project, actor, job_id):
     _safe_id(job_id)
     with transaction.atomic():
@@ -107,6 +109,7 @@ def record_tls_findings(*, project, actor, job_id):
         return saved
 
 
+@scoped
 def current_tls_findings(*, project, actor, job_id):
     """Current private original facts; CUSTOMER retained export has separate authority."""
     _safe_id(job_id)

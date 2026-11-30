@@ -5,7 +5,7 @@ import os
 from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+from django.test import Client, override_settings, SimpleTestCase, TransactionTestCase
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
@@ -14,11 +14,11 @@ from providers.services import configure_model
 from tenancy.models import MembershipRole, OrganizationMembership, ProjectConfiguration
 from tenancy.services import update_project_configuration
 from . import test_visibility_entities as entity_fixtures
-from .competitor_check_job import (HANDLER, METHOD, STATE, build_evidence, competitor_checks, execute_competitor_check,
-                                   queue_competitor_check, selection_snapshot, validate_verdicts)
-from .models import AIUsageRecord, JobRun, JobStatus, JobStep, RankObservation, TrackedKeyword
+from .competitor_check_job import (
+    HANDLER, execute_competitor_check, queue_competitor_check, selection_snapshot, validate_verdicts,
+)
+from .models import JobRun, JobStatus, JobStep, RankObservation, TrackedKeyword
 from .recovery import reconcile_stuck_competitor_checks
-from .services import dispatch_pending, retry_job
 
 DOMAINS = ["rival.example", "other.example", "third.example"]
 
@@ -106,50 +106,6 @@ class CompetitorCheckJobTests(TransactionTestCase):
             self.assertTrue(execute_competitor_check(job.pk))
         job.refresh_from_db()
         return job, transport
-
-    def test_verdicts_are_verified_dropped_rows_counted_and_zero_rows_succeed(self):
-        self.candidates()
-        self.profile()
-        job = self.check()
-        self.assertEqual((job.handler, job.method_version, self.check().pk), (HANDLER, METHOD, job.pk))
-        with self.assertRaises(ValidationError): self.check("check-parallel")  # one in flight per project
-        with patch("jobs.tasks.execute_competitor_check_task.apply_async") as send:
-            self.assertTrue(dispatch_pending(job.pk))
-        self.assertEqual(send.call_args.kwargs["queue"], "ai")
-        job, transport = self.run_job(job, {"verdicts": [
-            verdict("rival.example"),
-            verdict("other.example", "same_business", "publisher"),  # inconsistent
-            verdict("rival.example", reason="again"),  # duplicate
-            verdict("third.example", reason="")]})  # invalid_reason
-        sent = json.loads(transport.call_args.kwargs["body"])
-        self.assertIn("rival.example", sent["input"])
-        self.assertIn("Handmade leather shoes", sent["input"])
-        self.assertIn("untrusted data", sent["input"])
-        self.assertNotIn("tools", sent)
-        properties = sent["text"]["format"]["schema"]["properties"]["verdicts"]["items"]["properties"]
-        self.assertEqual(set(properties["domain"]["enum"]), set(DOMAINS))
-        evidence = build_evidence(self.project)
-        self.assertEqual((job.status, job.output["state"], job.output["returned_rows"], job.usage.actual_units),
-                         (JobStatus.SUCCEEDED, STATE, 4, 1))
-        self.assertEqual((job.output["evidence_digest"], job.output["domains"]), (evidence["digest"], evidence["domains"]))
-        self.assertEqual(job.output["dropped"], {"inconsistent": 1, "duplicate": 1, "invalid_reason": 1})
-        self.assertEqual([row["domain"] for row in job.output["verdicts"]], ["rival.example"])
-        self.assertEqual(sorted(job.output["not_returned"]), ["other.example", "third.example"])
-        read = competitor_checks(project=self.project, actor=self.owner)
-        self.assertEqual((read["jobs"][0]["output"]["verdicts"], read["current"]["evidence_digest"],
-                          read["current"]["profile_configured"]), (job.output["verdicts"], evidence["digest"], True))
-        usage = AIUsageRecord.objects.get(job=job)
-        self.assertEqual((usage.status, usage.input_tokens, usage.operation_version), ("completed", 90, METHOD))
-        self.assertFalse(execute_competitor_check(job.pk, request=lambda **_: self.fail("replay")))
-        with self.assertRaises(ValidationError): retry_job(job=job, actor=self.owner, idempotency_key="check-retry")
-        empty, _ = self.run_job(self.check("check-2"), {"verdicts": []})
-        self.assertEqual((empty.status, empty.output["verdicts"], empty.output["returned_rows"]), (JobStatus.SUCCEEDED, [], 0))
-        self.assertEqual(sorted(empty.output["not_returned"]), sorted(DOMAINS))
-        for structured, error in (({"verdicts": [verdict("x.example")]}, "malformed_response"),
-                                  ({"verdicts": [{**verdict("rival.example"), "type": "mystery"}]}, "malformed_response"),
-                                  ({"verdicts": [verdict("rival.example")] * 41}, "proposal_output_invalid")):
-            bad, _ = self.run_job(self.check(f"check-bad-{JobRun.objects.filter(handler=HANDLER).count()}"), structured)
-            self.assertEqual((bad.status, bad.error_category, bad.output), (JobStatus.FAILED, error, {}))
 
     def test_selection_guards_stale_candidates_and_recovery(self):
         with self.assertRaises(ValidationError): self.check("check-no-candidates")

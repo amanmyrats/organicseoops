@@ -1,5 +1,6 @@
 """Current private original header candidates under the existing passive-source boundary."""
 from django.core.exceptions import PermissionDenied
+from config.read_scope import scoped
 
 from tenancy.support_requests import _safe_id
 from tenancy.services import Action, require_project_action
@@ -17,6 +18,7 @@ def _metadata(job_id, *, project, actor, handler):
         "cancellation": JobCancellation.objects.filter(job_id=job_id).values().first()}
 
 
+@scoped
 def current_header_candidates(*, project, actor, job_id):
     _safe_id(job_id)
     original = _metadata(job_id, project=project, actor=actor, handler=collection.HANDLER)

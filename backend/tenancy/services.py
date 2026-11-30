@@ -38,6 +38,7 @@ from .models import (
     ProjectOriginVerification,
     TrialState,
     normalize_origin,
+    project_visible_to,
     retained_content_window,
 )
 
@@ -213,7 +214,7 @@ def require_organization_action(*, organization, user, action):
 def require_project_action(*, project, user, action):
     if action not in _PROJECT_ACTIONS:
         raise PermissionDenied
-    if not Project.objects.for_user(user).filter(pk=project.pk, organization_id=project.organization_id).exists():
+    if not project_visible_to(user, project_id=project.pk, organization_id=project.organization_id):
         raise PermissionDenied
     return _require_organization_role(organization=project.organization, user=user, action=action)
 

@@ -6,6 +6,7 @@ import json
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from tenancy.models import Organization, Project
 from tenancy.support_requests import _safe_id
@@ -94,6 +95,7 @@ def _final_source(project, actor, job_id, original, report, rows):
         raise PermissionDenied
 
 
+@scoped
 def record_header_findings(*, project, actor, job_id):
     _safe_id(job_id)
     with transaction.atomic():
@@ -119,6 +121,7 @@ def record_header_findings(*, project, actor, job_id):
         return saved
 
 
+@scoped
 def current_header_findings(*, project, actor, job_id):
     """Current private original facts; historical CUSTOMER export uses separate authority."""
     _safe_id(job_id)

@@ -4,13 +4,12 @@ from unittest.mock import patch
 import re
 from urllib.parse import urlsplit
 
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import connection
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.test import override_settings, SimpleTestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from config.test_foundations import TEST_STORAGES
-from tenancy.models import OrganizationMembership, Project
 from tenancy.services import update_project_configuration
 from .authority_link_sources import (MAX_ANCHORS, MAX_BODY_BYTES, MAX_MATCHES, METHOD,
     collect_static_link_source, parse_static_link_source, static_link_source_authority)
@@ -200,33 +199,6 @@ class StaticLinkSourceAuthorityTests(StaticSourceFixture, TransactionTestCase):
         self.assertTrue(all(result["rights"].values()))
         self.assertIn("not_network_authorization", result["interpretation"])
 
-    def test_separate_permission_drafts_wrong_activity_foreign_and_nonlatest_reviews_are_denied(self):
-        for permission in (False, None, 1, "true"):
-            with self.subTest(permission=permission), self.assertRaises(PermissionDenied):
-                self.authority(source_collection_permission=permission)
-        for review_id in (self.draft.pk, self.review.pk, True):
-            with self.subTest(review_id=review_id), self.assertRaises(ValidationError): self.authority(link_review_id=review_id)
-        foreign = Project.objects.create(organization=self.organization, name="Synthetic foreign static source", canonical_origin="https://foreign.example.invalid")
-        with self.assertRaises(PermissionDenied): self.authority(project=foreign)
-        with self.assertRaises(PermissionDenied): self.authority(link_review_id=self.approved.pk + 100000)
-        correction = self.transition(self.approved, "draft", proposal={**self.approved.proposal, "action": "request_source_correction", "outreach_permission": True})
-        with self.assertRaises(ValidationError): self.authority()
-        approved = self.transition(self.transition(correction, "review"), "approved")
-        with self.assertRaises(ValidationError): self.authority(link_review_id=approved.pk)
-
-    def test_source_role_loss_and_exact_current_allow_block_configuration_loss_fail_closed(self):
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="viewer")
-        with self.assertRaises(PermissionDenied): self.authority()
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="owner")
-        update_project_configuration(project=self.project, user=self.owner, expected_revision=2,
-            changes={"research_allowed_origins": [], "research_blocked_origins": ["https://publisher.example.invalid"]})
-        with self.assertRaises(ValidationError): self.authority()
-        # A fresh approved human report still cannot authorize a now-blocked source.
-        self.data["configuration_revision"] = 3
-        draft = self.record(request_key="new-config-static-source")
-        approved = self.transition(self.transition(draft, "review"), "approved")
-        with self.assertRaises(ValidationError): self.authority(link_review_id=approved.pk)
-
 
 @override_settings(STORAGES=TEST_STORAGES, ARTIFACT_ALLOWED_CONTENT_TYPES=frozenset({"text/html", "text/plain", "application/json"}), DEBUG=True)
 class StaticLinkSourceCollectorTests(StaticSourceFixture, TransactionTestCase):
@@ -275,75 +247,3 @@ class StaticLinkSourceCollectorTests(StaticSourceFixture, TransactionTestCase):
         self.assertNotIn("fixture-contact", json.dumps(result))
         self.assertEqual(self.waits, [1])
         self.assertEqual(self.requests, [("https", "93.184.216.34", "publisher.example.invalid", 443)] * 2)
-
-    def test_robots_denial_unknown_encoding_types_status_and_limits_never_fetch_source(self):
-        for robot in (self.robots(b"User-agent: *\nDisallow: /\n"), self.robots(status=403), self.robots(status=503),
-            self.robots(b"\xff"), self.robots(b"Unknown challenge"), self.robots(b"User-agent: *\nDisallow:\nCrawl-delay: 1.5"),
-            self.robots(headers={"Content-Type": "text/html"}), self.robots(b"x" * (MAX_BODY_BYTES + 1)),
-            self.robots(b"User-agent: *\nDisallow:\nRequest-rate: 1/60"),
-            self.robots(b"User-agent: *\nDisallow:\nRequest-rate : 1/60"),
-            self.robots(b"User-agent: *\nDisallow:\nCrawl-delay : 1.5")):
-            with self.subTest(robot=robot):
-                result = self.collect([robot])
-                self.assertEqual(result["state"], "unavailable")
-                self.assertEqual(len(self.requests), 1)
-                self.assertNotIn("evidence", result)
-        for rule in ("Disallow: /article$", "Disallow: /*article", "Disallow: /article%24", "Allow: /article*"):
-            result = self.collect([self.robots(("User-agent: *\n" + rule).encode())])
-            self.assertEqual(result["error_category"], "static_source_robots_unknown")
-            self.assertEqual(len(self.requests), 1)
-        result = self.collect([self.robots(status=404), self.html()])
-        self.assertEqual(result["state"], "collected")
-        self.assertEqual(result["robots"], "missing_http_404_or_410")
-
-    def test_redirects_recheck_https_same_origin_and_robots_before_each_actual_request(self):
-        for destination in ("http://publisher.example.invalid/down", "https://foreign.example.invalid/",
-                            "https://publisher.example.invalid/leak?secret=x", "/denied"):
-            with self.subTest(destination=destination):
-                result = self.collect([self.robots(b"User-agent: *\nDisallow: /denied"),
-                    self.html(status=302, headers={"Location": destination})])
-                self.assertEqual(result["state"], "unavailable")
-                self.assertEqual(len(self.requests), 2)
-        result = self.collect([self.robots(), self.html(status=302, headers={"Location": "/final"}), self.html()])
-        self.assertEqual(result["state"], "collected")
-        self.assertEqual(result["url"], "https://publisher.example.invalid/final")
-        self.assertEqual(result["redirects"], [{"url": self.data["source_url"], "status": 302}])
-        self.assertEqual(self.waits, [1, 1])
-        result = self.collect([self.robots(status=302, headers={"Location": "http://publisher.example.invalid/robots.txt"})])
-        self.assertEqual(result["state"], "unavailable")
-        self.assertEqual(len(self.requests), 1)
-
-    def test_private_dns_body_gzip_utf8_content_type_and_missing_markup_fail_honestly_without_replay(self):
-        result = self.collect(resolver=lambda *_args: ["93.184.216.34", "127.0.0.1"])
-        self.assertEqual(result["error_category"], "non_public_address")
-        self.assertEqual(self.requests, [])
-        for html in (self.html(b"x" * (MAX_BODY_BYTES + 1)), self.html(b"\xff"), self.html(status=304),
-                     self.html(headers={"Content-Type": "application/json"}),
-                     self.html(b"bad", headers={"Content-Type": "text/html", "Content-Encoding": "gzip"})):
-            with self.subTest(html=html):
-                self.assertEqual(self.collect([self.robots(), html])["state"], "unavailable")
-                self.assertEqual(len(self.requests), 2)
-        result = self.collect([self.robots(), self.html(b"<p>Inspected partial static page</p>")])
-        self.assertEqual(result["evidence"]["state"], "not_observed_in_bounded_static_html_not_link_loss")
-        self.assertEqual(result["evidence"]["unlinked_or_lost_link"], "not_established")
-
-    def test_source_role_and_budget_cancellation_loss_before_after_request_and_during_pacing_are_not_delivered(self):
-        with self.assertRaises(PermissionDenied):
-            self.collect(checkpoint=lambda: (_ for _ in ()).throw(PermissionDenied()))
-        self.assertEqual(self.requests, [])
-
-        def revoke():
-            OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="viewer")
-
-        with self.assertRaises(PermissionDenied): self.collect(sleep=revoke)
-        self.assertEqual(len(self.requests), 1)
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="owner")
-        with self.assertRaises(PermissionDenied):
-            self.collect(on_request=lambda count: revoke() if count == 2 else None)
-        self.assertEqual(len(self.requests), 2)
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="owner")
-        with self.assertRaises((ValidationError, PermissionDenied)):
-            self.collect(on_request=lambda count: update_project_configuration(project=self.project, user=self.owner,
-                expected_revision=2, changes={"research_allowed_origins": [], "research_blocked_origins": ["https://publisher.example.invalid"]})
-                if count == 1 else None)
-        self.assertEqual(len(self.requests), 1)

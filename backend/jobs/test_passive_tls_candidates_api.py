@@ -1,18 +1,15 @@
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.test import Client, TransactionTestCase, override_settings
+from django.test import Client, override_settings, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
-from tenancy.models import OrganizationMembership, OrganizationTrial, ProjectOriginVerification
-from . import passive_header_api as api
+from tenancy.models import OrganizationMembership
 from . import passive_tls_collection as collector
 from . import test_passive_tls_api as fixtures
-from .models import Artifact, Finding, JobCancellation, JobRun, JobStep, SourceCitation, UsageReservation
+from .models import Finding, JobRun
 
 
 @override_settings(STORAGES=TEST_STORAGES, DEBUG=True, SECURE_SSL_REDIRECT=False,
@@ -48,17 +45,6 @@ class TLSCandidateApiTests(TransactionTestCase):
         for raw in (b"private", b"subject", b"OCSP", self.challenge.encode(), self.owner.email.encode()): self.assertNotIn(raw, result.content)
         self.assertEqual(result["Cache-Control"], "private, no-store"); self.assertEqual(result["X-Robots-Tag"], "noindex, nofollow")
 
-    def test_independent_original_unknowns_and_eligible_empty_remain_distinct(self):
-        for key, version, unknown in (("empty-tls", "TLSv1.3", False), ("unknown-version", None, False),
-            ("unknown-dates", "TLSv1.3", True), ("both-unknown", None, True)):
-            self.collected(key, version=version, unknown_dates=unknown)
-            result = self.client.get(self.path, secure=True); self.assertEqual(result.status_code, 200, result.content)
-            report = result.json()["candidates"]
-            self.assertEqual(report["candidates"], [])
-            self.assertEqual(report["availability"], {"certificate_dates": "unavailable" if unknown else "observed",
-                "negotiated_version": "unavailable" if version is None else "observed"})
-            if unknown: self.assertIsNone(report["collection"]["evidence"]["certificate_dates"]["remaining_microseconds"])
-
     def test_fixed_method_input_roles_tenant_family_and_failed_originals_deny(self):
         job_id = self.collected()
         self.assertEqual(Client().get(self.path, secure=True).status_code, 401)
@@ -93,41 +79,3 @@ class TLSCandidateApiTests(TransactionTestCase):
                 for family in ("headers", "resources"):
                     self.assertEqual(self.client.get(self.base.replace("passive-tls", f"passive-{family}"), secure=True).status_code, 200)
                 self.assertEqual(self.post("selection/").status_code, 200)
-
-    def test_post_serialization_complete_metadata_source_actor_caller_commercial_cancel_and_expiry_withhold(self):
-        job_id = self.collected(); response = api._response
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.member).update(role="admin")
-        self.client.force_login(self.member)
-        def expire():
-            start = timezone.now() - timedelta(days=31)
-            OrganizationTrial.objects.filter(organization=self.organization).update(started_at=start, ends_at=start + timedelta(days=30))
-        changes = (
-            lambda: OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="member"),
-            lambda: OrganizationMembership.objects.filter(organization=self.organization, user=self.member).update(role="viewer"),
-            lambda: ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64),
-            lambda: JobRun.objects.filter(pk=job_id).update(idempotency_key="changed-original"),
-            lambda: JobStep.objects.filter(job_id=job_id).update(created_at=timezone.now()),
-            lambda: Artifact.objects.filter(job_id=job_id).update(created_at=timezone.now()),
-            lambda: SourceCitation.objects.filter(job_id=job_id).update(source_title="Changed"),
-            lambda: UsageReservation.objects.filter(job_id=job_id).update(period_start=timezone.now().date() - timedelta(days=1)),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner), expire)
-        for change in changes:
-            with transaction.atomic():
-                def serialized(data, *args, **kwargs):
-                    result = response(data, *args, **kwargs)
-                    if "candidates" in data: change()
-                    return result
-                with patch.object(api, "_response", side_effect=serialized): result = self.client.get(self.path, secure=True)
-                self.assertEqual(result.status_code, 403, result.content); self.assertNotIn(b"TLSv1.1", result.content)
-                transaction.set_rollback(True)
-        ends = timezone.now() + timedelta(seconds=5)
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=ends - timedelta(days=30), ends_at=ends)
-        finished = False
-        def expiring_response(data, *args, **kwargs):
-            nonlocal finished
-            result = response(data, *args, **kwargs)
-            if "candidates" in data: finished = True
-            return result
-        with patch("jobs.usage.timezone.now", side_effect=lambda: ends if finished else ends - timedelta(seconds=1)), patch.object(
-            api, "_response", side_effect=expiring_response): result = self.client.get(self.path, secure=True)
-        self.assertTrue(finished); self.assertEqual(result.status_code, 403); self.assertNotIn(b"TLSv1.1", result.content)

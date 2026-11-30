@@ -2,6 +2,7 @@
 from urllib.parse import urlsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_page_destinations_collection as references, competitor_page_formats_collection as elements, competitor_page_headings_collection as heading_pages
 from .competitor_comparison import _read_pair_sources
@@ -20,6 +21,7 @@ HEADINGS_METHOD = "competitor-two-page-headings-v1"
 HEADINGS_INTERPRETATION = "two_selected_static_samples_literal_heading_level_counts_with_original_text_order_truncation_not_rendered_semantic_outline_accessibility_topics_intent_page_identity_freshness_site_totals_whole_site_causality_ai_or_collection_authority"
 
 
+@scoped
 def read_competitor_reference_structure(*, project, actor, first_job_id, second_job_id):
     return _read_two_page_structure(project=project, actor=actor, first_job_id=first_job_id, second_job_id=second_job_id)
 

@@ -7,6 +7,7 @@ import ssl
 import time
 
 from django.core.exceptions import ValidationError
+from config.read_scope import boundary
 
 from integrations.search_console_transport import _reject_constant, _unique_object
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory,
@@ -99,6 +100,7 @@ def paddle_portal_create(*, environment, customer_id, subscription_id, api_key, 
                         resolver=resolver, connection_factory=connection_factory, clock=clock, timeout=timeout)
 
 
+@boundary
 def _paddle_json(*, environment, api_key, path, body, limit, resolver, connection_factory, clock, timeout,
                  success_status=None):
     if type(environment) is not str or environment not in HOSTS or type(timeout) not in (int, float) or not 1 <= timeout <= 20:

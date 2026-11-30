@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 
 from django.core.exceptions import ValidationError
+from config.read_scope import boundary
 
 from tenancy.models import Project
 
@@ -70,6 +71,7 @@ def google_performance_request(*, project, kind, target, strategy, grain, api_ke
     return payload
 
 
+@boundary
 def _google_performance_response(*, kind, target, strategy, grain, api_key, timeout, resolver, connection_factory,
                                  clock, checkpoint=None, before_send=None, complete=False, deadline=None):
     """Shared fixed Google wire; protected callers opt into connected/send and full framing fences."""

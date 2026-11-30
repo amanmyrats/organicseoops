@@ -8,6 +8,7 @@ import time
 from urllib.parse import quote, urlencode, urlsplit
 
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _read_body,
     _remaining, _resolve_public_addresses, _set_socket_timeout, _system_resolver)
 from integrations.search_console_transport import _reject_constant, _unique_object
@@ -38,6 +39,7 @@ def find_query(marker):
 
 
 @sensitive_variables("username", "password", "headers")
+@boundary
 def wordpress_request(site_url, operation, path, *, username, password, checkpoint, payload=None, before_send=None):
     if operation not in OPERATIONS:
         raise WordPressError("invalid_request")

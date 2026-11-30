@@ -2,6 +2,7 @@
 import json
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_lab_collection as collection
 from .competitor_comparison import _read_pair_sources
@@ -16,6 +17,7 @@ INTERPRETATION = "original_same_uri_device_version_lab_sample_arithmetic_not_con
 MAX_RESULT_BYTES = 32768
 
 
+@scoped
 def compare_competitor_lab(*, project, actor, previous_job_id, current_job_id):
     ids = (previous_job_id, current_job_id)
     if any(type(value) is not int or not 1 <= value < 2**53 for value in ids) or ids[0] == ids[1]:

@@ -2,6 +2,15 @@ name: Exhaustive backend image checks
 
 on:
   workflow_call:
+    inputs:
+      # Release validation runs every backend test in the exact images; per-push CI (ci.yml) runs its
+      # own faster tests job and only needs the image build and checks here (D469).
+      image-tests:
+        type: boolean
+        default: true
+      save-images:
+        type: boolean
+        default: true
     outputs:
       artifact-id:
         value: ${{ jobs.build.outputs.artifact-id }}
@@ -55,6 +64,7 @@ jobs:
           bash deploy/checks/security.sh backend/.env.ci
       - name: Save only the exact checked images
         id: images
+        if: inputs.save-images
         run: |
           images=(organicseoops-backend:local organicseoops-renderer:local organicseoops-postgres:local organicseoops-proxy:local)
           # All six backend processes share the API image; Redis remains digest-pinned.
@@ -74,6 +84,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
+        if: inputs.save-images
         with:
           name: backend-images-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/backend-images.tar
@@ -87,12 +98,13 @@ jobs:
 
   tests:
     needs: build
+    if: inputs.image-tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       BACKEND_CHECK_SHARD: ${{ matrix.shard }}
       EXPECTED_ARCHIVE_SHA256: ${{ needs.build.outputs.archive-sha256 }}
@@ -116,9 +128,13 @@ jobs:
         run: |
           python3 deploy/checks/create_check_env.py backend/.env.ci
           docker compose --env-file backend/.env.ci up -d --no-build --wait --wait-timeout 180 postgres redis
+          # Throwaway CI database: skip WAL flushes (tests commit thousands of small transactions).
+          docker compose --env-file backend/.env.ci exec -T postgres sh -c "psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" \
+            -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' \
+            -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'"
           docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py test \
-            accounts config tenancy jobs providers integrations --noinput --durations 20 --timing \
-            --testrunner config.sharded_test_runner.ShardedDiscoverRunner --shard "$BACKEND_CHECK_SHARD"
+            accounts config tenancy jobs providers integrations --noinput --durations 20 --timing --parallel 2 \
+            --testrunner config.sharded_test_runner.ShardedDiscoverRunner --shards 8 --shard "$BACKEND_CHECK_SHARD"
       - name: Stop CI services even on failure
         if: always()
         run: |

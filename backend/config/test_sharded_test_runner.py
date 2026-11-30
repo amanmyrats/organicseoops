@@ -7,7 +7,7 @@ from django.test import SimpleTestCase
 from django.test.runner import DiscoverRunner
 from django.test.utils import iter_test_cases
 
-from .sharded_test_runner import FULL_LABELS, ShardedDiscoverRunner
+from .sharded_test_runner import FULL_LABELS, MAX_SHARDS, ShardedDiscoverRunner
 
 
 class ShardedRunnerTests(SimpleTestCase):
@@ -16,29 +16,50 @@ class ShardedRunnerTests(SimpleTestCase):
             "__module__": f"fixture.module{index}", "runTest": lambda self: None})()
             for index in range(8)]
 
-    def group(self, cases, shard):
+    def group(self, cases, shard, shards=2):
         with patch.object(DiscoverRunner, "build_suite", return_value=unittest.TestSuite(cases)), \
                 patch("sys.stdout", new_callable=io.StringIO):
-            return list(iter_test_cases(ShardedDiscoverRunner(shard=shard).build_suite(FULL_LABELS)))
+            return list(iter_test_cases(ShardedDiscoverRunner(shard=shard, shards=shards).build_suite(FULL_LABELS)))
 
-    def test_groups_preserve_order_modules_duplicates_and_complete_discovery(self):
+    def test_parallel_group_is_run_by_the_parallel_suite(self):
+        cases = self.cases()
+        expected = self.group(cases, 0)
+        runner = ShardedDiscoverRunner(shard=0, shards=2, parallel=2)
+        with patch.object(DiscoverRunner, "build_suite", return_value=unittest.TestSuite(cases)), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            suite = runner.build_suite(FULL_LABELS)
+        self.assertIsInstance(suite, runner.parallel_test_suite)
+        self.assertEqual(runner.parallel, 2)
+        self.assertEqual([case.id() for case in iter_test_cases(suite)], [case.id() for case in expected])
+        self.assertTrue(all(len(list(subsuite)) == 1 for subsuite in suite.subsuites))
+
+    def test_groups_preserve_order_duplicates_and_complete_discovery(self):
         cases = self.cases()
         cases.append(cases[0])
-        groups = [self.group(cases, shard) for shard in (0, 1)]
-        ids = [Counter(case.id() for case in group) for group in groups]
-        self.assertFalse(ids[0].keys() & ids[1].keys())
-        self.assertEqual(ids[0] + ids[1], Counter(case.id() for case in cases))
-        for group in groups:
-            modules = {type(case).__module__ for case in group}
-            self.assertEqual(group, [case for case in cases if type(case).__module__ in modules])
-        self.assertEqual(self.group(cases, 0), groups[0])
+        cases.append(type(cases[1])())
+        for shards in (1, 2, 3):
+            with self.subTest(shards=shards):
+                groups = [self.group(cases, shard, shards) for shard in range(shards)]
+                ids = [Counter(case.id() for case in group) for group in groups]
+                for index, one in enumerate(ids):
+                    for other in ids[index + 1:]:
+                        self.assertFalse(one.keys() & other.keys())
+                self.assertEqual(sum(ids, Counter()), Counter(case.id() for case in cases))
+                for group in groups:
+                    names = {case.id() for case in group}
+                    self.assertEqual(group, [case for case in cases if case.id() in names])
+                self.assertEqual(self.group(cases, 0, shards), groups[0])
 
     def test_invalid_group_partial_scope_and_suite_filters_deny(self):
         self.assertEqual(ShardedDiscoverRunner(shard=0, pattern="test*.py").pattern, "test*.py")
+        self.assertEqual(ShardedDiscoverRunner(shard=3, shards=4, parallel=2).parallel, 2)
         for shard in (None, True, -1, 2, "0"):
             with self.subTest(shard=shard), self.assertRaises(ValueError):
                 ShardedDiscoverRunner(shard=shard)
-        for options in ({"parallel": 2}, {"pattern": "test_subset.py"}, {"tags": ["fast"]}, {"exclude_tags": ["slow"]},
+        for shard, shards in ((0, 0), (0, MAX_SHARDS + 1), (0, True), (0, "2"), (4, 4)):
+            with self.subTest(shard=shard, shards=shards), self.assertRaises(ValueError):
+                ShardedDiscoverRunner(shard=shard, shards=shards)
+        for options in ({"pattern": "test_subset.py"}, {"tags": ["fast"]}, {"exclude_tags": ["slow"]},
                         {"test_name_patterns": ["*healthy*"]}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 ShardedDiscoverRunner(shard=0, **options)

@@ -7,6 +7,7 @@ import time
 from urllib.parse import quote, urlencode, urlsplit
 
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 from jobs.crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _read_body,
     _remaining, _resolve_public_addresses, _set_socket_timeout, _system_resolver)
 from integrations.search_console_transport import _reject_constant, _unique_object
@@ -58,6 +59,7 @@ def remote_errors(value, prefix=""):
 
 
 @sensitive_variables("token", "payload", "headers", "body")
+@boundary
 def site_api_request(api_base_url, operation, path, *, token=None, payload=None, checkpoint, before_send=None):
     if operation not in OPERATIONS:
         raise SiteApiError("invalid_request")

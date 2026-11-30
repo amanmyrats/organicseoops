@@ -1,5 +1,6 @@
 """Exact stored resolved destinations in two samples; no target or crawl authority."""
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_synthesis as synthesis
 from .competitor_comparison import _read_pair_sources
@@ -14,6 +15,7 @@ INTERPRETATION = "exact_stored_resolved_supported_destination_uris_in_two_select
 MAX_RESULT_BYTES = 32 * 1024
 
 
+@scoped
 def read_competitor_destination_inventory(*, project, actor, first_job_id, second_job_id):
     ids = (first_job_id, second_job_id)
     for key in ids:

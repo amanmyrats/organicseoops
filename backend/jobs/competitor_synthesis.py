@@ -3,6 +3,7 @@ from hashlib import sha256
 import unicodedata
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as collection
 from .competitor_comparison import _read_pair_sources, compare_competitor_roots
@@ -39,6 +40,7 @@ def _pins(ids):
         "cancellation": JobCancellation.objects.filter(job_id=key).values().first()} for key in ids}
 
 
+@scoped
 def read_competitor_synthesis_source(*, project, actor, previous_job_id, current_job_id, ai_processing_permission):
     return _read_synthesis_source(project=project, actor=actor, previous_job_id=previous_job_id,
         current_job_id=current_job_id, ai_processing_permission=ai_processing_permission,

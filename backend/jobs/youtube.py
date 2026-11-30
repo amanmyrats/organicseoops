@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 
 from tenancy.models import Project, ProjectConfiguration
 from tenancy.services import Action, require_project_action
@@ -110,6 +111,7 @@ def youtube_video_url(video_id):
 
 
 @sensitive_variables()
+@boundary
 def youtube_search_request(*, project, actor, selection, as_of, api_key, checkpoint=None,
                            resolver=_system_resolver, connection_factory=_connection_factory, clock=time.monotonic):
     current_youtube_selection(project, actor, selection)

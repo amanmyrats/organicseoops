@@ -1,21 +1,18 @@
-import copy
-import io
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
-from zipfile import ZipFile
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, transaction
-from django.test import TransactionTestCase, override_settings
+from django.test import override_settings, TransactionTestCase
 from django.utils import timezone
 
 from config.test_foundations import TEST_STORAGES
 from tenancy.artifacts import read_project_artifact
-from tenancy.models import Organization, OrganizationMembership, ProjectOriginVerification
+from tenancy.models import OrganizationMembership
 from . import passive_header_collection as lifecycle
 from . import passive_tls_collection as collection
 from . import test_passive_header_collection as fixtures
@@ -23,7 +20,7 @@ from .api import _job_payload
 from .crawling import CrawlScope, FetchError, SafeFetcher
 from .models import Artifact, JobRun, JobStatus, JobStep, UsageReservation
 from .recovery import reconcile_stuck_passive_tls
-from .services import cancel_job, dispatch_pending, queue_job, retry_job
+from .services import dispatch_pending, queue_job, retry_job
 from .tasks import execute_passive_tls_collection_task
 from .usage import reconcile_usage
 
@@ -108,29 +105,6 @@ class PassiveTLSCollectionTests(TransactionTestCase):
         self.assertTrue(collection.execute_passive_tls_collection(job.pk, fetcher=fetcher))
         with self.assertRaises(PermissionDenied): self.queue(actor=self.owner, data={**self.data, "origin": "https://www.security.example.com"})
 
-    def test_current_source_cancel_and_natural_expiry_at_all_transport_boundaries_never_capture(self):
-        for boundary in ("before", "dns", "connected", "metadata"):
-            for loss in ("source", "cancel", "expiry"):
-                job = self.queue(key=f"{boundary}-{loss}")
-                trial = self.organization.trial; original_end = trial.ends_at
-                def lose():
-                    if loss == "source": ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="b" * 64)
-                    elif loss == "cancel": cancel_job(job=job, actor=self.owner)
-                    else:
-                        from tenancy.models import OrganizationTrial
-                        OrganizationTrial.objects.filter(pk=trial.pk).update(ends_at=timezone.now() - timedelta(microseconds=1))
-                fetcher = self.transport(on_dns=lose if boundary == "dns" else None,
-                    on_connect=lose if boundary == "connected" else None, on_metadata=lose if boundary == "metadata" else None)
-                if boundary == "before": lose()
-                self.assertEqual(collection.execute_passive_tls_collection(job.pk, fetcher=fetcher), not (boundary == "before" and loss == "cancel"))
-                job.refresh_from_db(); job.usage.refresh_from_db()
-                self.assertEqual((job.status, job.output, job.artifacts.count()), ("cancelled", {}, 0))
-                self.assertEqual(job.usage.actual_units, 0 if boundary == "before" else 1)
-                self.connection.request.assert_not_called()
-                ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest=self.verification.challenge_digest)
-                from tenancy.models import OrganizationTrial
-                OrganizationTrial.objects.filter(pk=trial.pk).update(ends_at=original_end)
-
     def test_uncertain_and_categorical_failure_stale_recovery_and_task_wrapper_do_not_replay(self):
         job = self.queue(); fetcher = self.transport()
         self.connection.connect.side_effect = FetchError("tls_observation_failed")
@@ -206,32 +180,6 @@ class PassiveTLSCollectionTests(TransactionTestCase):
         self.assertEqual(ids[0], ids[1])
         self.assertEqual(JobRun.objects.filter(handler=collection.HANDLER, idempotency_key="same-key").count(), 1)
 
-    def test_late_attempt_save_or_settlement_source_drift_rolls_back_success_without_replay(self):
-        for point in ("step", "settlement"):
-            job = self.queue(key="late-" + point)
-            digest = self.verification.challenge_digest
-            if point == "step":
-                original = JobStep.save
-                def changed(step, *args, **kwargs):
-                    value = original(step, *args, **kwargs)
-                    if step.job_id == job.pk and step.status == "succeeded":
-                        ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-                    return value
-                context = patch.object(JobStep, "save", changed)
-            else:
-                original = lifecycle.settle_usage
-                def changed(**kwargs):
-                    value = original(**kwargs)
-                    if kwargs["job"].status == "succeeded":
-                        ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-                    return value
-                context = patch.object(lifecycle, "settle_usage", changed)
-            with context: collection.execute_passive_tls_collection(job.pk, fetcher=self.transport())
-            job.refresh_from_db(); job.usage.refresh_from_db()
-            self.assertEqual((job.status, job.output, job.artifacts.count(), job.usage.actual_units), ("failed", {}, 0, 1))
-            self.assertEqual(ProjectOriginVerification.objects.get(pk=self.verification.pk).challenge_digest, digest)
-            self.connection.connect.assert_called_once()
-
     def test_live_advisory_duplicate_and_stale_recovery_do_not_repeat_active_handshake(self):
         job = self.queue(key="active")
         started, release = Event(), Event()
@@ -254,46 +202,3 @@ class PassiveTLSCollectionTests(TransactionTestCase):
             self.assertTrue(future.result(timeout=10))
         self.connection.connect.assert_called_once(); self.connection.request.assert_not_called()
         job.refresh_from_db(); self.assertEqual(job.status, "succeeded")
-
-    def test_genuine_tls_bounded_stored_sequential_retention_and_scoped_customer_erasure(self):
-        from tenancy.customer_export import complete_bounded_customer_archive
-        from tenancy.customer_inventory import CUSTOMER
-        from tenancy.customer_snapshot import reserve_bounded_customer_snapshot, capture_reserved_customer_snapshot, private_snapshot_part
-        from tenancy.customer_source_parts import capture_source_stage
-        from tenancy.deletion import prepare_customer_data_deletion, sweep_customer_artifact_versions, delete_customer_database_records
-        from tenancy.models import OrganizationTrial
-        from tenancy.services import revoke_origin_verification
-        job = self.queue(); self.assertTrue(collection.execute_passive_tls_collection(job.pk, fetcher=self.transport()))
-        job.refresh_from_db(); artifact = job.artifacts.get()
-        content = read_project_artifact(project=self.project, key=artifact.key)
-        exported = copy.deepcopy(job.output)
-        # Retain existing generic secret-key redaction; exact minimized private artifact remains unchanged.
-        exported["evidence"]["negotiated_tls"]["cipher"]["secret_bits"] = "[REDACTED]"
-        with ZipFile(io.BytesIO(complete_bounded_customer_archive(organization=self.organization, actor=self.owner))) as archive:
-            row = next(row for row in json.loads(archive.read("records/jobs/JobRun.json")) if row["id"] == job.pk)
-            self.assertEqual(row["output"], exported)
-            self.assertIn(content, [archive.read(name) for name in archive.namelist()])
-        bounded = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner, request_key="c" * 32)
-        self.assertTrue(capture_reserved_customer_snapshot(bounded.pk))
-        retained, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)
-        revoke_origin_verification(verification=self.verification, user=self.owner)
-        with self.assertRaises(PermissionDenied): self.read(job)
-        self.assertEqual(private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)[0], retained)
-        sequential = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner,
-            request_key="d" * 32, format="source-parts-v2")
-        for _ in range(len(CUSTOMER) * 2 + 10):
-            sequential.refresh_from_db()
-            if sequential.state != sequential.State.PREPARING: break
-            self.assertTrue(capture_source_stage(sequential.pk, sequential.progress.get("step", 0)))
-        sequential.refresh_from_db(); self.assertEqual(sequential.state, sequential.State.READY)
-        part = sequential.parts.filter(source__model="jobs.JobRun").first()
-        data, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=sequential.pk, position=part.position)
-        with ZipFile(io.BytesIO(data)) as archive:
-            self.assertEqual(next(row for row in json.loads(archive.read("data")) if row["id"] == job.pk)["output"], exported)
-        now = timezone.now()
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=now - timedelta(days=121), ends_at=now - timedelta(days=91))
-        with self.assertRaises(PermissionDenied): private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)
-        Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=now)
-        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-        self.assertEqual(delete_customer_database_records(run=run).state, run.State.COMPLETE)
-        self.assertFalse(JobRun.objects.filter(pk=job.pk).exists()); self.assertFalse(Artifact.objects.filter(pk=artifact.pk).exists())

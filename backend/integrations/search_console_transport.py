@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+from config.read_scope import boundary
 
 from jobs.crawling import (
     FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _host_header, _read_body,
@@ -168,6 +169,7 @@ def google_url_inspection(*, connection, inspection_url, access_token, resolver=
                              body=body, host=INSPECTION_HOST)
 
 
+@boundary
 def _google_json(path, *, access_token, limit, resolver, connection_factory, clock, timeout, body=None, host=HOST):
     _credential(access_token)
     if type(timeout) not in {int, float} or not 1 <= timeout <= 30 or host not in {

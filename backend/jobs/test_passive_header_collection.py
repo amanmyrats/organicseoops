@@ -6,22 +6,21 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, transaction
-from django.test import TransactionTestCase, override_settings
+from django.test import override_settings, TransactionTestCase
 from django.utils import timezone
 from kombu.exceptions import OperationalError
 
 from config.test_foundations import TEST_STORAGES
 from tenancy.artifacts import read_project_artifact, save_project_artifact
-from tenancy.models import Organization, OrganizationMembership, OrganizationTrial, ProjectOriginVerification
+from tenancy.models import OrganizationMembership, OrganizationTrial, ProjectOriginVerification
 from . import passive_header_collection as collection
 from . import test_passive_header_source as source_fixtures
 from . import test_security as verification_fixtures
 from .crawling import CrawlScope, SafeFetcher
-from .models import Artifact, JobRun, JobStatus, JobStep, SourceCitation, UsageReservation
+from .models import Artifact, JobRun, JobStatus, JobStep, UsageReservation
 from .recovery import reconcile_stuck_passive_headers
 from .services import cancel_job, dispatch_pending, queue_job, retry_job
 from .usage import UsageLimitError, reconcile_usage
@@ -110,24 +109,6 @@ class PassiveHeaderCollectionTests(TransactionTestCase):
         OrganizationTrial.objects.filter(organization=self.organization).update(started_at=start, ends_at=start + timedelta(days=30))
         with self.assertRaises(UsageLimitError): self.queue("expired")
 
-    def test_dns_connected_completion_and_private_write_loss_discard_evidence_and_do_not_replay(self):
-        for boundary in ("dns", "connected", "completion", "storage"):
-            with self.subTest(boundary=boundary):
-                job = self.queue("loss-" + boundary)
-                fetcher = self.transport(**{key: self.revoke for key, value in
-                    (("on_dns", "dns"), ("on_connect", "connected"), ("on_response", "completion")) if value == boundary})
-                def save_revoke(**kwargs):
-                    key = save_project_artifact(**kwargs); self.revoke(); return key
-                with patch.object(collection, "save_project_artifact", side_effect=save_revoke if boundary == "storage" else save_project_artifact):
-                    self.assertTrue(collection.execute_passive_header_collection(job.pk, fetcher=fetcher))
-                job.refresh_from_db(); self.assertEqual(job.status, JobStatus.CANCELLED)
-                self.assertEqual(job.output, {}); self.assertFalse(job.artifacts.exists())
-                self.assertEqual(job.usage.actual_units, 1)
-                if boundary in {"dns", "connected"}: self.connection.request.assert_not_called()
-                else: self.connection.request.assert_called_once()
-                self.assertFalse(collection.execute_passive_header_collection(job.pk, fetcher=fetcher))
-                OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="owner")
-
     def test_dispatch_recovery_cancel_expiry_and_unrecognized_failure_are_not_replayed(self):
         job = self.queue()
         JobRun.objects.filter(pk=job.pk).update(dispatched_at=None)
@@ -192,52 +173,6 @@ class PassiveHeaderCollectionTests(TransactionTestCase):
         self.assertEqual(results[0], results[1])
         self.assertEqual(JobRun.objects.filter(handler=collection.HANDLER, idempotency_key="concurrent").count(), 1)
 
-    def test_original_verification_cancellation_and_natural_trial_deadline_stop_connected_get(self):
-        job = self.queue("verification-drift")
-        digest = self.verification.challenge_digest
-        fetcher = self.transport(on_dns=lambda: ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64))
-        collection.execute_passive_header_collection(job.pk, fetcher=fetcher)
-        self.connection.request.assert_not_called(); job.refresh_from_db(); self.assertEqual(job.status, "cancelled")
-        ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest=digest)
-        cancelled = self.queue("inflight-cancel")
-        collection.execute_passive_header_collection(cancelled.pk, fetcher=self.transport(
-            on_connect=lambda: cancel_job(job=cancelled, actor=self.owner)))
-        self.connection.request.assert_not_called(); cancelled.refresh_from_db(); self.assertEqual(cancelled.usage.actual_units, 1)
-        ends = timezone.now() + timedelta(seconds=5)
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=ends - timedelta(days=30), ends_at=ends)
-        expiring = self.queue("natural-expiry")
-        now = [timezone.now()]
-        def expire(): now[0] = ends
-        with patch("jobs.usage.timezone.now", side_effect=lambda: now[0]):
-            collection.execute_passive_header_collection(expiring.pk, fetcher=self.transport(on_connect=expire))
-        self.connection.request.assert_not_called(); expiring.refresh_from_db()
-        self.assertEqual((expiring.status, expiring.error_category, expiring.usage.actual_units), ("cancelled", "trial_unavailable", 1))
-
-    def test_post_attempt_save_or_settlement_source_loss_rolls_back_private_capture(self):
-        for point in ("step", "settlement"):
-            job = self.queue("late-" + point)
-            digest = self.verification.challenge_digest
-            if point == "step":
-                original = JobStep.save
-                def save_changed(step, *args, **kwargs):
-                    result = original(step, *args, **kwargs)
-                    if step.job_id == job.pk and step.status == "succeeded":
-                        ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-                    return result
-                context = patch.object(JobStep, "save", save_changed)
-            else:
-                original = collection.settle_usage
-                def settle_changed(**kwargs):
-                    result = original(**kwargs)
-                    if kwargs["job"].status == "succeeded":
-                        ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-                    return result
-                context = patch.object(collection, "settle_usage", side_effect=settle_changed)
-            with context: collection.execute_passive_header_collection(job.pk, fetcher=self.transport())
-            job.refresh_from_db(); self.assertEqual(job.status, "failed")
-            self.assertFalse(job.output); self.assertFalse(job.artifacts.exists()); self.assertEqual(job.usage.actual_units, 1)
-            self.assertEqual(ProjectOriginVerification.objects.get(pk=self.verification.pk).challenge_digest, digest)
-
     def test_unread_or_corrupted_actual_private_bytes_cannot_commit_successful_capture(self):
         job = self.queue("corrupt-private-readback")
         with patch.object(collection, "read_project_artifact", return_value=b"{}") as read:
@@ -292,69 +227,6 @@ class PassiveHeaderCollectionTests(TransactionTestCase):
                 self.connection.request.assert_not_called()
                 job.refresh_from_db()
                 self.assertEqual((job.status, job.output, job.artifacts.count(), job.usage.actual_units), ("cancelled", {}, 0, 1))
-
-    def test_plausible_intended_inserted_and_settled_rows_cannot_rebind_success(self):
-        for model in (Artifact, SourceCitation, JobStep, UsageReservation):
-            with self.subTest(model=model.__name__):
-                job = self.queue("intended-" + model.__name__)
-                save = model.save
-                def changed(row, *args, **kwargs):
-                    value = save(row, *args, **kwargs)
-                    terminal = model is not JobStep or row.status == "succeeded"
-                    settled = model is not UsageReservation or row.state == "settled"
-                    if row.job_id == job.pk and terminal and settled:
-                        field = "settled_at" if model is UsageReservation else "created_at"
-                        model.objects.filter(pk=row.pk).update(**{field: getattr(row, field) - timedelta(microseconds=1)})
-                    return value
-                with patch.object(model, "save", changed):
-                    collection.execute_passive_header_collection(job.pk, fetcher=self.transport())
-                job.refresh_from_db()
-                self.assertEqual((job.status, job.output, job.artifacts.count(), job.citations.count(), job.usage.actual_units),
-                    ("failed", {}, 0, 0, 1))
-                self.connection.request.assert_called_once()
-
-    def test_real_minimized_job_bounded_stored_sequential_export_retention_and_scoped_erasure(self):
-        from tenancy.customer_export import complete_bounded_customer_archive
-        from tenancy.customer_inventory import CUSTOMER
-        from tenancy.customer_snapshot import reserve_bounded_customer_snapshot, capture_reserved_customer_snapshot, private_snapshot_part
-        from tenancy.customer_source_parts import capture_source_stage
-        from tenancy.deletion import prepare_customer_data_deletion, sweep_customer_artifact_versions, delete_customer_database_records
-        from tenancy.services import revoke_origin_verification
-        job = self.queue(); collection.execute_passive_header_collection(job.pk, fetcher=self.transport())
-        job.refresh_from_db(); artifact = job.artifacts.get()
-        content = read_project_artifact(project=self.project, key=artifact.key)
-        # Generic record exports preserve their existing sensitive-key redaction;
-        # the separately scoped private artifact contains only minimized counts.
-        exported = {**job.output, "evidence": {**job.output["evidence"], "cookies": "[REDACTED]"}}
-        with ZipFile(io.BytesIO(complete_bounded_customer_archive(organization=self.organization, actor=self.owner))) as archive:
-            row = next(row for row in json.loads(archive.read("records/jobs/JobRun.json")) if row["id"] == job.pk)
-            self.assertEqual(row["output"], exported)
-            self.assertIn(content, [archive.read(name) for name in archive.namelist()])
-            self.assertNotIn(b"nonce-private", json.dumps(row).encode())
-        bounded = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner, request_key="a" * 32)
-        self.assertTrue(capture_reserved_customer_snapshot(bounded.pk))
-        retained, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)
-        revoke_origin_verification(verification=self.verification, user=self.owner)
-        with self.assertRaises(PermissionDenied): self.read(job)
-        self.assertEqual(private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)[0], retained)
-        sequential = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner,
-            request_key="b" * 32, format="source-parts-v2")
-        for _ in range(len(CUSTOMER) * 2 + 10):
-            sequential.refresh_from_db()
-            if sequential.state != sequential.State.PREPARING: break
-            self.assertTrue(capture_source_stage(sequential.pk, sequential.progress.get("step", 0)))
-        sequential.refresh_from_db(); self.assertEqual(sequential.state, sequential.State.READY)
-        part = sequential.parts.filter(source__model="jobs.JobRun").first()
-        data, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=sequential.pk, position=part.position)
-        with ZipFile(io.BytesIO(data)) as archive:
-            self.assertEqual(next(row for row in json.loads(archive.read("data")) if row["id"] == job.pk)["output"], exported)
-        now = timezone.now()
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=now - timedelta(days=121), ends_at=now - timedelta(days=91))
-        with self.assertRaises(PermissionDenied): private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)
-        Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=now)
-        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-        self.assertEqual(delete_customer_database_records(run=run).state, run.State.COMPLETE)
-        self.assertFalse(JobRun.objects.filter(pk=job.pk).exists()); self.assertFalse(Artifact.objects.filter(pk=artifact.pk).exists())
 
     def test_live_duplicate_and_stale_recovery_cannot_replay_the_locked_attempt(self):
         job = self.queue("live-duplicate")

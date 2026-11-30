@@ -7,6 +7,7 @@ import re
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from config.read_scope import actor_key, reuse, scoped
 
 from config.artifacts import ArtifactNotFound, ArtifactStorageError, ArtifactValidationError
 from integrations.google_tokens import GoogleTokenError, _reject_constant, _unique_object
@@ -41,11 +42,15 @@ def validate_input(data):
     return dict(data)
 
 
+@scoped
 def selection_snapshot(project, actor, data):
     data = validate_input(data)
     method = data.get("collection_method", COLLECTION_METHOD)
-    return {"binding": static_link_source_authority(project=project, actor=actor,
-                link_review_id=data["link_review_id"], source_collection_permission=data["source_collection_permission"]),
+    # Inside one scoped service call the binding is read once; see config.read_scope.
+    binding = reuse(("authority-static-binding", project.pk, project.organization_id, actor_key(actor), data),
+        lambda: static_link_source_authority(project=project, actor=actor, link_review_id=data["link_review_id"],
+            source_collection_permission=data["source_collection_permission"]))
+    return {"binding": binding,
             "method": method, "parser_method": REFERENCE_METHOD if method == REFERENCE_COLLECTION_METHOD else METHOD}
 
 
@@ -134,6 +139,7 @@ def validate_result(data, binding, *, collection_method=COLLECTION_METHOD):
     return data
 
 
+@scoped
 def validate_job(job, *, current=False):
     data = validate_input(job.input_snapshot)
     config = job.config_snapshot
@@ -158,6 +164,7 @@ def validate_job(job, *, current=False):
         raise PermissionDenied
 
 
+@scoped
 def queue_static_link_collection(*, project, actor, data, idempotency_key):
     from .services import queue_job
     data = validate_input(data)
@@ -169,6 +176,7 @@ def queue_static_link_collection(*, project, actor, data, idempotency_key):
                          config_snapshot=config, idempotency_key=idempotency_key)
 
 
+@scoped
 def _denial(job):
     if JobCancellation.objects.filter(job=job).exists():
         return "cancel_requested"
@@ -282,6 +290,7 @@ def _execute(job_id, *, fetcher):
     return _finish(job_id, result=result, error=result.get("error_category", ""))
 
 
+@scoped
 def read_static_link_observation(*, project, actor, job_id):
     """Current-use readback; historical owner exports remain under D098's separate retained path."""
     require_project_action(project=project, user=actor, action=Action.MANAGE_PROJECT)
@@ -332,6 +341,7 @@ def _complete_static_coverage(evidence):
         and not any(link["anchor_text_truncated"] or link["rel_truncated"] for link in evidence["matching_links"]))
 
 
+@scoped
 def read_static_destination_candidate(*, project, actor, static_job_id):
     """One saved static observation and its genuine dated destination; no current broken-link claim."""
     from .authority_links import own_target_crawl_evidence
@@ -375,6 +385,7 @@ def read_static_destination_candidate(*, project, actor, static_job_id):
         "interpretation": "separately_dated_static_target_and_own_http_candidate_not_current_broken_inbound_browser_or_causal_proof"}
 
 
+@scoped
 def compare_static_link_observations(*, project, actor, previous_job_id, current_job_id):
     """Compare genuine dated same-source observations; absence is not verified link loss."""
     if (any(type(value) is not int or not 1 <= value < 2**53 for value in (previous_job_id, current_job_id))
@@ -422,6 +433,7 @@ def compare_static_link_observations(*, project, actor, previous_job_id, current
         "interpretation": "dated_selected_static_document_candidate_not_browser_or_whole_site_or_verified_link_loss_or_causal_proof"}
 
 
+@scoped
 def current_mention_review(*, project, actor, prospect_review_id):
     from .authority import require_current_prospect
     if type(prospect_review_id) is not int or not 1 <= prospect_review_id < 2**53:
@@ -470,6 +482,7 @@ def mention_selection(row):
         "mention_basis": "human_selected_quote_in_normalized_bounded_research_text_not_browser_verification"}
 
 
+@scoped
 def read_static_mention_candidate(*, project, actor, prospect_review_id, static_job_id):
     """D134 byte-equivalent existing documents; human mention judgment stays human."""
     if any(type(value) is not int or not 1 <= value < 2**53 for value in (prospect_review_id, static_job_id)):

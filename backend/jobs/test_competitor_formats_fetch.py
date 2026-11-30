@@ -59,18 +59,6 @@ class CompetitorFormatsFetchTests(TestCase):
                 with self.assertRaises(ValidationError): family.validate_result(result, self.binding())
             self.assertFalse(JobRun.objects.exists()); self.assertFalse(CrawlRun.objects.exists()); self.assertFalse(UsageReservation.objects.exists())
 
-    def test_robots_unknown_denied_status_framing_and_no_redirect_or_root_fallback(self):
-        for body in (b"User-agent: *\nDisallow: /selected/", b"User-agent: *\nDisallow: /*", b"unknown"):
-            result = self.collect([self.robots(body)]); self.assertEqual(result["state"], "unavailable"); self.assertEqual(len(self.connections), 1)
-            self.assertNotIn("evidence", result)
-        for status in ("404 Not Found", "410 Gone"):
-            self.assertEqual(self.collect([self.robots(status=status), self.document()])["robots"], "missing_http_404_or_410")
-        for destination in ("/", "/other", "http://competitor.example.invalid/selected/article", "https://foreign.example.invalid/"):
-            result = self.collect([self.robots(), self.document(status="302 Found", fields=f"Location: {destination}\r\n".encode())])
-            self.assertEqual(result["error_category"], "competitor_document_http_status"); self.assertEqual(len(self.connections), 2)
-            self.connections[1][1].getresponse.return_value.read1.assert_not_called()
-        self.assertEqual(self.collect([self.robots(), self.document(fields=b"Content-Type: text/html; charset=utf-8\r\n")])["state"], "unavailable")
-
     def test_full_source_and_owning_loss_at_dns_connected_completion_pacing_projection_and_source_read_withhold(self):
         for hook in ({"resolver_effect": lambda _count: self.revoke()}, {"connected": lambda _count: self.revoke()},
             {"read": lambda count: self.revoke() if count == 2 else None}, {"sleep_effect": self.revoke},

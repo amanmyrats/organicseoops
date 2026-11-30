@@ -20,6 +20,8 @@ from xml.etree import ElementTree
 
 from django.core.exceptions import ValidationError
 
+from config.read_scope import boundary
+
 from tenancy.models import normalize_origin
 
 
@@ -320,6 +322,7 @@ class SafeFetcher:
         self.connection_factory = connection_factory
         self.clock = clock
 
+    @boundary
     def observe_tls(self, origin, *, before_request, before_send, deadline=None):
         """One protected handshake only; HTTP and raw peer identities never leave this path."""
         from .passive_certificate import observe_peer_certificate_dates
@@ -369,6 +372,7 @@ class SafeFetcher:
         finally:
             connection.close()
 
+    @boundary
     def fetch(self, url, *, request_headers=None, before_request=None, before_send=None, deadline=None,
               observe_headers=False, observe_resources=False, observe_redirects=False, observe_http_redirects=False,
               static_document_type=None, redirect_chain_selection=None):

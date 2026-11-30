@@ -2,6 +2,7 @@
 from urllib.parse import urlsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as collection, competitor_synthesis as synthesis
 from . import competitor_synthesis_job as original, competitor_topics_job as topics
@@ -14,6 +15,7 @@ INTERPRETATION = "exact_original_unverified_ai_label_matches_and_unmatched_indic
 MAX_RESULT_BYTES = 100 * 1024
 
 
+@scoped
 def compare_competitor_topic_labels(*, project, actor, first_job_id, second_job_id):
     ids = (first_job_id, second_job_id)
     for key in ids:

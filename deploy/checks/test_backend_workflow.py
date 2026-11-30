@@ -69,12 +69,14 @@ class BackendWorkflowTests(unittest.TestCase):
             self.assertIn(path, WORKFLOW[True]["push"]["paths"])
         tests = CHECKS["jobs"]["tests"]
         self.assertEqual(tests["needs"], "build")
-        self.assertEqual(tests["strategy"], {"fail-fast": False, "matrix": {"shard": [0, 1]}})
-        self.assertEqual(tests["timeout-minutes"], 360)
+        self.assertEqual(tests["strategy"], {"fail-fast": False, "matrix": {"shard": list(range(8))}})
+        self.assertEqual(tests["timeout-minutes"], 45)
         run = next(step["run"] for step in tests["steps"] if step.get("name", "").startswith("Discover all"))
         self.assertIn("accounts config tenancy jobs providers integrations --noinput", run)
         self.assertIn("--testrunner config.sharded_test_runner.ShardedDiscoverRunner", run)
-        self.assertIn('--shard "$BACKEND_CHECK_SHARD"', run)
+        self.assertIn('--shards 8 --shard "$BACKEND_CHECK_SHARD"', run)
+        self.assertIn("--parallel 2", run)
+        self.assertIn("ALTER SYSTEM SET fsync = off", run)
         self.assertIn("--no-build", run)
         for workflow in (CHECKS, WORKFLOW):
             for job in workflow["jobs"].values():
@@ -97,6 +99,31 @@ class BackendWorkflowTests(unittest.TestCase):
         upload = next(step for step in CHECKS["jobs"]["build"]["steps"] if step.get("id") == "upload")
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/backend-images.tar")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        # Release validation keeps every test in the exact images; only per-push CI opts out.
+        self.assertNotIn("with", jobs["validation"])
+        self.assertEqual(CHECKS[True]["workflow_call"]["inputs"]["image-tests"]["default"], True)
+        self.assertEqual(CHECKS[True]["workflow_call"]["inputs"]["save-images"]["default"], True)
+        self.assertEqual(tests["if"], "inputs.image-tests")
+        self.assertEqual(upload["if"], "inputs.save-images")
+
+    def test_per_push_backend_tests_run_beside_the_image_checks(self):
+        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(ci["jobs"]["backend"]["with"], {"image-tests": False, "save-images": False})
+        native = ci["jobs"]["backend-tests"]
+        self.assertNotIn("needs", native)
+        self.assertEqual(native["strategy"], {"fail-fast": False, "matrix": {"shard": list(range(12))}})
+        self.assertEqual(native["steps"][-1]["run"], "bash deploy/checks/native_backend_tests.sh 12")
+        dockerfile = (ROOT / "deploy/postgres/Dockerfile").read_text()
+        self.assertIn("FROM " + native["services"]["postgres"]["image"] + "\n", dockerfile)
+        self.assertIn("image: " + native["services"]["redis"]["image"], (ROOT / "compose.yaml").read_text())
+        self.assertIn("python:" + native["steps"][1]["with"]["python-version"] + "-alpine",
+                      (ROOT / "backend/Dockerfile").read_text())
+        script = (ROOT / "deploy/checks/native_backend_tests.sh").read_text()
+        for phrase in ('["services"]["api"]["environment"]', "--parallel 2",
+                       "--testrunner config.sharded_test_runner.ShardedDiscoverRunner",
+                       '--shards "$groups" --shard "$BACKEND_CHECK_SHARD"', "ALTER SYSTEM SET fsync = off",
+                       "accounts config tenancy jobs providers integrations --noinput"):
+            self.assertIn(phrase, script)
 
     def test_archive_corruption_and_loaded_identity_fail_before_publish(self):
         load_steps = [next(step for step in steps if step.get("name") == "Verify and load exact checked images")

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 
 from integrations.search_console_transport import _reject_constant, _unique_object
 
@@ -45,6 +46,7 @@ def outcome(status):
 
 
 @sensitive_variables("secret", "headers")
+@boundary
 def post_webhook(url, body, *, secret, delivery_id, checkpoint, before_send):
     """Returns (state, status_class, error). Raises SendToError for anything that is not an HTTP status."""
     url = normalize_webhook_url(url)
@@ -134,6 +136,7 @@ def create_trello_card(*, credentials, list_id, name, desc, checkpoint, before_s
 
 
 @sensitive_variables("authorization", "headers")
+@boundary
 def _post_task_json(host, path, body, *, authorization, success, refusals, checkpoint, before_send):
     """One JSON POST to a pinned task-tool host (public addresses only, no redirects, 15 s, ≤64 KiB JSON answer).
 

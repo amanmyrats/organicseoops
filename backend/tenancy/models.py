@@ -1,5 +1,6 @@
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
@@ -7,7 +8,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator, URLValidator
-from django.db import models
+from django.db import connections, models, router
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -883,7 +884,7 @@ def retained_content_window(*, organization_prefix="", now=None):
 
 
 class ProjectQuerySet(models.QuerySet):
-    def for_user(self, user):
+    def for_user(self, user, *, now=None):
         if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
             return self.none()
         memberships = OrganizationMembership.objects.filter(
@@ -897,7 +898,7 @@ class ProjectQuerySet(models.QuerySet):
             organization_membership__user_id=user.pk,
         )
         return self.filter(organization__is_suspended=False, organization__closed_at__isnull=True).filter(
-            retained_content_window(organization_prefix="organization__")
+            retained_content_window(organization_prefix="organization__", now=now)
         ).annotate(
             _has_organization_access=Exists(memberships),
             _is_organization_owner=Exists(owner_memberships),
@@ -951,6 +952,64 @@ class Project(models.Model):
         self._meta.get_field("name").clean(self.name, self)
         self.clean()
         return super().save(*args, **kwargs)
+
+
+
+_VISIBLE_PROJECT_SQL = {}
+
+
+def _visible_project_sql(using, values):
+    user = SimpleNamespace(pk=values["user"], is_authenticated=True, is_active=True)
+    queryset = Project.objects.for_user(user, now=values["now"]).filter(
+        pk=values["project"], organization_id=values["organization"])
+    return queryset.query.exists().get_compiler(using=using).as_sql()
+
+
+def _visible_project_template(using):
+    """for_user's single-project existence query, compiled once per database and paddle environment.
+
+    Building and compiling that query took ~8 ms per permission check. Two compilations with
+    different sentinel values must give the same SQL and differ only at those values; otherwise
+    the template is refused and callers use the ORM query.
+    """
+    key = (using, settings.PADDLE_ENVIRONMENT)
+    if key not in _VISIBLE_PROJECT_SQL:
+        samples = [{"user": 1_000_000_007 + n, "project": 2_000_000_011 + n, "organization": 3_000_000_019 + n,
+                    "now": datetime(2001 + n, 2, 3, 4, 5, 6, 7, tzinfo=dt_timezone.utc)} for n in (0, 1)]
+        for sample in samples:
+            sample["cutoff"] = sample["now"] - timedelta(days=90)
+        (sql, first), (other_sql, second) = (_visible_project_sql(using, sample) for sample in samples)
+        slots = []
+        for one, two in zip(first, second):
+            names = [name for name in samples[0] if one == samples[0][name] and two == samples[1][name]]
+            if one == two and not any(one == value for sample in samples for value in sample.values()):
+                slots.append((None, one))
+            elif len(names) == 1:
+                slots.append((names[0], None))
+            else:
+                slots = None
+                break
+        exact = slots is not None and sql == other_sql and len(first) == len(second) and {
+            name for name, _ in slots if name} == set(samples[0])
+        _VISIBLE_PROJECT_SQL[key] = (sql, tuple(slots)) if exact else None
+    return _VISIBLE_PROJECT_SQL[key]
+
+
+def project_visible_to(user, *, project_id, organization_id):
+    """Project.objects.for_user(user).filter(pk=..., organization_id=...).exists(), without rebuilding it."""
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return False
+    using = router.db_for_read(Project)
+    template = _visible_project_template(using)
+    if template is None:
+        return Project.objects.for_user(user).filter(pk=project_id, organization_id=organization_id).exists()
+    now = timezone.now()
+    values = {"user": user.pk, "project": project_id, "organization": organization_id,
+              "now": now, "cutoff": now - timedelta(days=90)}
+    sql, slots = template
+    with connections[using].cursor() as cursor:
+        cursor.execute(sql, [value if name is None else values[name] for name, value in slots])
+        return cursor.fetchone() is not None
 
 
 def _string_list(value, label, *, limit=50, item_limit=240):

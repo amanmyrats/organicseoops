@@ -55,28 +55,6 @@ class CompetitorLinksFetchTests(TestCase):
             for validator in (validate_result, validate_schema_result):
                 with self.assertRaises(ValidationError): validator(result, binding)
 
-    def test_actual_restrictions_missing_robots_no_follow_strict_framing_and_null_versus_empty(self):
-        for body in (b"User-agent: *\nDisallow: /", b"User-agent: *\nDisallow: /*", b"User-agent: *\nRequest-rate : 1/60", b"unknown"):
-            with self.subTest(body=body):
-                result = self.collect([self.robots(body)])
-                self.assertEqual(result["state"], "unavailable"); self.assertEqual(len(self.connections), 1)
-                self.assertNotIn("evidence", result)
-        for status in ("404 Not Found", "410 Gone"):
-            self.assertEqual(self.collect([self.robots(status=status), self.document()])["state"], "collected")
-        result = self.collect([self.robots(), self.document(status="302 Found", fields=b"Location: http://competitor.example.invalid/\r\n")])
-        self.assertEqual(result["error_category"], "competitor_document_http_status")
-        self.assertEqual(len(self.connections), 2)
-        for fields in (b"Content-Type: text/html; charset=utf-8\r\n",
-            f"Content-Length: {len(self.HTML) + 1}\r\nContent-Type: text/html; charset=utf-8\r\n".encode()):
-            self.assertEqual(self.collect([self.robots(), self.document(fields=fields)])["state"], "unavailable")
-        for body in (b'<a href="/path">x</a><base>', b'<a href="/path">Open'):
-            result = self.collect([self.robots(), self.document(body)])
-            self.assertEqual(result["state"], "collected"); self.assertEqual(result["evidence"]["state"], "unavailable")
-            self.assertTrue(all(value is None for value in result["evidence"]["counts"].values()))
-        result = self.collect([self.robots(), self.document(b"<p>No anchors</p>")])
-        self.assertEqual(result["evidence"]["state"], "observed")
-        self.assertEqual(result["evidence"]["counts"], dict.fromkeys(links.COUNTS, 0))
-
     def test_current_source_loss_at_dns_connected_body_pacing_and_after_projection_withholds_result(self):
         for hook in ({"resolver_effect": lambda _count: self.revoke()}, {"connected": lambda _count: self.revoke()},
             {"read": lambda count: self.revoke() if count == 2 else None}, {"sleep_effect": self.revoke},

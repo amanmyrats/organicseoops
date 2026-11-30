@@ -5,6 +5,7 @@ from hashlib import sha256
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from tenancy.models import Organization, Project
 from tenancy.support_requests import _safe_id
@@ -99,6 +100,7 @@ def _final_source(project, actor, job_id, original, report, rows):
     lifecycle._read_source(job, project, actor)
 
 
+@scoped
 def record_redirect_chain_findings(*, project, actor, job_id):
     _safe_id(job_id)
     with transaction.atomic():
@@ -123,6 +125,7 @@ def record_redirect_chain_findings(*, project, actor, job_id):
         return saved
 
 
+@scoped
 def current_redirect_chain_findings(*, project, actor, job_id):
     """Current private facts; retained CUSTOMER export has independent owner authority."""
     _safe_id(job_id)

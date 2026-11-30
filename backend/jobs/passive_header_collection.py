@@ -9,6 +9,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from config.artifacts import ArtifactNotFound, ArtifactStorageError, ArtifactValidationError
+from config.read_scope import actor_key, reuse, scoped
 from integrations.google_tokens import GoogleTokenError, _reject_constant, _unique_object
 from tenancy.artifacts import delete_project_artifact, read_project_artifact, save_project_artifact
 from tenancy.customer_artifact_barrier import project_artifact_barrier
@@ -71,7 +72,9 @@ def result_byte_limit(handler):
 
 def selection_snapshot(project, actor, data, *, handler=HANDLER):
     method, _stage, source, _input, _result, _target = _collection_contract(handler)
-    return {"method": method, "binding": source(project=project, actor=actor, data=data)}
+    # Inside one scoped service call the fenced binding is read once; see config.read_scope.
+    return reuse(("passive-binding", handler, project.pk, project.organization_id, actor_key(actor), data),
+        lambda: {"method": method, "binding": source(project=project, actor=actor, data=data)})
 
 
 def _date(value):
@@ -114,6 +117,7 @@ def validate_result(result, binding):
     return result
 
 
+@scoped
 def validate_job(job, *, current=False):
     method, _stage, _source, check_input, check_result, _target = _collection_contract(job.handler)
     data = check_input(job.input_snapshot)
@@ -342,6 +346,7 @@ def _read_metadata(job_id):
         "usage": UsageReservation.objects.filter(job_id=job_id).values().first()}
 
 
+@scoped
 def read_passive_header_observation(*, project, actor, job_id, handler=HANDLER):
     _safe_id(job_id)
     method, stage, _source, _input, check_result, target_key = _collection_contract(handler)

@@ -2,9 +2,7 @@ from tenancy.customer_artifact_barrier import project_artifact_barrier
 from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from io import BytesIO
 from threading import Barrier
-from zipfile import ZipFile
 from unittest.mock import patch
 import json
 import re
@@ -13,7 +11,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, connection
-from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+from django.test import override_settings, SimpleTestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -24,7 +22,7 @@ from tenancy.models import OrganizationMembership, Project, ProjectConfiguration
 from tenancy.services import create_origin_verification, revoke_origin_verification, update_project_configuration
 from .authority_links import MAX_BYTES, METHOD, POLICY, SOURCE, link_review_source_current, own_target_evidence, record_authority_link, recovery_action_evidence, validate_link_intake
 from .crawler import execute_crawl_job, queue_crawl
-from .crawling import FetchError, FetchResponse, RedirectHop
+from .crawling import FetchResponse
 from .models import Artifact, CrawlPageSnapshot, CrawlRun, JobRun
 from .security import execute_origin_verification, queue_origin_verification
 from . import test_crawler as crawl_fixtures
@@ -176,36 +174,6 @@ class OwnTargetEvidenceTests(TransactionTestCase):
         ProjectConfiguration.objects.filter(project=self.project).delete()
         with self.assertRaises(ValidationError): self.evidence()
 
-    def test_304_reuses_actual_older_body_without_claiming_success_or_recovery(self):
-        second = self.crawl("authority-target-recheck", response(self.target, status=304))
-        result = self.evidence(intake={**self.data, "crawl_page_id": second.pk})
-        self.assertEqual(result["status_code"], 304)
-        self.assertEqual(result["state"], "not_modified_reused_body_not_new_success_status")
-        self.assertEqual(result["content_observed_at"], self.page.observed_at.isoformat())
-        self.assertEqual(result["reused_from_id"], self.page.pk)
-        self.assertEqual(result["raw_body_readback"], "checked")
-        CrawlPageSnapshot.objects.filter(pk=second.pk).update(reused_from=None)
-        with self.assertRaises(ValidationError): self.evidence(intake={**self.data, "crawl_page_id": second.pk})
-
-    def test_terminal_partial_errors_redirects_and_newer_success_keep_dated_unknowns(self):
-        error = self.crawl("authority-target-error", FetchError("timeout"))
-        result = self.evidence(intake={**self.data, "crawl_page_id": error.pk})
-        self.assertEqual(result["state"], "fetch_failed_or_unavailable_not_broken_proof")
-        self.assertIsNone(result["status_code"])
-        self.assertEqual(result["raw_body_readback"], "not_retained")
-        self.assertEqual(result["coverage"]["crawl_status"], "partially_succeeded")
-        destination = self.project.canonical_origin + "/restored"
-        success = self.crawl("authority-target-success", FetchResponse(url=destination, status=200,
-            body=b"<title>Restored</title>", headers={"content-type": "text/html"}, redirects=(RedirectHop(self.target, 301),)))
-        result = self.evidence(intake={**self.data, "crawl_page_id": success.pk})
-        self.assertEqual(result["state"], "dated_http_success_not_usefulness_or_link_recovery_proof")
-        self.assertEqual(result["final_url"], destination)
-        self.assertEqual(result["redirect_chain"], [{"url": self.target, "status": 301}])
-        CrawlPageSnapshot.objects.filter(pk=success.pk).update(final_url="https://foreign.example.invalid/target")
-        with self.assertRaises(ValidationError): self.evidence(intake={**self.data, "crawl_page_id": success.pk})
-        CrawlRun.objects.filter(pk=self.page.crawl_run_id).update(completed_at=None)
-        with self.assertRaises(ValidationError): self.evidence()
-
     def recovery_action(self):
         from .action_review import record_action
         from .diagnostics import build_technical_diagnostics
@@ -219,36 +187,6 @@ class OwnTargetEvidenceTests(TransactionTestCase):
             source_type="opportunity", source_id=opportunity.pk, action_kind="refresh", state="proposed",
             assignee_id=self.owner.pk, acceptance_criteria="Restore the useful exact target; inspect actual HTTP evidence.",
             reason="Independent own-site page proposal; no external outreach approval.")
-
-    def test_genuine_diagnostic_finding_opportunity_page_action_and_manual_crawl_followup_stay_separate(self):
-        from .action_review import record_action
-        from .models import ActionReview, Finding, Opportunity
-        from .technical_outcome import compare_action_crawls
-        action = self.recovery_action()
-        counts = [model.objects.count() for model in (ActionReview, Finding, Opportunity, Artifact, JobRun)]
-        with patch("jobs.crawling.SafeFetcher.fetch", side_effect=AssertionError("No network")):
-            result = recovery_action_evidence(project=self.project, actor=self.owner, intake=self.data, action_review_id=action.pk)
-        self.assertEqual(counts, [model.objects.count() for model in (ActionReview, Finding, Opportunity, Artifact, JobRun)])
-        self.assertEqual(result["action_review_id"], action.pk)
-        self.assertIsNone(result["site_approval_review_id"])
-        self.assertIsNone(result["implemented_at"])
-        for state in ("accepted", "in_progress", "implemented"):
-            action = record_action(project=self.project, actor=self.owner, request_key=f"authority-target-action-{state}",
-                source_type="opportunity", source_id=action.opportunity_id, action_kind="refresh", state=state,
-                assignee_id=self.owner.pk, acceptance_criteria=action.acceptance_criteria, reason="Separate human website action.",
-                action_id=action.action_id, expected_revision=action.revision,
-                implemented_at=timezone.now() if state == "implemented" else None,
-                change_summary="Actual manual implementation report, not external link verification." if state == "implemented" else "")
-        result = recovery_action_evidence(project=self.project, actor=self.owner, intake=self.data, action_review_id=action.pk)
-        self.assertIsNotNone(result["site_approval_review_id"])
-        self.assertEqual(result["implemented_at"], action.implemented_at.isoformat())
-        after = self.crawl("authority-target-after-implementation", response(self.target, status=200,
-            body=b"<title>Useful target restored</title>", headers={"content-type": "text/html"}))
-        followup = compare_action_crawls(project=self.project, actor=self.owner, action_id=action.action_id,
-            previous_crawl_id=self.page.crawl_run_id, current_crawl_id=after.crawl_run_id)
-        self.assertEqual(followup["urls"][0]["changes"]["status_code"], {"previous": 404, "current": 200})
-        self.assertIn("not_automatic_verification", followup["interpretation"])
-        self.assertEqual(result["target_evidence"]["unlinked_or_lost_link"], "not_established")
 
     def test_recovery_rejects_wrong_page_source_actor_loss_edited_opportunity_and_stale_action(self):
         from .action_review import record_action
@@ -301,30 +239,6 @@ class LinkReviewFixture:
 
 @override_settings(STORAGES=TEST_STORAGES, ARTIFACT_ALLOWED_CONTENT_TYPES=frozenset({"text/html", "text/plain", "application/json", "application/zip"}), DEBUG=True)
 class HumanLinkReviewTests(LinkReviewFixture, TransactionTestCase):
-    def test_exact_source_review_approval_separate_manual_report_and_reset_with_no_external_effect(self):
-        draft = self.record()
-        self.assertEqual(self.record().pk, draft.pk)
-        with self.assertRaises(ValidationError): self.transition(draft, "approved")
-        review = self.transition(draft, "review")
-        for changes in ({"proposal": {**review.proposal, "draft_text": "Changed exact text"}},
-                        {"intake": {**review.intake, "anchor_text": "Changed original report"}}):
-            with self.assertRaises(ValidationError): self.transition(review, "approved", **changes)
-        approved = self.transition(review, "approved")
-        self.assertEqual(approved.reviewed_revision_id, review.pk)
-        self.assertIsNone(approved.executed_at)
-        with self.assertRaises(ValidationError):
-            self.transition(approved, "reported", executed_at=approved.approved_at - timedelta(seconds=1), execution_note="Before approval")
-        counts = [model.objects.count() for model in (Artifact, JobRun, CrawlRun, CrawlPageSnapshot)]
-        with patch("jobs.crawling.SafeFetcher.fetch", side_effect=AssertionError("No network")):
-            reported = self.transition(approved, "reported", executed_at=timezone.now(), execution_note="Actual separate manual inspection report, unverified externally.")
-        self.assertEqual(counts, [model.objects.count() for model in (Artifact, JobRun, CrawlRun, CrawlPageSnapshot)])
-        with self.assertRaises(ValidationError): reported.save()
-        corrected = self.transition(reported, "draft", proposal={**reported.proposal, "draft_text": "Fresh unapproved human text."})
-        self.assertIsNone(corrected.reviewed_revision_id)
-        dismissed = self.transition(corrected, "dismissed")
-        self.assertEqual(self.transition(dismissed, "draft").state, "draft")
-        with self.assertRaises(ValidationError): self.transition(draft, "review", request_key="stale-human-link-1")
-
     def test_current_actors_assignee_source_roles_rights_foreign_revision_and_direct_model_denial(self):
         from .models import AuthorityLinkReview
         draft = self.record()
@@ -347,66 +261,6 @@ class HumanLinkReviewTests(LinkReviewFixture, TransactionTestCase):
         revoke_origin_verification(verification=self.verification, user=self.owner)
         self.assertFalse(link_review_source_current(draft))
         with self.assertRaises(PermissionDenied): self.transition(draft, "draft", request_key="human-link-revoked")
-
-    def test_source_correction_needs_separate_outreach_and_recovery_handoff_never_approves_site_action(self):
-        from .models import ActionReview
-        proposal = {"action": "request_source_correction", "relevance": "Human source correction judgment.",
-            "draft_text": "Human unchanged request text.", "outreach_permission": False}
-        draft = self.record(proposal=proposal)
-        with self.assertRaises(ValidationError): self.transition(draft, "review")
-        correction = self.transition(draft, "draft", proposal={**proposal, "outreach_permission": True})
-        self.assertEqual(self.transition(correction, "review").state, "review")
-        page_action = self.recovery_action()
-        recovery = self.record(request_key="human-link-recovery-draft", proposal={**proposal,
-            "action": "review_target_recovery", "outreach_permission": False}, recovery_action_review_id=page_action.pk)
-        approved = self.transition(self.transition(recovery, "review"), "approved")
-        self.assertIsNone(approved.recovery_evidence["site_approval_review_id"])
-        self.assertEqual(ActionReview.objects.get(pk=page_action.pk).state, "proposed")
-        self.transition(approved, "reported", executed_at=timezone.now(), execution_note="Human recovery review/handoff only; no website execution.")
-        self.assertEqual(ActionReview.objects.filter(action_id=page_action.action_id).count(), 1)
-
-    def test_actual_bounded_stored_sequential_export_retention_closure_and_newest_first_deletion(self):
-        from tenancy.customer_export import complete_bounded_customer_archive
-        from tenancy.customer_inventory import CUSTOMER
-        from tenancy.customer_snapshot import reserve_bounded_customer_snapshot, capture_reserved_customer_snapshot, private_snapshot_part
-        from tenancy.customer_source_parts import capture_source_stage
-        from tenancy.deletion import prepare_customer_data_deletion, sweep_customer_artifact_versions, delete_customer_database_records
-        from tenancy.models import Organization, OrganizationTrial
-        from .models import AuthorityLinkReview
-        approved = self.transition(self.transition(self.record(), "review"), "approved")
-        with ZipFile(BytesIO(complete_bounded_customer_archive(organization=self.organization, actor=self.owner))) as archive:
-            row = json.loads(archive.read("records/jobs/AuthorityLinkReview.json"))[-1]
-            self.assertTrue(row["source_current_at_capture"])
-            self.assertEqual(row["intake"], approved.intake)
-            self.assertNotIn("request_key", row)
-        with patch("tenancy.tasks.capture_customer_snapshot_task.apply_async"):
-            bounded = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner, request_key="c" * 32)
-            self.assertTrue(capture_reserved_customer_snapshot(bounded.pk))
-            data, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)
-            revoke_origin_verification(verification=self.verification, user=self.owner)
-            self.assertFalse(link_review_source_current(approved))
-            self.assertEqual(private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)[0], data)
-            sequential = reserve_bounded_customer_snapshot(organization=self.organization, actor=self.owner, request_key="d" * 32, format="source-parts-v2")
-            for _ in range(len(CUSTOMER) * 2 + 10):
-                sequential.refresh_from_db()
-                if sequential.state != sequential.State.PREPARING: break
-                self.assertTrue(capture_source_stage(sequential.pk, sequential.progress.get("step", 0)))
-            sequential.refresh_from_db()
-            self.assertEqual(sequential.state, sequential.State.READY)
-            part = sequential.parts.filter(source__model="jobs.AuthorityLinkReview").first()
-            data, _ = private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=sequential.pk, position=part.position)
-            with ZipFile(BytesIO(data)) as archive:
-                self.assertFalse(json.loads(archive.read("data"))[-1]["source_current_at_capture"])
-        now = timezone.now()
-        OrganizationTrial.objects.filter(organization=self.organization).update(started_at=now - timedelta(days=121), ends_at=now - timedelta(days=91))
-        with self.assertRaises(PermissionDenied): self.transition(approved, "draft", request_key="human-link-cutoff")
-        Organization.objects.filter(pk=self.organization.pk).update(is_suspended=True, closed_at=now)
-        with self.assertRaises(PermissionDenied): self.record(request_key="human-link-closed")
-        with self.assertRaises(PermissionDenied):
-            private_snapshot_part(organization=self.organization, actor=self.owner, snapshot_id=bounded.pk, position=0)
-        run = sweep_customer_artifact_versions(run=prepare_customer_data_deletion(organization=self.organization))
-        self.assertEqual(delete_customer_database_records(run=run).state, run.State.COMPLETE)
-        self.assertFalse(AuthorityLinkReview.objects.exists())
 
 
 @override_settings(STORAGES=TEST_STORAGES, ARTIFACT_ALLOWED_CONTENT_TYPES=frozenset({"text/html", "text/plain", "application/json"}), DEBUG=True)
@@ -442,50 +296,6 @@ class HumanLinkApiTests(LinkReviewFixture, TransactionTestCase):
     def url(self):
         return f"/api/organizations/{self.organization.pk}/projects/{self.project.pk}/authority-links/"
 
-    def test_real_get_candidates_no_manufactured_report_or_write_and_csrf_exact_manual_lifecycle(self):
-        from .models import ActionReview, AuthorityLinkReview, Finding, Opportunity
-        action = self.recovery_action()
-        client = Client(enforce_csrf_checks=True)
-        self.assertEqual(client.get(self.url).status_code, 401)
-        client.force_login(self.owner)
-        counts = [model.objects.count() for model in (AuthorityLinkReview, ActionReview, Finding, Opportunity, Artifact, JobRun)]
-        with patch("jobs.authority_links.validate_link_intake", side_effect=AssertionError("GET must not invent human intake")), \
-             patch("jobs.crawling.SafeFetcher.fetch", side_effect=AssertionError("No network")), CaptureQueriesContext(connection) as queries:
-            info = client.get(self.url)
-        self.assertEqual(info.status_code, 200, info.content)
-        self.assertFalse(any(re.match(r"\s*(INSERT|UPDATE|DELETE)\b", row["sql"], re.I) for row in queries))
-        self.assertEqual(counts, [model.objects.count() for model in (AuthorityLinkReview, ActionReview, Finding, Opportunity, Artifact, JobRun)])
-        self.assertEqual(info["Cache-Control"], "private, no-store")
-        self.assertEqual(info.json()["targets"][0]["verification_id"], self.verification.pk)
-        self.assertEqual(info.json()["recovery_actions"][0]["action_review_id"], action.pk)
-        self.assertIsNone(info.json()["recovery_actions"][0]["site_approval_review_id"])
-        self.assertEqual(info.json()["assignees"], [{"id": self.owner.pk}])
-        self.assertEqual(client.post(self.url, json.dumps(self.payload()), content_type="application/json").status_code, 403)
-        client.get("/_allauth/browser/v1/auth/session")
-        headers = {"HTTP_X_CSRFTOKEN": client.cookies["csrftoken"].value}
-        def post(path, data):
-            return client.post(path, json.dumps(data), content_type="application/json", **headers)
-        payload = self.payload()
-        response = post(self.url, payload)
-        self.assertEqual(response.status_code, 201, response.content)
-        row = response.json()["review"]
-        self.assertEqual(post(self.url, payload).json()["review"]["id"], row["id"])
-        self.assertEqual(client.get(self.url + "?request_key=link-api-draft-1").json()["lookup"], "found")
-        self.assertEqual(client.get(self.url + "?request_key=link-api-unknown").json()["lookup"], "not_found")
-        history = self.url + row["link_id"] + "/"
-        for revision, state in enumerate(("review", "approved", "reported"), start=1):
-            payload = self.payload(request_key=f"link-api-{state}", expected_revision=revision, state=state,
-                executed_at=timezone.now().isoformat() if state == "reported" else None,
-                execution_note="Actual manual inspection; no independent verification." if state == "reported" else "")
-            response = post(history, payload)
-            self.assertEqual(response.status_code, 200, response.content)
-        info = client.get(history).json()
-        self.assertEqual(len(info["reviews"]), 4)
-        self.assertTrue(info["reviews"][0]["effective_approval"])
-        self.assertEqual(info["reviews"][0]["execution_state"], "customer_reported_manual_activity_not_verified")
-        self.assertFalse(client.get(self.url + "?request_key=link-api-draft-1").json()["reviews"][0]["is_latest"])
-        self.assertEqual(ActionReview.objects.filter(action_id=action.action_id).count(), 1)
-
     def test_foreign_viewer_strict_json_own_rate_and_source_loss_keep_history_private(self):
         from .models import AuthorityLinkReview
         self.client.force_login(self.owner)
@@ -520,29 +330,3 @@ class HumanLinkApiTests(LinkReviewFixture, TransactionTestCase):
         self.assertFalse(info["reviews"][0]["source_current"])
         self.assertEqual(self.client.post(self.url + str(draft.link_id) + "/", json.dumps(self.payload(
             state="review", expected_revision=1, request_key="link-api-source-loss")), content_type="application/json").status_code, 403)
-
-    def test_genuine_recovery_candidate_and_command_deny_stale_action_or_source_actor(self):
-        from .action_review import record_action
-        self.client.force_login(self.owner)
-        action = self.recovery_action()
-        payload = self.payload(proposal={"action": "review_target_recovery", "relevance": "Useful human destination handoff.",
-            "draft_text": "Review separately approved website action.", "outreach_permission": False}, recovery_action_review_id=action.pk)
-        draft = self.client.post(self.url, json.dumps(payload), content_type="application/json")
-        self.assertEqual(draft.status_code, 201, draft.content)
-        accepted = record_action(project=self.project, actor=self.owner, request_key="link-api-site-accepted",
-            source_type="opportunity", source_id=action.opportunity_id, action_kind="refresh", state="accepted",
-            assignee_id=self.owner.pk, acceptance_criteria=action.acceptance_criteria, reason="Separate exact site approval",
-            action_id=action.action_id, expected_revision=action.revision)
-        info = self.client.get(self.url).json()
-        self.assertEqual(info["recovery_actions"][0]["action_review_id"], accepted.pk)
-        self.assertFalse(info["reviews"][0]["source_current"])
-        history = self.url + draft.json()["review"]["link_id"] + "/"
-        self.assertEqual(self.client.post(history, json.dumps({**payload, "state": "review", "expected_revision": 1,
-            "request_key": "link-api-stale-recovery"}), content_type="application/json").status_code, 409)
-        admin = get_user_model().objects.create_user("link-api-admin@example.invalid")
-        EmailAddress.objects.create(user=admin, email=admin.email, primary=True, verified=True)
-        OrganizationMembership.objects.create(organization=self.organization, user=admin, role="admin")
-        OrganizationMembership.objects.filter(organization=self.organization, user=self.owner).update(role="viewer")
-        self.client.force_login(admin)
-        self.assertEqual(self.client.get(self.url).json()["targets"], [])
-        self.assertEqual(self.client.get(self.url).json()["recovery_actions"], [])

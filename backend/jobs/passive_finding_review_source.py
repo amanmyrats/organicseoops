@@ -3,6 +3,7 @@ from copy import deepcopy
 from hashlib import sha256
 
 from django.core.exceptions import PermissionDenied
+from config.read_scope import scoped
 
 from tenancy.support_requests import _safe_id
 from . import passive_header_collection as lifecycle
@@ -40,6 +41,7 @@ def current_redirect_chain_review_source(*, project, actor, job_id, finding_id):
     return _current(project, actor, job_id, finding_id, chains, chains.current_redirect_chain_findings)
 
 
+@scoped
 def _current(project, actor, job_id, finding_id, service, read):
     # Services come only from fixed entrypoints, never a client-selected family.
     _safe_id(job_id)

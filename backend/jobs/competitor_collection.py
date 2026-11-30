@@ -6,6 +6,7 @@ import json
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
+from config.read_scope import scoped
 
 from config.artifacts import ArtifactNotFound, ArtifactStorageError, ArtifactValidationError
 from integrations.google_tokens import GoogleTokenError, _reject_constant, _unique_object
@@ -75,6 +76,7 @@ def _collection_contract(handler):
     raise ValidationError("Choose an explicit supported competitor observation.")
 
 
+@scoped
 def selection_snapshot(project, actor, data, *, handler=HANDLER):
     method, *_ = _collection_contract(handler)
     data = validate_input(data, handler=handler)
@@ -119,6 +121,7 @@ def _validate_result(result, binding, *, method, check_evidence, page=False):
     return result
 
 
+@scoped
 def validate_job(job, *, current=False):
     method, _stage, _producer, check_result = _collection_contract(job.handler)
     data = validate_input(job.input_snapshot, handler=job.handler)
@@ -146,6 +149,7 @@ def validate_job(job, *, current=False):
     if current and selection_snapshot(job.project, job.actor, data, handler=job.handler) != config: raise PermissionDenied
 
 
+@scoped
 def queue_competitor_collection(*, project, actor, data, idempotency_key, handler=HANDLER):
     from .services import queue_job
     data = validate_input(data, handler=handler)
@@ -160,6 +164,7 @@ def queue_competitor_collection(*, project, actor, data, idempotency_key, handle
         return job
 
 
+@scoped
 def _denial(job, original=None):
     if JobCancellation.objects.filter(job=job).exists(): return "cancel_requested"
     if original is not None and _execution_pin(job) != original: return "source_scope_changed"
@@ -322,6 +327,7 @@ def _read_metadata(job_id):
         "usage": UsageReservation.objects.filter(job_id=job_id).values().first()}
 
 
+@scoped
 def read_competitor_observation(*, project, actor, job_id, handler=HANDLER):
     method, stage, _producer, check_result = _collection_contract(handler)
     _safe_id(job_id)

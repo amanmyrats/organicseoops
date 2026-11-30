@@ -1,5 +1,6 @@
 """Current private original selected-chain candidates, not retained-export or new capture authority."""
 from django.core.exceptions import PermissionDenied
+from config.read_scope import scoped
 
 from tenancy.support_requests import _safe_id
 from . import passive_header_collection as lifecycle
@@ -9,6 +10,7 @@ from .passive_header_candidate_source import _metadata
 from .passive_redirect_chain_candidates import redirect_chain_review_candidates
 
 
+@scoped
 def current_redirect_chain_candidates(*, project, actor, job_id):
     _safe_id(job_id)
     original = _metadata(job_id, project=project, actor=actor, handler=collection.HANDLER)

@@ -4,6 +4,7 @@ import json
 from urllib.parse import urlsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from .competitor_metadata import validate_url
 from .competitor_source import current_competitor_source
@@ -26,6 +27,7 @@ def validate_input(data):
     return {"origin": origin, "url": url, "collection_permission": True}
 
 
+@scoped
 def current_competitor_page_source(*, project, actor, data):
     data = validate_input(data)
     url, origin = data["url"], data["origin"]

@@ -1,6 +1,7 @@
 """Once-only private, cited hypotheses from one original retained heading observation."""
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
+from config.read_scope import scoped
 
 from . import competitor_synthesis_job as original, competitor_topics_source as synthesis
 from .competitor_topics_selection import METHOD, selection_snapshot, validate_input
@@ -13,10 +14,12 @@ INTERPRETATION = "original_single_heading_facts_separate_from_unverified_cited_t
 CITATION_KIND = "static nonroot headings"
 
 
+@scoped
 def read_source(**kwargs):
     return synthesis.read_competitor_topics_source(**kwargs)
 
 
+@scoped
 def validate_job(job, *, current=False):
     return original._validate_job(job, current=current, handler=HANDLER)
 
@@ -47,6 +50,7 @@ def validate_result(result, job, source):
     return result
 
 
+@scoped
 def queue_competitor_topics(*, project, actor, data, idempotency_key):
     return original._queue_synthesis(project=project, actor=actor, data=data, idempotency_key=idempotency_key, handler=HANDLER)
 
@@ -55,9 +59,11 @@ def execute_competitor_topics(job_id, *, request=original.create_response):
     return original._execute_synthesis(job_id, request=request, handler=HANDLER)
 
 
+@scoped
 def read_competitor_topics(*, project, actor, job_id):
     return original._read_synthesis(project=project, actor=actor, job_id=job_id, handler=HANDLER)
 
 
+@scoped
 def read_result(**kwargs):
     return read_competitor_topics(**kwargs)

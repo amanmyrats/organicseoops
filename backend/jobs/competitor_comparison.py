@@ -1,5 +1,6 @@
 """Dated literal same-URI metadata comparisons; no collection or whole-site inference."""
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as collection
 from .competitor_metadata import COUNTS
@@ -41,6 +42,7 @@ def _read_pair_sources(jobs, project, actor):
     return callers
 
 
+@scoped
 def compare_competitor_roots(*, project, actor, previous_job_id, current_job_id):
     return _compare_competitor_metadata(project=project, actor=actor,
         previous_job_id=previous_job_id, current_job_id=current_job_id)

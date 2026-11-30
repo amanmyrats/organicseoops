@@ -2,6 +2,7 @@
 from hashlib import sha256
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_collection as lifecycle, competitor_synthesis as synthesis
 from .competitor_comparison import _read_pair_sources
@@ -47,6 +48,7 @@ def _references(observation):
         raise ValidationError("Retain a service-supplied original heading observation with citable text.") from None
 
 
+@scoped
 def read_competitor_topics_source(*, project, actor, job_id, ai_processing_permission):
     if ai_processing_permission is not True: raise ValidationError("Separately declare AI processing for this original heading sample.")
     lifecycle._safe_id(job_id)

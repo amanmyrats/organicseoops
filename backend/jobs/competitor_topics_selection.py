@@ -1,5 +1,6 @@
 """Fixed single-heading model preparation; no key, reservation or provider call."""
 from django.core.exceptions import PermissionDenied, ValidationError
+from config.read_scope import scoped
 
 from . import competitor_topics_source as source, competitor_synthesis_job as original
 from .competitor_comparison import _read_pair_sources
@@ -21,6 +22,7 @@ def validate_input(data):
     return dict(data)
 
 
+@scoped
 def selection_snapshot(project, actor, data):
     data = validate_input(data)
     job = JobRun.objects.select_related("project", "actor").filter(pk=data["job_id"], project_id=project.pk,

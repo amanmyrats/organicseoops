@@ -9,6 +9,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from django.core.exceptions import ValidationError
 
+from config.read_scope import boundary
+
 from jobs.crawling import (
     FetchDenied,
     FetchError,
@@ -69,6 +71,7 @@ class ProviderResponse:
     response_model: str = ""
 
 
+@boundary
 def create_response(
     *, account, model, prompt, max_output_tokens, output_schema=None, web_search=False, timeout=30,
     transport=None, organization=None, expected_revision=None, expected_model_revision=None, preserve_answer=False,

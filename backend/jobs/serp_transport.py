@@ -6,6 +6,7 @@ import ssl
 import time
 
 from django.views.decorators.debug import sensitive_variables
+from config.read_scope import boundary
 
 from integrations.search_console_transport import _reject_constant, _unique_object
 from .crawling import (FetchDenied, FetchError, FetchLimitExceeded, _connection_factory, _read_body,
@@ -85,6 +86,7 @@ def collect_bulk_spam_score(targets, credentials, *, checkpoint, before_send):
 
 
 @sensitive_variables()
+@boundary
 def _collect(path, task, credentials, *, checkpoint, before_send):
     if path not in {"/v3/serp/google/organic/live/advanced", "/v3/dataforseo_labs/google/keyword_suggestions/live", "/v3/backlinks/backlinks/live",
             "/v3/dataforseo_labs/google/bulk_traffic_estimation/live", "/v3/serp/google/maps/live/advanced",

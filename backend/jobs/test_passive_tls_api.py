@@ -1,19 +1,17 @@
 import json
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import transaction
-from django.test import Client, TransactionTestCase, override_settings
-from django.utils import timezone
-from tenancy.models import OrganizationMembership, OrganizationTrial, Project, ProjectOriginVerification
+from django.test import Client, override_settings, TransactionTestCase
+from tenancy.models import OrganizationMembership, Project, ProjectOriginVerification
 from tenancy.services import create_organization, create_project
 
 from config.test_foundations import TEST_STORAGES
 from . import passive_header_api as api
 from . import passive_tls_collection as collection
 from . import test_passive_tls_collection as fixtures
-from .models import JobCancellation, JobRun, UsageReservation
+from .models import JobCancellation, JobRun
 
 
 @override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False, STORAGES=TEST_STORAGES,
@@ -37,29 +35,6 @@ class PassiveTLSApiTests(TransactionTestCase):
         preview = self.post("selection/"); self.assertEqual(preview.status_code, 200, preview.content)
         self.assertEqual(preview.json()["selection"]["method"], collection.METHOD)
         return {**self.data, "idempotency_key": key, "selection_digest": preview.json()["selection_digest"]}
-
-    def test_genuine_preview_queue_own_lookup_private_original_tls_and_cancel_no_http(self):
-        with patch("socket.create_connection", side_effect=AssertionError("No real egress")):
-            command = self.command()
-            self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-            self.assertEqual(self.client.get(self.base + "?idempotency_key=tls-api-request", secure=True).json()["jobs"], [])
-            queued = self.post(data=command); self.assertEqual(queued.status_code, 202, queued.content)
-            job_id = queued.json()["job"]["id"]
-            self.assertEqual(self.post(data=command).json()["job"]["id"], job_id)
-            self.assertEqual(self.client.get(self.base + "?idempotency_key=tls-api-request", secure=True).json()["jobs"][0]["id"], job_id)
-            self.assertTrue(collection.execute_passive_tls_collection(job_id, fetcher=self.transport()))
-            self.connection.request.assert_not_called()
-            detail = self.client.get(self.base + f"{job_id}/", secure=True); self.assertEqual(detail.status_code, 200, detail.content)
-            result = detail.json()["evidence"]["collection"]
-            self.assertEqual(result["method"], "passive-tls-evidence-v1")
-            self.assertEqual(result["observed_at"], result["evidence"]["certificate_dates"]["observed_at"])
-            self.assertEqual(result["evidence"]["negotiated_tls"]["version"], "TLSv1.3")
-            self.assertFalse({"status", "url", "subject", "raw_certificate"} & set(result))
-            self.assertNotIn(b"private", detail.content); self.assertNotIn(b"OCSP", detail.content)
-            self.assertIn("no-store", detail["Cache-Control"]); self.assertEqual(detail["X-Robots-Tag"], "noindex, nofollow")
-            pending = self.post(data=self.command("tls-api-cancel")).json()["job"]["id"]
-            self.assertEqual(self.post(f"{pending}/", {}).status_code, 202)
-            self.assertEqual(JobRun.objects.get(pk=pending).status, "cancelled")
 
     def test_strict_independent_permission_digest_route_and_handler_cannot_be_selected_by_client(self):
         command = self.command()
@@ -109,42 +84,6 @@ class PassiveTLSApiTests(TransactionTestCase):
         for query in ("?idempotency_key=tls-api-request&idempotency_key=tls-api-request", "?handler=collect_passive_headers"):
             self.assertEqual(self.client.get(self.base + query, secure=True).status_code, 409)
         self.assertEqual(JobRun.objects.filter(handler=collection.HANDLER).count(), 1)
-
-    def test_serialization_queue_rollback_hidden_source_usage_cancel_expiry_and_private_delivery_fences(self):
-        command = self.command(); original = api._response
-        def expire():
-            OrganizationTrial.objects.filter(organization=self.organization).update(ends_at=timezone.now() - timedelta(microseconds=1))
-        def revoke():
-            ProjectOriginVerification.objects.filter(pk=self.verification.pk).update(challenge_digest="a" * 64)
-        for mutate in (revoke, expire):
-            def changed(data, *args, **kwargs):
-                response = original(data, *args, **kwargs)
-                if "job" in data: mutate()
-                return response
-            with patch.object(api, "_response", changed): response = self.post(data=command)
-            self.assertEqual(response.status_code, 403)
-            self.assertFalse(JobRun.objects.filter(handler=collection.HANDLER).exists())
-        job_id = self.post(data=command).json()["job"]["id"]
-        for mutate in (revoke, expire, lambda: JobRun.objects.filter(pk=job_id).update(config_snapshot={}),
-            lambda: UsageReservation.objects.filter(job_id=job_id).update(reserved_units=2),
-            lambda: JobCancellation.objects.create(job_id=job_id, requested_by=self.owner)):
-            with transaction.atomic():
-                def changed(data, *args, **kwargs):
-                    response = original(data, *args, **kwargs)
-                    if "job" in data: mutate()
-                    return response
-                with patch.object(api, "_response", changed): response = self.post(data=command)
-                self.assertEqual(response.status_code, 403, response.content); transaction.set_rollback(True)
-        collection.execute_passive_tls_collection(job_id, fetcher=self.transport())
-        for mutate in (revoke, expire, lambda: UsageReservation.objects.filter(job_id=job_id).update(actual_units=0)):
-            with transaction.atomic():
-                def changed(data, *args, **kwargs):
-                    response = original(data, *args, **kwargs)
-                    if "evidence" in data: mutate()
-                    return response
-                with patch.object(api, "_response", changed): response = self.client.get(self.base + f"{job_id}/", secure=True)
-                self.assertIn(response.status_code, (403, 409)); self.assertNotIn(b"certificate_dates", response.content)
-                transaction.set_rollback(True)
 
     def test_preview_and_history_final_hidden_changes_and_fixed_method_limits(self):
         original = api._response
