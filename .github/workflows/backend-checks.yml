@@ -30,6 +30,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      COMPOSE_FILE: compose.yaml:deploy/checks/compose.ci-health.yaml
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       archive-sha256: ${{ steps.images.outputs.archive-sha256 }}
@@ -57,11 +59,17 @@ jobs:
         run: |
           docker compose --env-file backend/.env.ci build api postgres renderer proxy
           docker compose --env-file backend/.env.ci up -d --no-build --wait --wait-timeout 180
+          # The image scan only reads the running images: run it beside migrations and the smoke test.
+          bash deploy/checks/security.sh backend/.env.ci > "$RUNNER_TEMP/security.log" 2>&1 &
+          scan=$!
           docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py check
           docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py migrate --noinput
           docker compose --env-file backend/.env.ci run --rm --no-deps api python manage.py makemigrations --check --dry-run
           python3 deploy/checks/compose_smoke.py --env-file backend/.env.ci
-          bash deploy/checks/security.sh backend/.env.ci
+          scan_status=0
+          wait "$scan" || scan_status=$?
+          cat "$RUNNER_TEMP/security.log"
+          exit "$scan_status"
       - name: Save only the exact checked images
         id: images
         if: inputs.save-images

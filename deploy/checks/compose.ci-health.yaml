@@ -1,0 +1,18 @@
+# CI only (backend-checks build job): probe every 2 s while services start, so `up --wait`
+# returns as soon as the stack is healthy instead of after the 30-60 s production interval.
+# start_interval needs Docker Engine 25+; production keeps compose.yaml's own timings.
+services:
+  api: &starting
+    healthcheck:
+      start_interval: 2s
+  renderer: *starting
+  worker-ai: *starting
+  worker-audit: *starting
+  worker-crawl: *starting
+  worker-default: *starting
+  proxy: &starting-unbounded
+    healthcheck:
+      start_period: 60s
+      start_interval: 2s
+  postgres: *starting-unbounded
+  redis: *starting-unbounded

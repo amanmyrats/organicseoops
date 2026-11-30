@@ -106,6 +106,19 @@ class BackendWorkflowTests(unittest.TestCase):
         self.assertEqual(tests["if"], "inputs.image-tests")
         self.assertEqual(upload["if"], "inputs.save-images")
 
+    def test_image_checks_start_fast_and_scan_beside_the_smoke_test(self):
+        build = CHECKS["jobs"]["build"]
+        self.assertEqual(build["env"]["COMPOSE_FILE"], "compose.yaml:deploy/checks/compose.ci-health.yaml")
+        override = yaml.safe_load((ROOT / "deploy/checks/compose.ci-health.yaml").read_text())["services"]
+        compose = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
+        # Only start-up probing changes; every health check keeps its own test and interval.
+        for service, settings in override.items():
+            self.assertLessEqual(set(settings["healthcheck"]), {"start_interval", "start_period"})
+            self.assertIn(service, compose)
+        run = next(step["run"] for step in build["steps"] if step.get("name") == "Build and verify runtime images")
+        self.assertIn('bash deploy/checks/security.sh backend/.env.ci > "$RUNNER_TEMP/security.log" 2>&1 &', run)
+        self.assertTrue(run.rstrip().endswith('exit "$scan_status"'))
+
     def test_per_push_backend_tests_run_beside_the_image_checks(self):
         ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         self.assertEqual(ci["jobs"]["backend"]["with"], {"image-tests": False, "save-images": False})

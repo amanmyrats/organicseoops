@@ -135,7 +135,9 @@ class PortfolioTests(TestCase):
                                           "average_site_health_score": 80.0})
         listed = member.get(self.base).json()["portfolios"][0]
         self.assertEqual((listed["project_ids"], listed["project_count"]), ([self.open.pk], 1))
-        self.assertNotIn(str(self.restricted.pk), json.dumps(member.get(f"{self.base}{portfolio_id}/").json()))
+        # Compare ids, not text: a substring check also matched digits inside the timestamp.
+        detail = member.get(f"{self.base}{portfolio_id}/").json()["portfolio"]
+        self.assertEqual((detail["project_ids"], detail["project_count"]), ([self.open.pk], 1))
         # A grant makes it visible to that viewer; revoking it removes it again, with no stale cache.
         grant = ProjectMembership.objects.create(project=self.restricted, organization_membership=membership)
         self.assertEqual(member.get(f"{self.base}{portfolio_id}/summary/").json()["totals"]["projects"], 2)
